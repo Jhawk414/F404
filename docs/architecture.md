@@ -23,7 +23,7 @@ F404/
 │   ├── verify.py               # install check behind f404 verify (verify_reference.json holds the expected values)
 │   └── printer.py              # console tables for DESIGN and OD results
 ├── tests/                      # pytest suite, one <module>_test.py per module
-├── deck/                       # cycle-deck CSVs; example/ holds sample resolved run configs
+├── deck/                       # cycle-deck CSVs, column nomenclature.md; example/ holds sample resolved run configs
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
 ├── AGENTS/                     # session handoff notes
 ├── run.yml                     # default sweep configuration

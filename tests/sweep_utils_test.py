@@ -7,6 +7,9 @@ matters because those guards are the regression surface — they are what
 distinguishes a real solution from a bound-clipped one that Newton is willing
 to call converged.
 """
+import re
+from pathlib import Path
+
 import openmdao.api as om
 import pytest
 
@@ -15,6 +18,7 @@ from f404.sweep_utils import (
     DECK_COLUMNS,
     FAILURE_COLUMN,
     INPUT_COLUMNS,
+    PLA_INPUT_COLUMNS,
     STATIC_MN,
     SWEEP_MAXITER,
     SweepConfigurationError,
@@ -536,3 +540,11 @@ def test_a_drifted_bounds_table_aborts_the_sweep():
             runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
         finally:
             su._OD_BOUNDS = original
+
+
+def test_deck_nomenclature_matches_sweep_columns():
+    text = (Path(__file__).parents[1] / 'deck' / 'nomenclature.md').read_text(encoding='utf-8')
+    col_section = text.split('## Failure status column')[0]
+    documented = re.findall(r'^\|\s*`([A-Za-z0-9_]+)`\s*\|', col_section, flags=re.M)
+    assert documented == PLA_INPUT_COLUMNS + list(DECK_COLUMNS)
+    assert f'`{FAILURE_COLUMN}`' in text
