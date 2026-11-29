@@ -39,10 +39,13 @@ Architecture records:
 
 ## Latest work: PLA follow-up (#64, #65) and PLA definition (#30)
 
-[PR #63](https://github.com/Jhawk414/F404/pull/63) closed
-[#30](https://github.com/Jhawk414/F404/issues/30) (design:
+[PR #67](https://github.com/Jhawk414/F404/pull/67) closes
+[#64](https://github.com/Jhawk414/F404/issues/64) and
+[#65](https://github.com/Jhawk414/F404/issues/65), following
+[PR #63](https://github.com/Jhawk414/F404/pull/63)
+([#30](https://github.com/Jhawk414/F404/issues/30); design:
 [ADR-0006](../docs/adr/0006-pla-definition.md)); #64 and #65 tightened
-`PlaSchedule.resolve()` validation, preserved single-value quoted PLA precision
+`PlaSchedule.resolve()` validation, preserved exact range-start precision
 in `expand_range()`, documented `compare_decks` exact `PLA` key matching, and
 cleaned up the PLA validation tests.
 
