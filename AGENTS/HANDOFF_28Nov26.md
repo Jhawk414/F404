@@ -1,4 +1,4 @@
-# F404 handoff — 15 Nov 2026
+# F404 handoff — 28 Nov 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -17,7 +17,8 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite passes **369 tests (317 fast)**. It covers
+- The full local suite collects **370 tests (318 fast)**; fast tests and targeted
+  slow checks pass after the #64/#65 follow-up. It covers
   sizing goldens, convergence regressions, PLA scheduling, CLI behavior, and validation. Fast PR CI excludes tests marked `slow`; the full
   matrix runs on `main`, manual dispatch, or the user-applied `full-ci` label.
   **Agents must not add `full-ci`.**
@@ -36,11 +37,14 @@ Architecture records:
 - [ADR-0006](../docs/adr/0006-pla-definition.md): GE engine-level PLA
   definition, provisional `PlaSchedule`, and unified PLA sweep axis.
 
-## Latest work: PLA definition and sweep axis (#30)
+## Latest work: PLA follow-up (#64, #65) and PLA definition (#30)
 
-[PR #63](https://github.com/Jhawk414/F404/pull/63) closes
-[#30](https://github.com/Jhawk414/F404/issues/30). Design:
-[ADR-0006](../docs/adr/0006-pla-definition.md).
+[PR #63](https://github.com/Jhawk414/F404/pull/63) closed
+[#30](https://github.com/Jhawk414/F404/issues/30) (design:
+[ADR-0006](../docs/adr/0006-pla-definition.md)); #64 and #65 tightened
+`PlaSchedule.resolve()` validation, preserved single-value quoted PLA precision
+in `expand_range()`, documented `compare_decks` exact `PLA` key matching, and
+cleaned up the PLA validation tests.
 
 - `PlaSchedule` (`config.py`, exported from `f404`) is a frozen `StrictModel`
   sibling to `DesignInputs` (ADR-0005). Standardized on GE engine-level PLA
