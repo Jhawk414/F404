@@ -353,6 +353,10 @@ def test_quoted_scalar_pla_preserves_precision_at_schedule_boundaries():
         RunConfig.model_validate({
             'sweep': {'mach': 0, 'alt': 0, 'dts': 0, 'pla': below_idle, 'out': 'deck'}
         })
+    with pytest.raises(ValueError, match='flight idle'):
+        RunConfig.model_validate({
+            'sweep': {'mach': 0, 'alt': 0, 'dts': 0, 'pla': '30.9999999996,129.9999999996,33', 'out': 'deck'}
+        })
 
 
 @pytest.mark.parametrize('kwargs', [
