@@ -71,10 +71,13 @@ def _snap(solved, commands):
 
 
 def _keyed(df, label, other, key=_KEY):
-    """Index a deck by ``key``, matched at 1e-6, so a fractional grid stays distinct.
+    """Index a deck by ``key``.
 
-    ``other`` is the deck it is compared with, for ``_with_inputs``. Two rows
-    on one key is an error, not a silent pairing.
+    Numeric key columns other than ``PLA`` match at ``1e-6`` so fractional
+    grids stay distinct; ``PLA`` matches at full float64 precision so closely
+    spaced angles near schedule boundaries stay distinct. ``other`` is the
+    deck it is compared with, for ``_with_inputs``. Two rows on one key is an
+    error, not a silent pairing.
     """
     out = _with_inputs(df, other)
     out = out.assign(**{c: out[c].round(6) for c in key if c not in ('mode', 'PLA')})

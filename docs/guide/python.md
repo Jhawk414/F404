@@ -70,9 +70,11 @@ sibling to `DesignInputs`:
 | `idle_Tt4` | `2500.0` | Provisional dry `Tt4` at `idle_pla`, R |
 | `min_ab_Tt7` | `1900.0` | Provisional wet `Tt7` at `min_ab_pla`, R (`FAR_ab` ≈ 0.006) |
 
-`PlaSchedule.resolve(pla, inputs)` returns `(mode, Tt4_cmd, Tt7_cmd)`. Angles
-below `idle_pla` (including ground idle `18.1°`) are intentionally rejected
-until `#25`/`#8` calibrate idle with dry `A8` opening.
+`PlaSchedule.resolve(pla, inputs)` validates schedule temperatures against
+`inputs` (`idle_Tt4 < mil_Tt4`, `min_ab_Tt7 < max_Tt7`), rejects non-finite or
+out-of-range PLA values, and returns `PowerCommand(mode, Tt4_cmd, Tt7_cmd)`.
+Angles below `idle_pla` (including ground idle `18.1°`) are intentionally
+rejected until `#25`/`#8` calibrate idle with dry `A8` opening.
 
 ## `design(inputs=DesignInputs(), *, schedules=PlaSchedule(), verbose=False)`
 

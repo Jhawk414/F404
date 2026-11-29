@@ -230,8 +230,9 @@ f404 compare old.csv new.csv --cols Fn,TSFC,BPR --changed-only
   for throttle decks, and `(alt, dTs, MN, PLA)` when both decks carry `PLA` (so
   recalibrated schedules report `T4_cmd`/`T7_cmd` shifts as compared columns;
   comparing a PLA deck with a throttle deck is an error).
-  - alt, dTs, MN and the commands match at 1e-6, so fractional grids stay
-    distinct.
+  - `alt`, `dTs`, `MN`, `T4_cmd`, and `T7_cmd` match at 1e-6 so fractional grids
+    stay distinct; `PLA` matches at full float64 precision so closely spaced
+    angles near schedule boundaries stay distinct.
   - Full-envelope decks (both modes) compare too.
   - Points in only one deck are listed.
   - Decks from before #27 have no command columns. Their solved T4 (dry) or
