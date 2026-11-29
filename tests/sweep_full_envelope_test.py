@@ -9,8 +9,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from f404.config import DesignInputs
-from f404.problems import design
+from f404.config import DesignInputs, PlaSchedule
+from f404.problems import Engine, design
 from f404.sweep_full_envelope import (
     DEFAULT_ALTS,
     DEFAULT_DRY_POWERS,
@@ -97,6 +97,17 @@ def test_unknown_mode_is_rejected_before_any_work(call):
 def test_pla_argument_conflicts_fail_fast(call, match):
     with pytest.raises(ValueError, match=match):
         call()
+
+
+@pytest.mark.parametrize('schedules, match', [
+    (PlaSchedule(idle_Tt4=3100.0), 'idle_Tt4'),
+    (PlaSchedule(min_ab_Tt7=3700.0), 'min_ab_Tt7'),
+])
+def test_pla_sweep_validates_schedule_temperatures_before_solving(schedules, match):
+    stub = Engine(prob=None, inputs=DesignInputs(), anchor=None, ps_guesses=(),
+                  schedules=schedules)
+    with pytest.raises(ValueError, match=match):
+        sweep(stub, pla=[87.0])
 
 
 def test_run_sweeps_rejects_bad_args_before_creating_out_dir(tmp_path):

@@ -124,10 +124,11 @@ class PlaSchedule(StrictModel):
     def resolve(self, pla: float, inputs: DesignInputs) -> PowerCommand:
         """Map one PLA angle (deg) to ``PowerCommand(mode, Tt4_cmd, Tt7_cmd)``.
 
-        Assumes ``validate_against(inputs)`` has already run at the boundary
-        (``design()`` / ``RunConfig``) and ``pla`` is a finite float.
+        Calls ``validate_against(inputs)`` and requires a finite ``pla``
+        within ``[idle_pla, max_ab_pla]``.
         """
-        if pla < self.idle_pla or pla > self.max_ab_pla:
+        self.validate_against(inputs)
+        if not math.isfinite(pla) or pla < self.idle_pla or pla > self.max_ab_pla:
             raise ValueError(
                 f"pla ({pla:g} deg) must lie in [{self.idle_pla:g}, {self.max_ab_pla:g}] deg "
                 "(values below flight idle are intentionally excluded until #25)"
@@ -197,7 +198,11 @@ def parse_range(text):
 
 
 def expand_range(lo, hi, step):
-    """Return inclusive ascending range values, rounded as the CLI has done."""
+    """Return inclusive ascending range values.
+
+    The range start ``lo`` keeps exact float precision; stepped points
+    (index >= 1) round to 9 decimal places as the CLI has done.
+    """
     n_steps = (hi - lo) / step
     if not math.isfinite(n_steps):
         raise RangeError("range has too many steps to represent as an axis")
@@ -208,7 +213,7 @@ def expand_range(lo, hi, step):
             f"maximum is {MAX_AXIS_POINTS}. "
             "Use a larger step or a narrower range."
         )
-    values = [round(lo + step * index, 9) for index in range(n)]
+    values = [float(lo)] + [round(lo + step * index, 9) for index in range(1, n)]
     if not all(math.isfinite(v) for v in values):
         raise RangeError("range expansion produced non-finite axis values")
     if len(set(values)) != len(values):
@@ -378,7 +383,6 @@ class RunConfig(StrictModel):
     @model_validator(mode='after')
     def _check_schedules(self):
         if self.sweep.pla is not None:
-            self.schedules.validate_against(self.design)
             for angle in self.sweep.pla:
                 self.schedules.resolve(angle, self.design)
         return self

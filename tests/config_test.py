@@ -329,9 +329,34 @@ def test_pla_schedule_supports_collapsed_detent_and_rejects_out_of_range():
     assert (mode, tt4) == ('wet', 3100.0)
     assert tt7 > sched.min_ab_Tt7
 
-    for bad in (18.1, 30.9, 130.1):
+    for bad in (18.1, 30.9, 130.1, math.nan, math.inf, -math.inf):
         with pytest.raises(ValueError):
             sched.resolve(bad, inputs)
+
+    # Direct resolve() enforces schedule-to-DesignInputs compatibility
+    with pytest.raises(ValueError, match='idle_Tt4'):
+        PlaSchedule(idle_Tt4=3100.0).resolve(87.0, inputs)
+    with pytest.raises(ValueError, match='min_ab_Tt7'):
+        PlaSchedule().resolve(87.0, DesignInputs(max_Tt7=1800.0))
+
+
+def test_quoted_scalar_pla_preserves_precision_at_schedule_boundaries():
+    sched, inputs = PlaSchedule(), DesignInputs()
+    near_ab = '92.4999999996'
+    assert pla_axis(near_ab) == [92.4999999996]
+    assert sched.resolve(pla_axis(near_ab)[0], inputs) == sched.resolve(92.4999999996, inputs)
+    assert sched.resolve(pla_axis(near_ab)[0], inputs).mode == 'dry'
+
+    below_idle = '30.9999999996'
+    assert pla_axis(below_idle) == [30.9999999996]
+    with pytest.raises(ValueError, match='flight idle'):
+        RunConfig.model_validate({
+            'sweep': {'mach': 0, 'alt': 0, 'dts': 0, 'pla': below_idle, 'out': 'deck'}
+        })
+    with pytest.raises(ValueError, match='flight idle'):
+        RunConfig.model_validate({
+            'sweep': {'mach': 0, 'alt': 0, 'dts': 0, 'pla': '30.9999999996,129.9999999996,33', 'out': 'deck'}
+        })
 
 
 @pytest.mark.parametrize('kwargs', [
