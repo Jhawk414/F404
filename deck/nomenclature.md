@@ -10,18 +10,18 @@ Temperature-driven sweeps use `INPUT_COLUMNS`; PLA sweeps insert `PLA` between `
 
 | Column | Units | Notes | Description |
 |---|---|---|---|
-| `mode` | — | `'dry'` or `'wet'` | Afterburner operating mode (`'wet'` when `T7_cmd` exceeds augmentor inlet temperature) |
+| `mode` | — | `'dry'` or `'wet'` | Commanded operating mode: `'wet'` for every wet-throttle row, and for PLA rows at or above `min_ab_pla` (`'dry'` otherwise) |
 | `converged` | bool | `True` or `False` | `True` when Newton converged without bound saturation and met commanded exit temperatures |
 | `alt` | ft | Input | Pressure altitude |
 | `dTs` | degR | Input | Ambient temperature offset from ISA ($\Delta T_{\text{std}}$) |
 | `MN` | — | Input | Flight Mach number (static points are flown at `0.001`) |
-| `PLA` | deg | `cycle_deck_pla.csv` only | GE engine-level power lever angle (`31°` flight idle, `87°` MIL, `92.5°` AB gate, `130°` max AB) |
+| `PLA` | deg | `cycle_deck_pla.csv` only | GE engine-level power lever angle; see [`PlaSchedule`](../docs/guide/python.md#plaschedule) for landmarks |
 | `T4_cmd` | degR | Command | Commanded core burner exit total temperature (`OD.balance.rhs:FAR_core`) |
 | `T7_cmd` | degR | Command | Commanded afterburner exit total temperature (`OD.aug_ctrl.Tt7_cmd`; `0.0` for dry points) |
 
 ## Output columns
 
-All 53 columns from `DECK_COLUMNS` appear in the order listed below, grouped here by subsystem for readability. Paths are relative to `OD.` on the solved OpenMDAO problem unless noted as derived.
+Every column from `DECK_COLUMNS` appears in the order listed below, grouped here by subsystem for readability. Paths are relative to `OD.` on the solved OpenMDAO problem unless noted as derived.
 
 ### Overall performance
 
@@ -33,7 +33,7 @@ All 53 columns from `DECK_COLUMNS` appear in the order listed below, grouped her
 | `W` | lbm/s | `balance.W` | Total engine inlet mass flow |
 | `BPR` | — | `balance.BPR` | Bypass ratio (bypass-to-core mass flow ratio) |
 | `FAR_core` | — | `balance.FAR_core` | Core combustor fuel-to-air ratio |
-| `FAR_ab` | — | `balance.FAR_ab` | Afterburner fuel-to-air ratio (near zero when dry) |
+| `FAR_ab` | — | `balance.FAR_ab` | Afterburner fuel-to-air ratio (`0.0` when dry) |
 
 ### Pressure ratios
 
@@ -123,7 +123,7 @@ All 53 columns from `DECK_COLUMNS` appear in the order listed below, grouped her
 | Value | Meaning |
 |---|---|
 | *(blank)* | Point converged and satisfied all checks (`converged == True`) |
-| `AnalysisError` | OpenMDAO Newton solver failed to converge within `SWEEP_MAXITER` (20) iterations |
+| `AnalysisError` | OpenMDAO Newton solver failed to converge within `SWEEP_MAXITER` iterations |
 | `RuntimeError` | Linear solver encountered a singular or rank-deficient Jacobian |
-| `bound:<state>` | A `BalanceComp` state saturated within 1% of its lower or upper bound (for example, `bound:balance.BPR`) |
-| `target` | Solved `T4` (or `T7` on wet points) missed `T4_cmd` / `T7_cmd` by more than 5 degR |
+| `bound:<state>` | A `BalanceComp` state saturated within `_BOUND_TOL_FRAC` of its bound width (or of the bound for half-bounded states; for example, `bound:balance.BPR`) |
+| `target` | Solved `T4`, and on wet points also `T7`, missed its command by more than `_TARGET_TOL_DEGR` |
