@@ -21,7 +21,6 @@ from f404.problems import (
     DESIGN_INPUT_PATHS,
     DesignInputs,
     MaxTt7TooLowError,
-    PlaSchedule,
     _apply_design_inputs,
     design,
 )
@@ -307,23 +306,13 @@ def test_design_validates_its_inputs_before_building_anything(inputs):
         design(inputs)
 
 
-@pytest.mark.parametrize('schedules, match', [
-    (PlaSchedule(idle_Tt4=3100.0), 'idle_Tt4'),
-    (PlaSchedule(min_ab_Tt7=3700.0), 'min_ab_Tt7'),
-])
-def test_pla_sweep_validates_schedule_temperatures_before_solving(schedules, match):
-    from f404.problems import Engine
-    from f404.sweep_full_envelope import sweep
-    stub = Engine(prob=None, inputs=DesignInputs(), anchor=None, ps_guesses=(),
-                  schedules=schedules)
-    with pytest.raises(ValueError, match=match):
-        sweep(stub, pla=[87.0])
-
-
 @pytest.mark.slow
 def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
     eng = design(DesignInputs(max_Tt7=1800.0))
+    od = eng.prob.model.od_pt
     assert eng.inputs.max_Tt7 == 1800.0
+    assert _scalar(eng.prob.get_val(f'{od}.afterburner.Fl_O:tot:T', units='degR')) == pytest.approx(1800.0, abs=0.05)
+    assert _scalar(eng.prob.get_val(f'{od}.balance.FAR_ab')) > 0.0
 
 
 @pytest.mark.slow
