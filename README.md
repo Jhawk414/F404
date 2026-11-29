@@ -67,7 +67,7 @@ Run the default sweep from the committed [`run.yml`](run.yml), or size the engin
 and sweep it from Python:
 
 ```bash
-f404 run.yml                              # dry + wet grid; decks in deck/
+f404 run.yml                              # dry + wet grid; decks in deck/ (columns in deck/nomenclature.md)
 f404 sweep --pla 31,130,33                # unified dry-to-max-AB PLA sweep
 f404 sweep --mode wet --alt 0,10000,2500  # a custom temperature-driven sweep
 f404 design                               # size the engine and print the results
@@ -83,7 +83,8 @@ deck = sweep(eng, mach=[0.001, 0.4], alt=0, dts=0, pla=[130, 92.5, 87, 31])
 ```
 
 Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
-[Python guide](docs/guide/python.md) covers the API.
+[Python guide](docs/guide/python.md) covers the API, and
+[`deck/nomenclature.md`](deck/nomenclature.md) documents every deck CSV column.
 
 ## Development
 
