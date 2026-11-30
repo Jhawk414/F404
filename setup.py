@@ -18,7 +18,7 @@ optional_dependencies = {
         'pytest>=7.0',
         'pytest-cov',
         # Parallelizes the full CI run; see f404_test_workflow.yml.
-        'pytest-xdist>=3.2',
+        'pytest-xdist>=3.2.1',
     ]
 }
 
