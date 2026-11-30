@@ -36,10 +36,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -75,8 +75,11 @@ jobs:
           # Ubuntu that ubuntu-latest now resolves to (26.04).
           - OS: ubuntu-24.04
             PY: '3.9'
+          # Coverage runs on this entry only; tracing costs about a quarter
+          # of the run and the other entries add no information.
           - OS: ubuntu-latest
             PY: '3.12'
+            COV: '--cov=f404 --cov-report=term-missing'
           - OS: macos-latest
             PY: '3.12'
 
@@ -86,10 +89,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.PY }}
 
@@ -100,4 +103,4 @@ jobs:
 
       - name: Run tests
         run: |
-          pytest tests --cov=f404 --cov-report=term-missing -v
+          pytest tests -n auto --dist worksteal --durations=25 ${{ matrix.COV }} -v
