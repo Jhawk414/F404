@@ -8,8 +8,10 @@ everything else reads the model programmatically.
 """
 import io
 
+import openmdao.api as om
 import pytest
 
+from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.printer import page_viewer, print_perf
 
 # One table per component family. A missing section means a name in
@@ -18,15 +20,25 @@ TABLE_HEADINGS = ('FLOW STATION', 'COMPRESSOR', 'BURNER', 'TURBINE',
                   'MIXER', 'NOZZLE', 'SHAFT', 'BLEED')
 
 
+@pytest.fixture(scope='module')
+def unsolved():
+    """The model after setup, with no solve: the printer only needs names to
+    resolve, and the values these tests check for are labels, not numbers."""
+    prob = om.Problem(reports=False)
+    prob.model = MPMixedFlowTurbofan()
+    prob.setup()
+    prob.final_setup()
+    return prob
+
+
 def rendered(render, *args, **kwargs):
     out = io.StringIO()
     render(*args, file=out, **kwargs)
     return out.getvalue()
 
 
-@pytest.mark.slow
-def test_page_viewer_renders_every_table_for_the_design_duct(problem):
-    prob, _ = problem
+def test_page_viewer_renders_every_table_for_the_design_duct(unsolved):
+    prob = unsolved
 
     out = rendered(page_viewer, prob, 'DESIGN', afterburn=False)
 
@@ -35,11 +47,10 @@ def test_page_viewer_renders_every_table_for_the_design_duct(problem):
         assert heading in out.upper(), f"{heading} table missing"
 
 
-@pytest.mark.slow
-def test_page_viewer_renders_every_table_for_the_od_combustor(problem):
+def test_page_viewer_renders_every_table_for_the_od_combustor(unsolved):
     # DESIGN's afterburner is a Duct and OD's is a Combustor, and the
     # printer asks both configurations for a burner table.
-    prob, _ = problem
+    prob = unsolved
 
     out = rendered(page_viewer, prob, 'OD')
 
@@ -47,9 +58,8 @@ def test_page_viewer_renders_every_table_for_the_od_combustor(problem):
         assert heading in out.upper(), f"{heading} table missing"
 
 
-@pytest.mark.slow
-def test_print_perf_reports_the_headline_numbers(problem):
-    prob, _ = problem
+def test_print_perf_reports_the_headline_numbers(unsolved):
+    prob = unsolved
 
     out = rendered(print_perf, prob, 'DESIGN')
 
