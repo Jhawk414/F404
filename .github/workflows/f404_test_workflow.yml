@@ -99,5 +99,10 @@ jobs:
           python -m pip install -e .[all]
 
       - name: Run tests
+        # One BLAS thread per worker: with -n auto, each worker's default
+        # thread pool would otherwise compete for the same few cores.
+        env:
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
         run: |
           pytest tests -n auto --dist worksteal --durations=25 --cov=f404 --cov-report=term-missing -v
