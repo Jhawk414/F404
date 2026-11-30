@@ -100,4 +100,4 @@ jobs:
 
       - name: Run tests
         run: |
-          pytest tests -n auto --dist worksteal --cov=f404 --cov-report=term-missing -v
+          pytest tests -n auto --dist worksteal --durations=25 --cov=f404 --cov-report=term-missing -v
