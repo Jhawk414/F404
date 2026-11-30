@@ -26,6 +26,16 @@ def pytest_configure(config):
     os.environ.setdefault('OPENMDAO_WORKDIR', tempfile.mkdtemp(prefix='f404_om_'))
 
 
+def pytest_collection_modifyitems(items):
+    """Collect `slow` tests first so xdist starts them before the fast ones.
+
+    With the slow solves queued last, one worker can pick up a 2-minute sweep
+    test at the end of the run while the others sit idle. Python's sort is
+    stable, so order within each group is unchanged.
+    """
+    items.sort(key=lambda item: item.get_closest_marker('slow') is None)
+
+
 @pytest.fixture(scope='session')
 def problem():
     """Converged single-engine problem, OD at SLS max AB. Read-only."""
