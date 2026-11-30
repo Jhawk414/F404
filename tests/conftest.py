@@ -21,9 +21,17 @@ def pytest_configure(config):
     """Send OpenMDAO's ``<script>_out/`` folders to a temp dir, not the cwd.
 
     Tests that call ``om.Problem()`` directly bypass design()'s
-    ``reports=False``. An explicit OPENMDAO_WORKDIR is respected.
+    ``reports=False``. An explicit OPENMDAO_WORKDIR is respected. Under
+    xdist each worker gets its own subdirectory: OpenMDAO numbers problems per
+    process and clears an existing report directory at setup, so workers
+    sharing one would delete each other's output.
     """
-    os.environ.setdefault('OPENMDAO_WORKDIR', tempfile.mkdtemp(prefix='f404_om_'))
+    workdir = os.environ.get('OPENMDAO_WORKDIR') or tempfile.mkdtemp(prefix='f404_om_')
+    worker = os.environ.get('PYTEST_XDIST_WORKER')  # 'gw0', 'gw1', ...; unset otherwise
+    if worker:
+        workdir = os.path.join(workdir, worker)
+        os.makedirs(workdir, exist_ok=True)
+    os.environ['OPENMDAO_WORKDIR'] = workdir
 
 
 def pytest_collection_modifyitems(items):
