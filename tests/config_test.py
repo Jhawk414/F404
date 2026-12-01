@@ -248,6 +248,11 @@ def test_range_expansion_rejects_an_uneven_step():
         expand_range(0, 10, 3)
 
 
+def test_dts_range_rejects_an_interior_point_rounded_past_the_upper_bound():
+    with pytest.raises(RangeError, match='strictly ascending at 9-digit precision'):
+        dts_axis('1e-10,9e-10,4e-10')
+
+
 def test_range_expansion_checks_point_limit_before_allocating():
     with pytest.raises(RangeError, match='maximum is 10000'):
         expand_range(0, 10_000, 1)
@@ -369,6 +374,9 @@ def test_quoted_pla_range_preserves_upper_endpoint_at_schedule_boundary():
     values = pla_axis('31,92.4999999996,61.4999999996')
     assert values == [92.4999999996, 31.0]
     assert PlaSchedule().resolve(values[0], DesignInputs()).mode == 'dry'
+    assert pla_axis('31.0000000004,130.0000000004,33') == [
+        130.0000000004, 97.0, 64.0, 31.0000000004,
+    ]
 
 
 @pytest.mark.parametrize('kwargs', [

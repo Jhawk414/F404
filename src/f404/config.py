@@ -222,8 +222,11 @@ def expand_range(lo, hi, step):
         values.append(hi)
     if not all(math.isfinite(v) for v in values):
         raise RangeError("range expansion produced non-finite axis values")
-    if len(set(values)) != len(values):
-        raise RangeError("range step collapses to duplicate axis values at 9-digit precision")
+    if any(a >= b for a, b in zip(values, values[1:])):
+        raise RangeError(
+            "range values must be strictly ascending at 9-digit precision. "
+            "Use a larger step."
+        )
     return values
 
 
