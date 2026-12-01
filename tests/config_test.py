@@ -359,6 +359,12 @@ def test_quoted_scalar_pla_preserves_precision_at_schedule_boundaries():
         })
 
 
+def test_quoted_pla_range_preserves_upper_endpoint_at_schedule_boundary():
+    values = pla_axis('31,92.4999999996,61.4999999996')
+    assert values == [92.4999999996, 31.0]
+    assert PlaSchedule().resolve(values[0], DesignInputs()).mode == 'dry'
+
+
 @pytest.mark.parametrize('kwargs', [
     {'idle_pla': 87.0, 'mil_pla': 87.0},
     {'mil_pla': 95.0, 'min_ab_pla': 92.5},

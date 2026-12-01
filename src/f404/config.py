@@ -198,10 +198,10 @@ def parse_range(text):
 
 
 def expand_range(lo, hi, step):
-    """Return inclusive ascending range values.
+    """Return inclusive ascending values for a range validated by ``parse_range``.
 
-    The range start ``lo`` keeps exact float precision; stepped points
-    (index >= 1) round to 9 decimal places as the CLI has done.
+    Both endpoints retain their float precision. Interior points round to
+    9 decimal places.
     """
     n_steps = (hi - lo) / step
     if not math.isfinite(n_steps):
@@ -213,7 +213,9 @@ def expand_range(lo, hi, step):
             f"maximum is {MAX_AXIS_POINTS}. "
             "Use a larger step or a narrower range."
         )
-    values = [float(lo)] + [round(lo + step * index, 9) for index in range(1, n)]
+    values = [float(lo)] + [round(lo + step * index, 9) for index in range(1, n - 1)]
+    if n > 1:
+        values.append(float(hi))
     if not all(math.isfinite(v) for v in values):
         raise RangeError("range expansion produced non-finite axis values")
     if len(set(values)) != len(values):
