@@ -229,6 +229,7 @@ def test_both_throttle_axes_are_required(missing):
 def test_range_helpers_match_cli_behavior():
     assert parse_range('0,0.6,0.2') == (0.0, 0.6, 0.2)
     assert expand_range(0, 0.6, 0.2) == [0.0, 0.2, 0.4, 0.6]
+    assert all(type(value) is float for value in expand_range(0, 10, 5))
     assert mach_axis('0,0.6,0.2') == [0.0, 0.2, 0.4, 0.6]
     assert alt_axis('0,5000,2500') == [0.0, 2500.0, 5000.0]
     assert dts_axis('-30,30,10') == [0.0, 10.0, 20.0, 30.0, -10.0, -20.0, -30.0]
@@ -240,6 +241,16 @@ def test_range_helpers_match_cli_behavior():
 def test_range_expansion_rejects_unrepresentable_step_counts():
     with pytest.raises(RangeError, match='too many steps'):
         expand_range(*parse_range('0,1,1e-30'))
+
+
+def test_range_expansion_rejects_an_uneven_step():
+    with pytest.raises(RangeError, match='does not divide'):
+        expand_range(0, 10, 3)
+
+
+def test_dts_range_rejects_an_interior_point_rounded_past_the_upper_bound():
+    with pytest.raises(RangeError, match='strictly ascending at 9-digit precision'):
+        dts_axis('1e-10,9e-10,4e-10')
 
 
 def test_range_expansion_checks_point_limit_before_allocating():
@@ -357,6 +368,15 @@ def test_quoted_scalar_pla_preserves_precision_at_schedule_boundaries():
         RunConfig.model_validate({
             'sweep': {'mach': 0, 'alt': 0, 'dts': 0, 'pla': '30.9999999996,129.9999999996,33', 'out': 'deck'}
         })
+
+
+def test_quoted_pla_range_preserves_upper_endpoint_at_schedule_boundary():
+    values = pla_axis('31,92.4999999996,61.4999999996')
+    assert values == [92.4999999996, 31.0]
+    assert PlaSchedule().resolve(values[0], DesignInputs()).mode == 'dry'
+    assert pla_axis('31.0000000004,130.0000000004,33') == [
+        130.0000000004, 97.0, 64.0, 31.0000000004,
+    ]
 
 
 @pytest.mark.parametrize('kwargs', [

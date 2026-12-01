@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **371 tests (322 fast, 49 slow)**, covering
+- The full local suite collects **374 tests (325 fast, 49 slow)**, covering
   sizing goldens, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -39,8 +39,11 @@ Architecture records:
 - [ADR-0006](../docs/adr/0006-pla-definition.md): GE engine-level PLA
   definition, provisional `PlaSchedule`, and unified PLA sweep axis.
 
-## Latest work: parallel full CI (#71) and deck nomenclature (#68)
+## Latest work
 
+- [PR #74](https://github.com/Jhawk414/F404/pull/74) fixes
+  [#69](https://github.com/Jhawk414/F404/issues/69). Quoted ranges keep their
+  exact upper endpoint so a PLA below the afterburner gate stays dry.
 - [PR #71](https://github.com/Jhawk414/F404/pull/71) added `pytest-xdist`
   (`>=3.2.1`) to test extras and parallelized the full CI job (`-n auto --dist
   worksteal`), sorting `slow` tests first, isolating each worker's
@@ -51,9 +54,6 @@ Architecture records:
 - [PR #68](https://github.com/Jhawk414/F404/pull/68) (`v0.4.1`) added
   [`deck/nomenclature.md`](../deck/nomenclature.md) with a drift guard against
   `sweep_utils` columns.
-- Follow-up from the #67 re-review: [#69](https://github.com/Jhawk414/F404/issues/69)
-  tracks keeping `expand_range()`'s upper endpoint `hi` exact at PLA schedule
-  boundaries.
 
 ## Earlier work: PLA follow-up (#64, #65) and PLA definition (#30)
 
@@ -138,14 +138,10 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 
 ## Next work
 
-**#69 → #72 / #57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
+**#72 / #57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
 [#38](https://github.com/Jhawk414/F404/issues/38) builds on #57's single bounds
 table and is otherwise independent.
 
-Why this order shifted from the 28 Nov handoff:
-
-- **#69 first:** ~10-line precision fix at PLA range ends with zero deck/golden
-  impact.
 - **#72 before #46 (can run alongside #57):** ~20 slow tests account for 81% of
   full-suite CPU time (including four overlapping-looking failed-point tests at
   82–100 s each on CI). Pruning/shrinking true duplicates now gives `#46` a fast
@@ -169,7 +165,6 @@ Why this order shifted from the 28 Nov handoff:
 
 | Issue | Remaining scope |
 |---|---|
-| [#69](https://github.com/Jhawk414/F404/issues/69) | Keep `expand_range()` upper endpoint `hi` exact at PLA schedule boundaries (mirroring `lo` from #67) + `config_test.py` case |
 | [#72](https://github.com/Jhawk414/F404/issues/72) | Audit the ~20 slowest tests (81% of suite CPU time) and keep, shrink, merge, or delete redundant slow solves (preserving convergence/golden guards) |
 | [#57](https://github.com/Jhawk414/F404/issues/57) | Single-source balance bounds (drop `_OD_BOUNDS` and its drift test), DESIGN bound check, exported infeasible-sizing error, and `W` guess seeding from `DESIGN.balance.W` / `fn_target` (per #58 & AIAA 2026-4499 review) |
 | [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
