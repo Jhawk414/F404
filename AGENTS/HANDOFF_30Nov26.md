@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **372 tests (323 fast, 49 slow)**, covering
+- The full local suite collects **374 tests (325 fast, 49 slow)**, covering
   sizing goldens, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -44,7 +44,6 @@ Architecture records:
 - [PR #74](https://github.com/Jhawk414/F404/pull/74) fixes
   [#69](https://github.com/Jhawk414/F404/issues/69). Quoted ranges keep their
   exact upper endpoint so a PLA below the afterburner gate stays dry.
-
 - [PR #71](https://github.com/Jhawk414/F404/pull/71) added `pytest-xdist`
   (`>=3.2.1`) to test extras and parallelized the full CI job (`-n auto --dist
   worksteal`), sorting `slow` tests first, isolating each worker's
