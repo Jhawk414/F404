@@ -229,6 +229,7 @@ def test_both_throttle_axes_are_required(missing):
 def test_range_helpers_match_cli_behavior():
     assert parse_range('0,0.6,0.2') == (0.0, 0.6, 0.2)
     assert expand_range(0, 0.6, 0.2) == [0.0, 0.2, 0.4, 0.6]
+    assert all(type(value) is float for value in expand_range(0, 10, 5))
     assert mach_axis('0,0.6,0.2') == [0.0, 0.2, 0.4, 0.6]
     assert alt_axis('0,5000,2500') == [0.0, 2500.0, 5000.0]
     assert dts_axis('-30,30,10') == [0.0, 10.0, 20.0, 30.0, -10.0, -20.0, -30.0]
@@ -240,6 +241,11 @@ def test_range_helpers_match_cli_behavior():
 def test_range_expansion_rejects_unrepresentable_step_counts():
     with pytest.raises(RangeError, match='too many steps'):
         expand_range(*parse_range('0,1,1e-30'))
+
+
+def test_range_expansion_rejects_an_uneven_step():
+    with pytest.raises(RangeError, match='does not divide'):
+        expand_range(0, 10, 3)
 
 
 def test_range_expansion_checks_point_limit_before_allocating():

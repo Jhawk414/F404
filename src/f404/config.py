@@ -173,6 +173,11 @@ def parse_range(text):
         raise RangeError(
             f"min,max,step must all be numbers, got {raw!r}. Example: 0,10000,1000"
         ) from None
+    _range_step_count(lo, hi, step, raw)
+    return lo, hi, step
+
+
+def _range_step_count(lo, hi, step, raw):
     if not all(math.isfinite(v) for v in (lo, hi, step)):
         raise RangeError(f"min,max,step must be finite, got {raw!r}")
     if step <= 0:
@@ -188,34 +193,33 @@ def parse_range(text):
     n_steps = (hi - lo) / step
     if not math.isfinite(n_steps):
         raise RangeError(f"range has too many steps to represent in {raw!r}")
-    if abs(n_steps - round(n_steps)) > _STEP_TOL * max(1.0, n_steps):
+    steps = round(n_steps)
+    if abs(n_steps - steps) > _STEP_TOL * max(1.0, n_steps):
         raise RangeError(
             f"step {step:g} does not divide max - min ({hi - lo:g}) evenly in "
             f"{raw!r}; the sweep would stop at {lo + math.floor(n_steps) * step:g}, "
             f"short of max {hi:g}. Adjust max or step."
         )
-    return lo, hi, step
+    return steps
 
 
 def expand_range(lo, hi, step):
-    """Return inclusive ascending values for a range validated by ``parse_range``.
+    """Validate and expand a numeric range into inclusive ascending values.
 
     Both endpoints retain their float precision. Interior points round to
     9 decimal places.
     """
-    n_steps = (hi - lo) / step
-    if not math.isfinite(n_steps):
-        raise RangeError("range has too many steps to represent as an axis")
-    n = int(round(n_steps)) + 1
+    lo, hi, step = float(lo), float(hi), float(step)
+    n = _range_step_count(lo, hi, step, (lo, hi, step)) + 1
     if n > MAX_AXIS_POINTS:
         raise RangeError(
             f"range has too many steps: axis has {n} points; "
             f"maximum is {MAX_AXIS_POINTS}. "
             "Use a larger step or a narrower range."
         )
-    values = [float(lo)] + [round(lo + step * index, 9) for index in range(1, n - 1)]
+    values = [lo] + [round(lo + step * index, 9) for index in range(1, n - 1)]
     if n > 1:
-        values.append(float(hi))
+        values.append(hi)
     if not all(math.isfinite(v) for v in values):
         raise RangeError("range expansion produced non-finite axis values")
     if len(set(values)) != len(values):
