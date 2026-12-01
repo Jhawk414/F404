@@ -138,7 +138,7 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 
 ## Next work
 
-**#69 → #72 → #57 → #46 phases 1–3 → #48 → #60 + #8 + #25 + #35, measuring #3.**
+**#69 → #72 / #57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
 [#38](https://github.com/Jhawk414/F404/issues/38) builds on #57's single bounds
 table and is otherwise independent.
 
@@ -146,10 +146,12 @@ Why this order shifted from the 28 Nov handoff:
 
 - **#69 first:** ~10-line precision fix at PLA range ends with zero deck/golden
   impact.
-- **#72 before #57/#46:** ~20 slow tests account for 81% of full-suite CPU time
-  (including four overlapping-looking failed-point tests at 82–100 s each on
-  CI). Pruning/shrinking them now establishes a fast baseline before `#46` adds
-  multiprocessing and sweep tests, and speeds up every subsequent PR.
+- **#72 before #46 (can run alongside #57):** ~20 slow tests account for 81% of
+  full-suite CPU time (including four overlapping-looking failed-point tests at
+  82–100 s each on CI). Pruning/shrinking true duplicates now gives `#46` a fast
+  baseline and speeds up every subsequent PR, without gating `#57` (their only
+  overlap is `tests/sweep_utils_test.py`). Keep the convergence and golden tests
+  that `#57` and `#60` lean on.
 - **#57 ahead of #46:** `#46` MVP requires infeasible designs to surface as
   failed rows with a reason, and wide parametric sweeps hit the hardcoded
   `OD.balance.W = 100` NaN blowup on smaller `fn_target` values (explained by
@@ -157,23 +159,25 @@ Why this order shifted from the 28 Nov handoff:
   first gives `#46` the single-source bounds table, DESIGN bound checks,
   exported infeasible-sizing error, and scaled `W` guesses from day one without
   throwaway error handling.
-- **#46 phases 1–3** then start with the six open design gaps from its 29 Nov
-  comment settled up front (worker parity vs. warm-start and `DESIGN` `PsResid`
-  caches, `DESIGN` row extraction + column prefixes, `PlaSchedule` integration,
-  `compute_totals()` traps, worker BLAS/OpenMP thread caps + `spawn`
-  picklability, and opt-in `SweepRunner`/`run_point()` failure diagnostics).
+- **#46 phases 1–3:** uses Tt4/Tt7 `throttle` (and provisional `pla`), so it
+  does not wait for calibration; settle the six gaps from the 29 Nov comment
+  before Phase 1.
+- **#48 → #60 + #35 → #8 + #25:** build and verify the fitter first (`#48`),
+  then land the two physics changes (`#60` HPX shaft balance, `#35` combustion
+  efficiency) before running the `#8 + #25` fits so goldens move once before the
+  first baseline fit and `HPX` has a nonzero Jacobian.
 
 | Issue | Remaining scope |
 |---|---|
 | [#69](https://github.com/Jhawk414/F404/issues/69) | Keep `expand_range()` upper endpoint `hi` exact at PLA schedule boundaries (mirroring `lo` from #67) + `config_test.py` case |
-| [#72](https://github.com/Jhawk414/F404/issues/72) | Audit the ~20 slowest tests (81% of suite CPU time) and keep, shrink, merge, or delete redundant slow solves |
+| [#72](https://github.com/Jhawk414/F404/issues/72) | Audit the ~20 slowest tests (81% of suite CPU time) and keep, shrink, merge, or delete redundant slow solves (preserving convergence/golden guards) |
 | [#57](https://github.com/Jhawk414/F404/issues/57) | Single-source balance bounds (drop `_OD_BOUNDS` and its drift test), DESIGN bound check, exported infeasible-sizing error, and `W` guess seeding from `DESIGN.balance.W` / `fn_target` (per #58 & AIAA 2026-4499 review) |
-| [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (both `throttle` and `pla` / `PlaSchedule`), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
+| [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
 | [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving goldens |
-| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`. Fixing it applies the 250 hp extraction, moves every deck and golden, and should land with a recalibration (#48); re-add `HPX` to `DesignInputs` then |
-| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, together, run with #48 |
-| [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners; recalibrate max AB afterward |
-| [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
+| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`. Fixing it applies the 250 hp extraction, moves every deck and golden, and should land before the baseline `#8`/`#25` fit so `HPX` is active in the Jacobian; re-add `HPX` to `DesignInputs` then |
+| [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners; land before wet calibration and recalibrate max AB afterward |
+| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, together, run with #48 after #60 + #35 |
+| [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; capture baseline before model changes and measure alongside calibration |
 | [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and OD airflow ceiling (independent once #57 lands) |
 
 ### PLA and calibration constraints
