@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **364 tests (333 fast, 31 slow)**, covering
+- The full local suite collects **353 tests (333 fast, 20 slow)**, covering
   sizing goldens, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -44,10 +44,10 @@ Architecture records:
 - [PR #75](https://github.com/Jhawk414/F404/pull/75) closes
   [#72](https://github.com/Jhawk414/F404/issues/72). Pruned, shrunk, and
   consolidated the slowest tests across `sweep_full_envelope_test.py`,
-  `cli_test.py`, `sweep_utils_test.py`, and `problems_test.py`, cutting local
-  `-n 4` summed CPU time from ~202 s to ~67 s (wall clock ~124 s to ~32 s;
-  serial ~3 min to ~1 min) while keeping 98% line coverage and every golden and
-  convergence guard.
+  `cli_test.py`, `sweep_utils_test.py`, `problems_test.py`, and `conftest.py`,
+  cutting local `-n 4` summed CPU time from ~202 s to ~52 s (serial ~3 min to
+  ~51 s) and `full-ci` test wall time by ~60–80% while keeping 98% line
+  coverage and every golden and convergence guard.
 - [PR #74](https://github.com/Jhawk414/F404/pull/74) fixes
   [#69](https://github.com/Jhawk414/F404/issues/69). Quoted ranges keep their
   exact upper endpoint so a PLA below the afterburner gate stays dry.
