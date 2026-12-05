@@ -12,9 +12,12 @@ nothing.
 import os
 import tempfile
 
+import openmdao.api as om
 import pytest
 
-from f404.problems import design
+from f404.config import DesignInputs
+from f404.mp_cycle import MPMixedFlowTurbofan
+from f404.problems import _apply_design_inputs, _apply_od_inputs, design
 
 
 def pytest_configure(config):
@@ -59,9 +62,20 @@ def engine():
 
 @pytest.fixture(scope='session')
 def dry_mil():
-    """The same engine with OD re-solved dry, at SLS mil. Read-only."""
-    prob = design().prob
-    mp = prob.model
+    """The default engine with OD solved dry, at SLS mil. Read-only.
+
+    Solves DESIGN + OD dry mil in a single run_model() pass instead of running
+    design()'s wet max-AB step and re-solving dry. This mirrors the dry-mil
+    first half of ``f404.problems._solve()`` and must track any setup or
+    guess-seeding changes made there (e.g., #57).
+    """
+    inputs = DesignInputs()
+    prob = om.Problem(reports=False)
+    prob.model = mp = MPMixedFlowTurbofan()
+    prob.setup()
+    _apply_design_inputs(prob, inputs)
+    _apply_od_inputs(prob, mp.od_pt, inputs.mil_Tt4)
     prob.set_val(f'{mp.od_pt}.aug_ctrl.Tt7_cmd', 0., units='degR')
+    prob.set_solver_print(level=-1)
     prob.run_model()
     return prob, mp

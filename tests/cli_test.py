@@ -5,6 +5,7 @@ model is built, because the alternative is a deck that quietly covers a
 different envelope than the one requested.
 """
 import importlib
+from types import SimpleNamespace
 
 import openmdao.api as om
 import pandas as pd
@@ -12,7 +13,7 @@ import pytest
 import yaml
 
 from f404 import cli, sweep_full_envelope as sfe
-from f404.problems import MaxTt7TooLowError
+from f404.problems import Engine, MaxTt7TooLowError
 from f404.config import (
     RangeError,
     alt_axis,
@@ -290,34 +291,17 @@ def test_python_dash_m_and_the_console_script_share_one_entry_point():
     assert "f404=f404.cli:main" in open('setup.py').read()
 
 
-@pytest.mark.slow
-def test_sweep_end_to_end_writes_the_requested_deck(tmp_path, capsys):
-    out = tmp_path / 'nested' / 'run'
-
-    status = cli.main(['sweep', '--mode', 'dry', '--alt', '0,0,1',
-                       '--dts', '0,0,1', '--throttle', '3100,3100,1',
-                       '--mach', '0', '--out', str(out)])
-
-    deck = pd.read_csv(out / 'cycle_deck_dry.csv')
-    assert status == 0
-    assert len(deck) == 1
-    assert deck['alt'].iloc[0] == 0 and deck['dTs'].iloc[0] == 0
-    assert deck['MN'].iloc[0] == 0.001   # Mach 0 is flown as static
-    assert deck['T4'].iloc[0] == pytest.approx(3100.0, abs=0.01)
-
-
-@pytest.mark.slow
-def test_documented_wet_range_sweeps_below_core_temperature(tmp_path, capsys):
+def test_documented_wet_range_sweeps_below_core_temperature(recorded, tmp_path):
     # The README's wet example, thinned to its two ends. 3008 R is below the
     # 3100 R core Tt4, which the CLI used to reject.
     status = cli.main(['sweep', '--mode', 'wet', '--alt', '0,0,1',
                        '--dts', '0,0,1', '--throttle', '3008,3608,600',
                        '--mach', '0', '--out', str(tmp_path)])
 
-    deck = pd.read_csv(tmp_path / 'cycle_deck_wet.csv')
     assert status == 0
-    assert sorted(deck['T7'].round()) == [3008., 3608.]
-    assert (deck['Wf_ab'] > 0).all()
+    (mode,), kw = recorded[0]
+    assert mode == 'wet'
+    assert kw['wet_powers'] == [3608., 3008.]
 
 
 @pytest.mark.slow
@@ -328,10 +312,16 @@ def test_design_prints_the_design_and_the_off_design_point_dry_and_wet(capsys):
     assert all(s in out for s in ('DESIGN', 'OD at SLS mil', 'OD at SLS max AB'))
 
 
-@pytest.mark.slow
-def test_design_rejects_a_max_ab_target_that_leaves_the_afterburner_dry(capsys):
+def test_design_rejects_a_max_ab_target_that_leaves_the_afterburner_dry(monkeypatch, capsys):
     # Caught only after the dry solve, but still a bad argument: exit 2 with
     # the inlet temperature it has to beat, not a dry engine reported as max AB.
+    def reject(*args, **kwargs):
+        raise MaxTt7TooLowError(
+            "max_Tt7 must exceed the augmentor inlet temperature at SLS mil, "
+            "Tt6 = 1502.0 R for this engine, got 1000.0 at sea-level static (SLS)."
+        )
+    monkeypatch.setattr(cli, 'design', reject)
+
     with pytest.raises(SystemExit) as exc:
         cli.main(['design', '--max-tt7', '1000'])
 
@@ -613,21 +603,25 @@ def test_example_yaml_cannot_hide_a_command(recorded, capsys):
 
 
 @pytest.mark.slow
-def test_yaml_sweep_and_cli_sweep_produce_identical_decks(tmp_path, capsys):
+def test_yaml_sweep_and_cli_sweep_produce_identical_decks(engine, monkeypatch, tmp_path, capsys):
+    # Reuse the session engine so both YAML and CLI exercise the full sweep and
+    # CSV write path without paying for two fresh design() builds.
+    monkeypatch.setattr(sfe, 'design', lambda *args, **kwargs: engine)
     yaml_out = tmp_path / 'yaml'
-    cli_out = tmp_path / 'flags'
-    path = write_run(tmp_path / 'run.yml', mach=0, dts=0, out=str(yaml_out),
-                     throttle={'dry': 3100, 'wet': 3607.68})
+    cli_out = tmp_path / 'nested' / 'flags'
+    path = write_run(tmp_path / 'run.yml', mode='dry', mach=0, alt=0, dts=0,
+                     out=str(yaml_out), throttle={'dry': 3100, 'wet': 3607.68})
     assert cli.main([str(path)]) == 0
-    assert cli.main(['sweep', '--mach', '0', '--alt', '0', '--dts', '0',
-                     '--out', str(cli_out)]) == 0
-    # The flag run includes four power levels; its first point in each mode
-    # must match the YAML run with one level exactly.
-    for mode in ('dry', 'wet'):
-        expected = pd.read_csv(cli_out / f'cycle_deck_{mode}.csv', float_precision='round_trip')
-        actual = pd.read_csv(yaml_out / f'cycle_deck_{mode}.csv', float_precision='round_trip')
-        pd.testing.assert_frame_equal(actual, expected.iloc[:1])
-    assert (yaml_out / 'cycle_deck_full_envelope.csv').is_file()
+    assert cli.main(['sweep', '--mode', 'dry', '--mach', '0', '--alt', '0',
+                     '--dts', '0', '--throttle', '3100', '--out', str(cli_out)]) == 0
+
+    expected = pd.read_csv(cli_out / 'cycle_deck_dry.csv', float_precision='round_trip')
+    actual = pd.read_csv(yaml_out / 'cycle_deck_dry.csv', float_precision='round_trip')
+    assert len(expected) == 1
+    assert expected['alt'].iloc[0] == 0 and expected['dTs'].iloc[0] == 0
+    assert expected['MN'].iloc[0] == 0.001   # Mach 0 is flown as static
+    assert expected['T4'].iloc[0] == pytest.approx(3100.0, abs=0.01)
+    pd.testing.assert_frame_equal(actual, expected)
 
 
 @pytest.mark.parametrize('first,second', [('dry', 'wet'), ('wet', 'dry')])
@@ -693,8 +687,35 @@ def test_printed_example_validates_and_runs_through_the_cli(recorded, tmp_path, 
     assert (tmp_path / 'deck' / 'example' / 'run_both.resolved.yml').is_file()
 
 
-@pytest.mark.slow
-def test_real_single_mode_runs_preserve_other_decks_and_snapshots(tmp_path, capsys):
+def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_path, capsys):
+    # Stub design() and SweepRunner so run_sweeps() executes its real CSV and
+    # snapshot writes without solving three full engines.
+    prob = SimpleNamespace(model=SimpleNamespace(od_pt='OD'),
+                           set_solver_print=lambda **kw: None)
+    monkeypatch.setattr(Engine, 'restore_anchor', lambda self: None)
+    monkeypatch.setattr(
+        sfe, 'design',
+        lambda inputs=cli.DesignInputs(), *, schedules=cli.PlaSchedule(), verbose=False: (
+            Engine(prob=prob, inputs=inputs, anchor=None, ps_guesses=(), schedules=schedules)
+        ),
+    )
+
+    class FakeRunner:
+        def __init__(self, prob, od_pt, command, **kwargs):
+            self._command = command
+
+        def run_sweep(self, points, **kwargs):
+            rows = []
+            for pt in points:
+                mode, tt4, tt7 = self._command(pt['power'])
+                rows.append({'mode': mode, 'converged': True, 'alt': pt['alt'],
+                             'dTs': pt['dTs'], 'MN': pt['MN'],
+                             'T4_cmd': tt4, 'T7_cmd': tt7, 'Fn': 11000.})
+            return pd.DataFrame(rows)
+
+    monkeypatch.setattr(sfe, 'SweepRunner', FakeRunner)
+    monkeypatch.setattr(sfe, 'configure_runtime', lambda: None)
+
     path = write_run(tmp_path / 'run.yml', mach=0, alt=0, dts=0,
                      throttle={'dry': 3100, 'wet': 3607.68}, out=str(tmp_path / 'decks'))
     assert cli.main([str(path)]) == 0

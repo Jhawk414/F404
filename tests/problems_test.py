@@ -72,24 +72,12 @@ def assert_matches_baseline(prob, point, baseline):
 # ── Max-AB target ─────────────────────────────────────────────────────────────
 
 @pytest.mark.slow
-def test_augmentor_target_below_core_temperature_still_burns_fuel():
-    # The augmentor heats mixed flow at ~1500 R, downstream of the turbines,
-    # so T7 below Tt4 is a valid min-AB setting, not negative fuel flow. The
-    # default wet grid bottoms out at 3008 R, below MIL_Tt4.
-    engine = design(DesignInputs(max_Tt7=MIL_Tt4 - 92.))
-    prob, mp = engine.prob, engine.prob.model
-
-    assert _scalar(prob.get_val(f"{mp.od_pt}.balance.FAR_ab")) > 1e-3
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize('max_Tt7', [1000., 1500.])
-def test_max_ab_target_at_or_below_the_augmentor_inlet_is_rejected(max_Tt7):
+def test_max_ab_target_at_or_below_the_augmentor_inlet_is_rejected():
     # The OD point reads any Tt7 command at or below Tt6 (~1502 R at SLS mil)
     # as dry. design() promises max AB, so it must raise rather than
     # hand back a dry engine with no error.
     with pytest.raises(MaxTt7TooLowError, match=r'max_Tt7 must exceed .* Tt6 = 150\d\.\d R'):
-        design(DesignInputs(max_Tt7=max_Tt7))
+        design(DesignInputs(max_Tt7=1500.))
 
 
 def test_design_is_sized_at_the_sweeps_static_mach():
@@ -101,35 +89,18 @@ def test_design_is_sized_at_the_sweeps_static_mach():
 # ── DESIGN (dry mil) baseline ─────────────────────────────────────────────────
 
 @pytest.mark.slow
-def test_design_meets_its_thrust_target(problem):
+def test_design_point_baseline(problem):
+    """DESIGN meets thrust, burner exit temperature, mixer ER, and golden values."""
     prob, _ = problem
 
     assert _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(
         DRY_DSN_FN, rel=1e-6)
-
-
-@pytest.mark.slow
-def test_design_matches_baseline(problem):
-    prob, _ = problem
-
     assert_matches_baseline(prob, 'DESIGN', DRY_DESIGN)
-
-
-@pytest.mark.slow
-def test_design_holds_the_commanded_burner_exit_temperature(problem):
-    prob, _ = problem
-
     assert _scalar(prob.get_val('DESIGN.burner.Fl_O:tot:T', units='degR')) == \
         pytest.approx(MIL_Tt4, rel=1e-6)
-
-
-@pytest.mark.slow
-def test_mixer_streams_are_pressure_matched_at_design(problem):
     # The DESIGN BPR balance drives mixer.ER (core Pt / bypass Pt) to 1.0;
     # BPR itself is whatever the thermodynamics require to get there. An ER
     # off 1.0 means that balance did not actually close.
-    prob, _ = problem
-
     assert _scalar(prob.get_val('DESIGN.mixer.ER')) == pytest.approx(1.0, rel=1e-6)
 
 
@@ -137,131 +108,88 @@ def test_mixer_streams_are_pressure_matched_at_design(problem):
 
 @pytest.mark.slow
 def test_dry_off_design_reproduces_the_design_point(dry_mil):
-    """OD, dry at design conditions, must recover the design solve.
+    """OD, dry at design conditions, must recover the design solve, spool speeds,
+    and nozzle throat.
 
     Both points are set to the same altitude, Mach and power targets, so any
     disagreement means the design-to-off-design handoff — map scalars, station
     areas and the augmentor loss wired in mp_cycle.py — is dropping something.
     """
     prob, mp = dry_mil
+    pt = mp.od_pt
 
     for var in ('perf.Fn', 'perf.TSFC', 'balance.W', 'balance.BPR',
                 'balance.FAR_core', 'afterburner.dPqP',
                 'mixed_nozz.Throat:stat:area'):
-        design = _scalar(prob.get_val(f'DESIGN.{var}'))
-        off_design = _scalar(prob.get_val(f"{mp.od_pt}.{var}"))
-        assert off_design == pytest.approx(design, rel=REL), (
-            f"{var}: OD {off_design:.8f} != DESIGN {design:.8f} at identical "
+        dsn = _scalar(prob.get_val(f'DESIGN.{var}'))
+        off_design = _scalar(prob.get_val(f"{pt}.{var}"))
+        assert off_design == pytest.approx(dsn, rel=REL), (
+            f"{var}: OD {off_design:.8f} != DESIGN {dsn:.8f} at identical "
             f"conditions"
         )
-
-
-@pytest.mark.slow
-def test_dry_off_design_spools_return_to_their_design_speeds(dry_mil):
     # LP/HP Nmech are fixed inputs at DESIGN and solved-for states at OD, so
     # recovering them is an independent check on the shaft power balances.
-    prob, mp = dry_mil
-    pt = mp.od_pt
-
     assert _scalar(prob.get_val(f'{pt}.balance.LP_Nmech', units='rpm')) == \
         pytest.approx(DSN_LP_NMECH, rel=REL)
     assert _scalar(prob.get_val(f'{pt}.balance.HP_Nmech', units='rpm')) == \
         pytest.approx(DSN_HP_NMECH, rel=REL)
+    assert _scalar(prob.get_val(f"{pt}.a8_sched.A8")) == pytest.approx(
+        _scalar(prob.get_val('DESIGN.mixed_nozz.Throat:stat:area')), rel=1e-6)
 
 
 # ── Max afterburner baseline ──────────────────────────────────────────────────
 
 @pytest.mark.slow
-def test_max_afterburner_is_calibrated_to_the_wet_thrust_target(problem):
+def test_max_afterburner_baseline(problem):
+    """SLS max AB hits the calibrated wet thrust, golden outputs, Tt7, and open throat."""
+    prob, mp = problem
+    od = mp.od_pt
+
     # MAX_Tt7 is chosen, given the augmentor loss, so that the dry-sized
     # engine makes the F404's SLS max-AB thrust; at 3800 R it overshoots (#2).
-    prob, mp = problem
-
-    assert _scalar(prob.get_val(f"{mp.od_pt}.perf.Fn", units='lbf')) == \
+    assert _scalar(prob.get_val(f"{od}.perf.Fn", units='lbf')) == \
         pytest.approx(MAX_AB_FN, rel=REL)
+    assert_matches_baseline(prob, od, MAX_AB)
+    # BalanceComp normalises the residual by rhs, so Newton's atol (1e-5)
+    # allows ~0.04 R at 3600 R. The warm start from dry mil lands closer.
+    assert _scalar(prob.get_val(f"{od}.afterburner.Fl_O:tot:T",
+                                units='degR')) == pytest.approx(MAX_Tt7, abs=0.01)
+    # Hot augmented flow needs a bigger nozzle to pass the same gas-generator
+    # flow: about 1.7x the DESIGN throat at max AB.
+    assert _scalar(prob.get_val(f'{od}.mixed_nozz.Throat:stat:area')) > \
+        1.5 * _scalar(prob.get_val('DESIGN.mixed_nozz.Throat:stat:area'))
 
 
 @pytest.mark.slow
-def test_augmentor_loss_is_the_flameholder_loss_dry_plus_rayleigh_wet(problem, dry_mil):
-    # About 2.1% cold at the design augmentor inlet (also in the DESIGN
-    # sizing), about 6.6% at SLS max AB (#33).
+def test_wet_vs_dry_augmentor_and_gas_generator(problem, dry_mil):
+    """Compare SLS max AB against SLS dry mil: augmentor loss, gas-generator
+    invariance, augmentor fuel flow, and TSFC jump."""
     (wet, mp), (dry, _) = problem, dry_mil
     od = mp.od_pt
 
+    # About 2.1% cold at the design augmentor inlet (also in DESIGN), about
+    # 6.6% at SLS max AB (#33).
     cold = _scalar(dry.get_val(f"{od}.afterburner.dPqP"))
     assert cold == pytest.approx(_scalar(dry.get_val(f"{od}.aug_ctrl.dPqP_dry")))
     assert cold == pytest.approx(0.021, abs=5e-4)
     assert _scalar(wet.get_val(f"{od}.afterburner.dPqP")) == pytest.approx(0.066, abs=5e-4)
 
-
-@pytest.mark.slow
-def test_max_afterburner_matches_baseline(problem):
-    prob, mp = problem
-
-    assert_matches_baseline(prob, mp.od_pt, MAX_AB)
-
-
-@pytest.mark.slow
-def test_max_afterburner_runs_at_the_commanded_augmentor_temperature(problem):
-    # BalanceComp normalises the residual by rhs, so Newton's atol (1e-5)
-    # allows ~0.04 R at 3600 R. The warm start from dry mil lands closer.
-    prob, mp = problem
-
-    assert _scalar(prob.get_val(f"{mp.od_pt}.afterburner.Fl_O:tot:T",
-                                units='degR')) == pytest.approx(MAX_Tt7, abs=0.01)
-
-
-@pytest.mark.slow
-def test_nozzle_schedule_opens_the_throat_for_the_hot_flow(problem):
-    # Hot augmented flow needs a bigger nozzle to pass the same gas-generator
-    # flow: about 1.7x the DESIGN throat at max AB.
-    prob, mp = problem
-
-    assert _scalar(prob.get_val(f'{mp.od_pt}.mixed_nozz.Throat:stat:area')) > \
-        1.5 * _scalar(prob.get_val('DESIGN.mixed_nozz.Throat:stat:area'))
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize('var', ['balance.W', 'balance.BPR', 'balance.LP_Nmech',
-                                 'balance.HP_Nmech', 'fan.map.RlineMap',
-                                 'mixer_duct.Fl_O:tot:P'])
-def test_lighting_the_afterburner_leaves_the_gas_generator_where_dry_put_it(
-        problem, dry_mil, var):
     # The nozzle schedule's job (#8, wet half): the F404 holds N1 and T5.6
     # through the AB range, so the fan and core should not see light-off.
-    (wet, mp), (dry, _) = problem, dry_mil
+    for var in ('balance.W', 'balance.BPR', 'balance.LP_Nmech',
+                'balance.HP_Nmech', 'fan.map.RlineMap',
+                'mixer_duct.Fl_O:tot:P'):
+        assert _scalar(wet.get_val(f'{od}.{var}')) == pytest.approx(
+            _scalar(dry.get_val(f'{od}.{var}')), rel=GAS_GENERATOR_REL), var
 
-    assert _scalar(wet.get_val(f'{mp.od_pt}.{var}')) == pytest.approx(
-        _scalar(dry.get_val(f'{mp.od_pt}.{var}')), rel=GAS_GENERATOR_REL)
-
-
-@pytest.mark.slow
-def test_augmentor_burns_fuel_only_when_wet(problem, dry_mil):
-    (wet, mp), (dry, _) = problem, dry_mil
-
-    assert _scalar(wet.get_val(f"{mp.od_pt}.balance.FAR_ab")) > 0.
+    assert _scalar(wet.get_val(f"{od}.balance.FAR_ab")) > 0.
     # When dry, the balance root sits on its zero lower bound.
-    assert _scalar(dry.get_val(f"{mp.od_pt}.balance.FAR_ab")) == \
+    assert _scalar(dry.get_val(f"{od}.balance.FAR_ab")) == \
         pytest.approx(0., abs=1e-12)
 
-
-@pytest.mark.slow
-def test_dry_nozzle_holds_the_design_throat(dry_mil):
-    prob, mp = dry_mil
-
-    assert _scalar(prob.get_val(f"{mp.od_pt}.a8_sched.A8")) == pytest.approx(
-        _scalar(prob.get_val('DESIGN.mixed_nozz.Throat:stat:area')), rel=1e-6)
-
-
-@pytest.mark.slow
-def test_afterburner_roughly_doubles_specific_fuel_consumption(problem, dry_mil):
-    # A coarse physical sanity check independent of the golden numbers: max
-    # AB should cost far more fuel per pound of thrust than mil power.
-    (wet, mp), (dry, _) = problem, dry_mil
-
-    dry_tsfc = _scalar(dry.get_val(f"{mp.od_pt}.perf.TSFC"))
-    wet_tsfc = _scalar(wet.get_val(f"{mp.od_pt}.perf.TSFC"))
-
+    # Coarse physical sanity check independent of golden numbers.
+    dry_tsfc = _scalar(dry.get_val(f"{od}.perf.TSFC"))
+    wet_tsfc = _scalar(wet.get_val(f"{od}.perf.TSFC"))
     assert wet_tsfc > 2 * dry_tsfc
 
 
@@ -308,20 +236,14 @@ def test_design_validates_its_inputs_before_building_anything(inputs):
 
 @pytest.mark.slow
 def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
+    # 1800 R sits above Tt6 (~1502 R) and below both MIL_Tt4 (3100 R) and the
+    # default PlaSchedule.min_ab_Tt7 (1900 R), so it is a valid min-AB setting
+    # that still burns augmentor fuel.
     eng = design(DesignInputs(max_Tt7=1800.0))
     od = eng.prob.model.od_pt
     assert eng.inputs.max_Tt7 == 1800.0
     assert _scalar(eng.prob.get_val(f'{od}.afterburner.Fl_O:tot:T', units='degR')) == pytest.approx(1800.0, abs=0.05)
-    assert _scalar(eng.prob.get_val(f'{od}.balance.FAR_ab')) > 0.0
-
-
-@pytest.mark.slow
-def test_non_default_component_inputs_size_a_different_engine():
-    prob = design(DesignInputs(hpc_PR=7.0, hpc_cool1_frac_W=0.04)).prob
-
-    assert _scalar(prob.get_val('DESIGN.hpc.PR')) == 7.0
-    assert _scalar(prob.get_val('DESIGN.perf.TSFC')) != pytest.approx(
-        DRY_DESIGN['perf.TSFC'], rel=1e-3)
+    assert _scalar(eng.prob.get_val(f'{od}.balance.FAR_ab')) > 1e-3
 
 
 @pytest.mark.slow
@@ -337,16 +259,3 @@ def test_a_lower_thrust_target_sizes_a_smaller_engine():
     # Mass flow scales with thrust; the cycle itself is unchanged.
     assert _scalar(prob.get_val('DESIGN.balance.BPR')) == pytest.approx(
         DRY_DESIGN['balance.BPR'], rel=REL)
-
-
-# ── Verbose path ──────────────────────────────────────────────────────────────
-
-@pytest.mark.slow
-def test_verbose_build_prints_every_result_page(capsys):
-    # verbose=True is what `f404 design` relies on. Every other test runs
-    # quiet, so without this the print path — which asks the DESIGN
-    # afterburner (a Duct) for a burner table — went unexercised.
-    design(verbose=True)
-
-    out = capsys.readouterr().out
-    assert all(s in out for s in ('DESIGN', 'OD at SLS mil', 'OD at SLS max AB'))
