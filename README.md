@@ -90,8 +90,8 @@ Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
 ## Development
 
 ```bash
-pytest tests -m "not slow"    # fast tests, ~7 s
-pytest tests                  # full suite, ~3 min
+pytest tests -m "not slow"    # fast tests, ~6 s
+pytest tests                  # full suite, ~1 min (~30 s with -n 4)
 ```
 
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in

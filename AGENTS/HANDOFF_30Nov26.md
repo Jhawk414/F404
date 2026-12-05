@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **374 tests (325 fast, 49 slow)**, covering
+- The full local suite collects **364 tests (333 fast, 31 slow)**, covering
   sizing goldens, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -41,6 +41,13 @@ Architecture records:
 
 ## Latest work
 
+- [PR #75](https://github.com/Jhawk414/F404/pull/75) closes
+  [#72](https://github.com/Jhawk414/F404/issues/72). Pruned, shrunk, and
+  consolidated the slowest tests across `sweep_full_envelope_test.py`,
+  `cli_test.py`, `sweep_utils_test.py`, and `problems_test.py`, cutting local
+  `-n 4` summed CPU time from ~202 s to ~67 s (wall clock ~124 s to ~32 s;
+  serial ~3 min to ~1 min) while keeping 98% line coverage and every golden and
+  convergence guard.
 - [PR #74](https://github.com/Jhawk414/F404/pull/74) fixes
   [#69](https://github.com/Jhawk414/F404/issues/69). Quoted ranges keep their
   exact upper endpoint so a PLA below the afterburner gate stays dry.
@@ -138,16 +145,10 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 
 ## Next work
 
-**#72 / #57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
+**#57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
 [#38](https://github.com/Jhawk414/F404/issues/38) builds on #57's single bounds
 table and is otherwise independent.
 
-- **#72 before #46 (can run alongside #57):** ~20 slow tests account for 81% of
-  full-suite CPU time (including four overlapping-looking failed-point tests at
-  82–100 s each on CI). Pruning/shrinking true duplicates now gives `#46` a fast
-  baseline and speeds up every subsequent PR, without gating `#57` (their only
-  overlap is `tests/sweep_utils_test.py`). Keep the convergence and golden tests
-  that `#57` and `#60` lean on.
 - **#57 ahead of #46:** `#46` MVP requires infeasible designs to surface as
   failed rows with a reason, and wide parametric sweeps hit the hardcoded
   `OD.balance.W = 100` NaN blowup on smaller `fn_target` values (explained by
@@ -165,7 +166,6 @@ table and is otherwise independent.
 
 | Issue | Remaining scope |
 |---|---|
-| [#72](https://github.com/Jhawk414/F404/issues/72) | Audit the ~20 slowest tests (81% of suite CPU time) and keep, shrink, merge, or delete redundant slow solves (preserving convergence/golden guards) |
 | [#57](https://github.com/Jhawk414/F404/issues/57) | Single-source balance bounds (drop `_OD_BOUNDS` and its drift test), DESIGN bound check, exported infeasible-sizing error, and `W` guess seeding from `DESIGN.balance.W` / `fn_target` (per #58 & AIAA 2026-4499 review) |
 | [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
 | [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving goldens |

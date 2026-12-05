@@ -1,8 +1,8 @@
 # Testing
 
 ```bash
-pytest tests                    # full suite, ~3 min
-pytest tests -m "not slow"      # structural and unit tests only, ~7 s
+pytest tests                    # full suite, ~1 min (~30 s with -n 4)
+pytest tests -m "not slow"      # structural and unit tests only, ~6 s
 ```
 
 `pytest` needs no prior install. `pythonpath` in `pyproject.toml` puts `src/`
