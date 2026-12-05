@@ -65,7 +65,9 @@ def dry_mil():
     """The default engine with OD solved dry, at SLS mil. Read-only.
 
     Solves DESIGN + OD dry mil in a single run_model() pass instead of running
-    design()'s wet max-AB step and re-solving dry.
+    design()'s wet max-AB step and re-solving dry. This mirrors the dry-mil
+    first half of ``f404.problems._solve()`` and must track any setup or
+    guess-seeding changes made there (e.g., #57).
     """
     inputs = DesignInputs()
     prob = om.Problem(reports=False)

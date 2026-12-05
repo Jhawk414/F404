@@ -216,8 +216,10 @@ def test_run_point_reproduces_a_deck_row(engine):
 def test_a_dry_sweep_does_not_steer_a_later_wet_sweep(engine):
     # pyCycle's Ps guess caches live outside the model's vectors; before
     # restore_anchor() reset them, a dry SLS solve moved the wet one (#59).
+    # Take `alone` from a fresh design() so the baseline cannot share a
+    # dry-polluted cache left by an earlier test on this worker.
     grid = dict(mach=0.001, alt=0, dts=0)
-    alone = sweep(engine, mode='wet', throttle=engine.inputs.max_Tt7, **grid)
+    alone = sweep(design(), mode='wet', throttle=engine.inputs.max_Tt7, **grid)
     sweep(engine, mode='dry', throttle=engine.inputs.mil_Tt4, **grid)
 
     pd.testing.assert_frame_equal(
