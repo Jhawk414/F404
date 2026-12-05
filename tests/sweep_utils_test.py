@@ -9,11 +9,14 @@ to call converged.
 """
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import openmdao.api as om
 import pytest
 
-from f404.problems import design
+from f404 import sweep_utils as su
+from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.sweep_utils import (
     DECK_COLUMNS,
     FAILURE_COLUMN,
@@ -47,7 +50,7 @@ CLEAN_STATE = {
 
 
 class StubProblem:
-    """Stand-in for ``om.Problem`` over the read-only API the guards use.
+    """Stand-in for ``om.Problem`` over the API ``SweepRunner`` and its guards use.
 
     ``SweepRunner._state_at_bounds`` indexes the problem directly and
     ``_target_met`` calls ``get_val``. A missing key raises rather than
@@ -57,14 +60,32 @@ class StubProblem:
     point (fail closed on an unverifiable target).
     """
 
-    def __init__(self, values):
+    def __init__(self, values, *, on_run=None):
         self._values = dict(values)
+        self._on_run = on_run
+        outputs = np.array([1.0, 2.0])
+        solver = SimpleNamespace(
+            options={'maxiter': 50, 'err_on_non_converge': True},
+            linesearch=SimpleNamespace(options={'maxiter': 0}),
+        )
+        od = SimpleNamespace(
+            _outputs=SimpleNamespace(asarray=lambda: outputs),
+            nonlinear_solver=solver,
+        )
+        self.model = SimpleNamespace(_get_subsystem=lambda name: od)
 
     def __getitem__(self, key):
         return self._values[key]
 
     def get_val(self, key, units=None):
         return self._values[key]
+
+    def set_val(self, key, val, units=None):
+        self._values[key] = val
+
+    def run_model(self):
+        if self._on_run is not None:
+            self._on_run(self)
 
 
 def runner(values, afterburn=True, mil_Tt4=3100.):
@@ -333,7 +354,6 @@ def test_target_not_met_when_core_temperature_is_nan():
 
 # ── Bridges ───────────────────────────────────────────────────────────────────
 
-@pytest.mark.slow
 def test_a_bridge_that_does_not_converge_is_rolled_back():
     """The next point warm-starts from the last good state, not the bridge's.
 
@@ -344,49 +364,50 @@ def test_a_bridge_that_does_not_converge_is_rolled_back():
     iterations, and raises only if ``err_on_non_converge`` is on, as Newton
     does. The real points solve normally.
     """
-    prob = design().prob
-    mp = prob.model
-    prob.set_solver_print(level=-1)
-    runner = SweepRunner(prob, **dry_point(mp))
-    od_outputs = prob.model._get_subsystem(mp.od_pt)._outputs
-    real_run_model = prob.run_model
     solutions, warm_starts, n_bridges = [], [], 0
+    state = _results_state(**CLEAN_STATE, **{f'{OD}.burner.Fl_O:tot:T': 3100.})
+    prob = StubProblem(state)
+    od_outputs = prob.model._get_subsystem(OD)._outputs
+    sweep_runner = SweepRunner(prob, od_pt=OD, command=lambda p: ('dry', p, 0.),
+                               power_label='Tt4', verbose=False)
 
-    def run_model():
+    def on_run(p):
         nonlocal n_bridges
-        if prob.get_val(f'{mp.od_pt}.fc.dTs', units='degR')[0] in (0., 50.):
+        if p.get_val(f'{OD}.fc.dTs', units='degR') in (0., 50.):
             warm_starts.append(od_outputs.asarray().copy())
-            real_run_model()
+            od_outputs.asarray()[:] += 1.0
             solutions.append(od_outputs.asarray().copy())
             return
         n_bridges += 1
         od_outputs.asarray()[:] *= 1.001      # partial progress
-        if runner._od_newton().options['err_on_non_converge']:
+        if sweep_runner._od_newton().options['err_on_non_converge']:
             raise om.AnalysisError("Solver 'NL: Newton' on system 'OD' "
                                    "failed to converge in 20 iterations.")
 
-    prob.run_model = run_model
+    prob._on_run = on_run
     # dTs 0 → 50 exceeds the 30 R threshold, so bridges run in between.
-    deck = runner.run_sweep(build_snake_sweep([0.], [0., 50.], [3100.]),
-                            bridge_threshold={'dTs': 30}, max_bridge_steps=2)
+    deck = sweep_runner.run_sweep(build_snake_sweep([0.], [0., 50.], [3100.]),
+                                  bridge_threshold={'dTs': 30}, max_bridge_steps=2)
 
-    assert deck['converged'].iloc[0] and n_bridges == 2
+    assert deck['converged'].all() and n_bridges == 2
     # The dTs 50 point started exactly where the dTs 0 point converged.
     assert (warm_starts[1] == solutions[0]).all()
 
 
 # ── _OD_BOUNDS drift ──────────────────────────────────────────────────────────
 
-def test_od_bounds_table_matches_the_bounds_the_model_declares(problem):
+def test_od_bounds_table_matches_the_bounds_the_model_declares():
     """`_OD_BOUNDS` is hand-maintained alongside the real BalanceComp bounds.
 
     It exists because ``_state_at_bounds`` needs the numbers without
     introspecting the model, but that makes it a second source of truth: edit
     a bound in engine_model.py's off-design block and the saturation check
     silently starts measuring against the old one. This locks the two
-    together until they are unified (#5's follow-on pydantic work).
+    together until they are unified (#57).
     """
-    prob, mp = problem
+    prob = om.Problem(reports=False)
+    prob.model = mp = MPMixedFlowTurbofan()
+    prob.setup()
 
     def scalar(bound):
         # OpenMDAO stores bounds as length-1 arrays.
@@ -416,21 +437,21 @@ def dry_point(mp):
 
 
 @pytest.mark.slow
-def test_a_short_dry_sweep_converges_and_returns_a_deck_frame():
+def test_a_short_dry_sweep_converges_and_returns_a_deck_frame(engine):
     """Drives the real loop — solve, guard, extract, collect — on 3 points.
 
-    Builds its own problem because running a sweep mutates OD solver state.
     Three points at conditions the deck already covers (SLS, dTs >= 0), so
     this asserts the machinery works, not that the hard corners converge —
     those are #3.
     """
-    prob = design().prob
+    engine.restore_anchor()
+    prob = engine.prob
     mp = prob.model
     prob.set_solver_print(level=-1)
     points = build_snake_sweep([0.], [0., 10., 20.], [3100.])
 
-    runner = SweepRunner(prob, **dry_point(mp))
-    deck = runner.run_sweep(points)
+    sweep_runner = SweepRunner(prob, **dry_point(mp), verbose=False)
+    deck = sweep_runner.run_sweep(points)
 
     assert deck['converged'].all(), "a nominal SLS sweep should fully converge"
     assert list(deck['dTs']) == [0., 10., 20.]
@@ -450,55 +471,47 @@ def test_a_short_dry_sweep_converges_and_returns_a_deck_frame():
 
 
 @pytest.mark.slow
-def test_a_sweep_point_that_cannot_converge_is_recorded_as_failed():
-    """An unreachable power target gets a failed row, not a corrupt or aborted deck.
+def test_a_failed_point_is_recorded_and_does_not_abandon_the_sweep(engine, monkeypatch):
+    """An unreachable power target gets a failed row, caps Newton, and lets later points recover.
 
-    Two failure modes in one test. The row must not carry
-    whatever state Newton stalled in — the bug class this suite exists for —
-    and run_sweep must return normally rather than propagating, since a real
-    sweep is hundreds of points and losing all of them to one bad corner is
-    its own kind of failure. How the point fails is platform-dependent: it
-    may exhaust Newton (AnalysisError) or collapse the Jacobian underneath it
-    (RuntimeError from the linear solve).
+    The failure is placed first (800 degR is below compressor discharge, so no
+    solution exists) so the following 3100 R point only converges if rollback
+    restored the anchor state. How the first point fails is platform-dependent:
+    Newton may raise AnalysisError or DirectSolver may raise RuntimeError.
     """
-    prob = design().prob
+    engine.restore_anchor()
+    prob = engine.prob
     mp = prob.model
     prob.set_solver_print(level=-1)
-    # 800 degR is below the compressor discharge temperature, so the burner
-    # would have to remove heat — FAR_core pins at its 1e-4 floor.
-    points = build_snake_sweep([0.], [0.], [800.])
+    sweep_runner = SweepRunner(prob, **dry_point(mp), verbose=False)
+    newton = sweep_runner._od_newton()
+    real_run_model = prob.run_model
+    iters_seen = []
 
-    runner = SweepRunner(prob, **dry_point(mp))
-    deck = runner.run_sweep(points)
+    def tracked_run_model():
+        try:
+            real_run_model()
+        finally:
+            iters_seen.append(newton._iter_count)
 
+    monkeypatch.setattr(prob, 'run_model', tracked_run_model)
+    points = (build_snake_sweep([0.], [0.], [800.])
+              + build_snake_sweep([0.], [0.], [3100.]))
+
+    deck = sweep_runner.run_sweep(points)
+
+    assert len(deck) == 2
+    assert list(deck['converged']) == [False, True]
+    assert list(deck['T4_cmd']) == [800., 3100.]
     row = deck.iloc[0]
-    assert len(deck) == 1 and not row['converged']
     assert (row['alt'], row['dTs'], row['T4_cmd']) == (0., 0., 800.)
-    assert deck[list(DECK_COLUMNS)].isna().all(axis=None)
+    assert row[list(DECK_COLUMNS)].isna().all()
     assert row[FAILURE_COLUMN]
     # It fails fast: the sweep caps OD Newton, not the model's default 50.
-    newton = runner._od_newton()
     assert newton.options['maxiter'] == SWEEP_MAXITER
-    assert newton._iter_count <= SWEEP_MAXITER
+    assert iters_seen and max(iters_seen) <= SWEEP_MAXITER
 
 
-@pytest.mark.slow
-def test_a_failed_point_does_not_abandon_the_rest_of_the_sweep():
-    # The failure is deliberately placed first, so the two points after it
-    # only converge if the sweep survived it. Every attempted point has a row.
-    prob = design().prob
-    mp = prob.model
-    prob.set_solver_print(level=-1)
-    points = (build_snake_sweep([0.], [0.], [800.])
-              + build_snake_sweep([0.], [0., 10.], [3100.]))
-
-    deck = SweepRunner(prob, **dry_point(mp)).run_sweep(points)
-
-    assert list(deck['converged']) == [False, True, True]
-    assert list(deck['T4_cmd']) == [800., 3100., 3100.]
-
-
-@pytest.mark.slow
 def test_an_unexpected_error_aborts_the_sweep_rather_than_failing_a_point():
     """Only solver failures are absorbed; everything else must surface.
 
@@ -508,38 +521,28 @@ def test_an_unexpected_error_aborts_the_sweep_rather_than_failing_a_point():
     bounds table reaching the caller as "264 points failed" would hide the
     cause completely.
     """
-    prob = design().prob
-    mp = prob.model
-    prob.set_solver_print(level=-1)
-    runner = SweepRunner(prob, **dry_point(mp))
-
-    def exploding_run_model():
+    def exploding_run_model(_):
         raise KeyError("OD.balance.typo")
 
-    prob.run_model = exploding_run_model
+    prob = StubProblem(CLEAN_STATE, on_run=exploding_run_model)
+    sweep_runner = SweepRunner(prob, od_pt=OD, command=lambda p: ('dry', p, 0.),
+                               verbose=False)
 
     with pytest.raises(KeyError, match='typo'):
-        runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
+        sweep_runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
 
 
-@pytest.mark.slow
-def test_a_drifted_bounds_table_aborts_the_sweep():
+def test_a_drifted_bounds_table_aborts_the_sweep(monkeypatch):
     # SweepConfigurationError is deliberately not a RuntimeError, so it
     # travels through _run_point's except clause instead of being recorded
     # as an ordinary failed point.
-    prob = design().prob
-    mp = prob.model
-    prob.set_solver_print(level=-1)
-    runner = SweepRunner(prob, **dry_point(mp))
+    prob = StubProblem(CLEAN_STATE)
+    sweep_runner = SweepRunner(prob, od_pt=OD, command=lambda p: ('dry', p, 0.),
+                               verbose=False)
+    monkeypatch.setattr(su, '_OD_BOUNDS', {**_OD_BOUNDS, 'balance.nonexistent': (0., 1.)})
 
     with pytest.raises(SweepConfigurationError, match='balance.nonexistent'):
-        with_drift = dict(_OD_BOUNDS, **{'balance.nonexistent': (0., 1.)})
-        import f404.sweep_utils as su
-        original, su._OD_BOUNDS = su._OD_BOUNDS, with_drift
-        try:
-            runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
-        finally:
-            su._OD_BOUNDS = original
+        sweep_runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
 
 
 def test_deck_nomenclature_matches_sweep_columns():
