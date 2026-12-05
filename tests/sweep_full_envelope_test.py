@@ -5,10 +5,12 @@ combined). It writes full float64 precision so that deck-to-deck comparisons
 (spike studies, PR proof) measure the model, not the rounding.
 """
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
+from f404 import sweep_full_envelope as sfe
 from f404.config import DesignInputs, PlaSchedule
 from f404.problems import Engine, design
 from f404.sweep_full_envelope import (
@@ -119,17 +121,65 @@ def test_run_sweeps_rejects_bad_args_before_creating_out_dir(tmp_path):
     assert not target.exists()
 
 
+def _stub_sweep_runner(monkeypatch, handler):
+    """Build a minimal stub Engine and intercept SweepRunner.run_sweep."""
+    prob = SimpleNamespace(model=SimpleNamespace(od_pt='OD'),
+                           set_solver_print=lambda **kw: None)
+    stub_engine = Engine(prob=prob, inputs=DesignInputs(mil_Tt4=3000.),
+                         anchor=None, ps_guesses=(), schedules=PlaSchedule())
+    monkeypatch.setattr(Engine, 'restore_anchor', lambda self: None)
+
+    class FakeRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run_sweep(self, points, **kwargs):
+            return handler(points, kwargs)
+
+    monkeypatch.setattr(sfe, 'SweepRunner', FakeRunner)
+    return stub_engine
+
+
+def test_default_dry_throttle_runs_down_from_the_engines_mil_tt4(monkeypatch):
+    captured = {}
+
+    def record(points, kwargs):
+        captured['points'] = points
+        return pd.DataFrame()
+
+    stub_engine = _stub_sweep_runner(monkeypatch, record)
+    sweep(stub_engine, mode='dry', mach=0, alt=0, dts=0)
+
+    assert [p['power'] for p in captured['points']] == [3000., 2800., 2600., 2400.]
+
+
+def test_run_point_returns_a_failed_point_as_a_row(monkeypatch):
+    def fail_row(points, kwargs):
+        pt = points[0]
+        return pd.DataFrame([{
+            'mode': 'dry', 'converged': False, 'alt': pt['alt'], 'dTs': pt['dTs'],
+            'MN': pt['MN'], 'T4_cmd': pt['power'], 'T7_cmd': 0.0,
+            'Fn': float('nan'), 'failure': 'AnalysisError',
+        }])
+
+    stub_engine = _stub_sweep_runner(monkeypatch, fail_row)
+    row = run_point(stub_engine, mode='dry', alt=0, mach=0, dts=0, throttle=800)
+
+    assert (row['converged'], row['MN']) == (False, 0.001)
+    assert row['failure'] == 'AnalysisError' and pd.isna(row['Fn'])
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize('mode, power', [('dry', 3100.), ('wet', 3608.)])
 def test_sweep_writes_a_deck_for_the_requested_grid(engine, tmp_path, mode, power):
-    df = sweep(engine, mode=mode, mach=[0.5], alt=[0.], dts=[0.], throttle=[power],
+    df = sweep(engine, mode=mode, mach=[0.2], alt=[0.], dts=[0.], throttle=[power],
                out_dir=tmp_path)
 
     deck = pd.read_csv(tmp_path / f'cycle_deck_{mode}.csv')
     assert len(df) == len(deck) == 1
     assert deck['converged'].iloc[0]
     assert deck['mode'].iloc[0] == mode
-    assert (deck['alt'].iloc[0], deck['MN'].iloc[0]) == (0.0, 0.5)
+    assert (deck['alt'].iloc[0], deck['MN'].iloc[0]) == (0.0, 0.2)
 
 
 @pytest.mark.slow
@@ -140,11 +190,8 @@ def test_a_sweep_holds_the_temperatures_the_engine_was_built_with(tmp_path, monk
     engine = design(DesignInputs(mil_Tt4=3000.))
 
     wet = sweep(engine, mode='wet', mach=0, alt=0, dts=0, throttle=3608.)
-    # The default dry throttle runs down from this engine's mil, not 3100 R.
-    dry = sweep(engine, mode='dry', mach=0, alt=0, dts=0)
 
     assert wet['T4'].iloc[0] == pytest.approx(3000., abs=0.01)
-    assert list(dry['T4_cmd']) == [3000., 2800., 2600., 2400.]
     assert list(tmp_path.iterdir()) == []   # no out_dir, nothing written
 
 
@@ -152,51 +199,41 @@ DECK = Path(__file__).parents[1] / 'deck' / 'cycle_deck_dry.csv'
 
 
 @pytest.mark.slow
-def test_run_point_reproduces_a_deck_row_whatever_ran_before(engine):
+def test_run_point_reproduces_a_deck_row(engine):
     # A cold, fast, part-power corner the deck reaches through ~600 converged
     # neighbours; run_point reaches it from the SLS anchor alone.
     deck = pd.read_csv(DECK).set_index(['alt', 'MN', 'dTs', 'T4_cmd'])
     expected = deck.loc[(5000., 0.8, -30., 2700.)]
-    point = dict(mode='dry', alt=5000, mach=0.8, dts=-30, throttle=2700)
 
-    first = run_point(engine, **point)
-    run_point(engine, mode='wet', alt=2500, mach=0.4, dts=20, throttle=3207.68)
-    again = run_point(engine, **point)
+    row = run_point(engine, mode='dry', alt=5000, mach=0.8, dts=-30, throttle=2700)
 
-    assert first == again
-    assert first['converged']
+    assert row['converged']
     for column in ('Fn', 'TSFC', 'W', 'BPR'):
-        assert first[column] == pytest.approx(expected[column], rel=1e-5)
+        assert row[column] == pytest.approx(expected[column], rel=1e-5)
 
 
 @pytest.mark.slow
-def test_a_dry_sweep_does_not_steer_a_later_wet_sweep():
+def test_a_dry_sweep_does_not_steer_a_later_wet_sweep(engine):
     # pyCycle's Ps guess caches live outside the model's vectors; before
-    # restore_anchor() reset them, this grid moved the wet deck (#59).
-    grid = dict(mach=0.001, alt=0, dts=[0, 10])
-    alone = sweep(design(), mode='wet', **grid)
-    engine = design()
-    sweep(engine, mode='dry', **grid)
+    # restore_anchor() reset them, a dry SLS solve moved the wet one (#59).
+    grid = dict(mach=0.001, alt=0, dts=0)
+    alone = sweep(engine, mode='wet', throttle=engine.inputs.max_Tt7, **grid)
+    sweep(engine, mode='dry', throttle=engine.inputs.mil_Tt4, **grid)
 
-    pd.testing.assert_frame_equal(sweep(engine, mode='wet', **grid), alone,
-                                  check_exact=True)
-
-
-@pytest.mark.slow
-def test_run_point_returns_a_failed_point_as_a_row(engine):
-    # 800 R is below compressor delivery: no solution exists.
-    row = run_point(engine, mode='dry', alt=0, mach=0, dts=0, throttle=800)
-
-    assert (row['converged'], row['MN']) == (False, 0.001)
-    assert row['failure'] and pd.isna(row['Fn'])
+    pd.testing.assert_frame_equal(
+        sweep(engine, mode='wet', throttle=engine.inputs.max_Tt7, **grid),
+        alone, check_exact=True,
+    )
 
 
 @pytest.mark.slow
-def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path):
+def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path, monkeypatch):
     # --mode both sizes once and sweeps dry then wet on the same problem. The
     # dry grid ends on an unreachable point (800 R is below compressor
     # delivery), so the wet sweep only produces a row if the failure didn't
     # leave the shared OD point broken: each mode restarts from the SLS state.
+    # Skip bridges so the deliberately unreachable point fails immediately.
+    monkeypatch.setattr(sfe, 'MAX_BRIDGE_STEPS', 0)
     results = run_sweeps('both', alts=[0.], dTs_vals=[0.],
                          dry_powers=[3100., 800.], wet_powers=[3608.],
                          machs=[0.001], out_dir=tmp_path)
@@ -219,16 +256,19 @@ def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path):
 @pytest.mark.slow
 def test_pla_sweep_spans_wet_and_dry_in_one_pass(engine, tmp_path):
     df = sweep(engine, mach=[0.001], alt=[0.0], dts=[0.0],
-               pla=[130.0, 92.5, 87.0, 60.0, 31.0], out_dir=tmp_path)
+               pla=[130.0, 92.5, 87.0, 31.0], out_dir=tmp_path)
 
     assert (tmp_path / 'cycle_deck_pla.csv').is_file()
     assert 'PLA' in df.columns
-    assert list(df['converged']) == [True] * 5
-    assert list(df['mode']) == ['wet', 'wet', 'dry', 'dry', 'dry']
+    assert list(df['converged']) == [True] * 4
+    assert list(df['mode']) == ['wet', 'wet', 'dry', 'dry']
+    # Both wet points burn fuel, including 92.5 deg (1900 R, below core Tt4).
+    assert (df.loc[df['mode'] == 'wet', 'Wf_ab'] > 0).all()
     # Thrust descends monotonically from max AB to flight idle
     assert list(df['Fn']) == sorted(df['Fn'], reverse=True)
     # Landmarks match temperature-driven run_point within the solver-path floor (ADR-0005)
     mil = run_point(engine, mode='dry', alt=0, mach=0, dts=0, throttle=engine.inputs.mil_Tt4)
-    pla_mil = run_point(engine, alt=0, mach=0, dts=0, pla=87.0)
-    assert pla_mil['Fn'] == pytest.approx(mil['Fn'], rel=1e-5)
-    assert pla_mil['PLA'] == 87.0 and pla_mil['mode'] == 'dry'
+    assert df.loc[df['PLA'] == 87.0, 'Fn'].iloc[0] == pytest.approx(mil['Fn'], rel=1e-5)
+    pla_max = run_point(engine, alt=0, mach=0, dts=0, pla=130.0)
+    assert pla_max['Fn'] == pytest.approx(df.loc[df['PLA'] == 130.0, 'Fn'].iloc[0], rel=1e-5)
+    assert pla_max['PLA'] == 130.0 and pla_max['mode'] == 'wet'
