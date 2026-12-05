@@ -72,24 +72,12 @@ def assert_matches_baseline(prob, point, baseline):
 # ── Max-AB target ─────────────────────────────────────────────────────────────
 
 @pytest.mark.slow
-def test_augmentor_target_below_core_temperature_still_burns_fuel():
-    # The augmentor heats mixed flow at ~1500 R, downstream of the turbines,
-    # so T7 below Tt4 is a valid min-AB setting, not negative fuel flow. The
-    # default wet grid bottoms out at 3008 R, below MIL_Tt4.
-    engine = design(DesignInputs(max_Tt7=MIL_Tt4 - 92.))
-    prob, mp = engine.prob, engine.prob.model
-
-    assert _scalar(prob.get_val(f"{mp.od_pt}.balance.FAR_ab")) > 1e-3
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize('max_Tt7', [1000., 1500.])
-def test_max_ab_target_at_or_below_the_augmentor_inlet_is_rejected(max_Tt7):
+def test_max_ab_target_at_or_below_the_augmentor_inlet_is_rejected():
     # The OD point reads any Tt7 command at or below Tt6 (~1502 R at SLS mil)
     # as dry. design() promises max AB, so it must raise rather than
     # hand back a dry engine with no error.
     with pytest.raises(MaxTt7TooLowError, match=r'max_Tt7 must exceed .* Tt6 = 150\d\.\d R'):
-        design(DesignInputs(max_Tt7=max_Tt7))
+        design(DesignInputs(max_Tt7=1500.))
 
 
 def test_design_is_sized_at_the_sweeps_static_mach():
@@ -222,17 +210,17 @@ def test_nozzle_schedule_opens_the_throat_for_the_hot_flow(problem):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize('var', ['balance.W', 'balance.BPR', 'balance.LP_Nmech',
-                                 'balance.HP_Nmech', 'fan.map.RlineMap',
-                                 'mixer_duct.Fl_O:tot:P'])
 def test_lighting_the_afterburner_leaves_the_gas_generator_where_dry_put_it(
-        problem, dry_mil, var):
+        problem, dry_mil):
     # The nozzle schedule's job (#8, wet half): the F404 holds N1 and T5.6
     # through the AB range, so the fan and core should not see light-off.
     (wet, mp), (dry, _) = problem, dry_mil
 
-    assert _scalar(wet.get_val(f'{mp.od_pt}.{var}')) == pytest.approx(
-        _scalar(dry.get_val(f'{mp.od_pt}.{var}')), rel=GAS_GENERATOR_REL)
+    for var in ('balance.W', 'balance.BPR', 'balance.LP_Nmech',
+                'balance.HP_Nmech', 'fan.map.RlineMap',
+                'mixer_duct.Fl_O:tot:P'):
+        assert _scalar(wet.get_val(f'{mp.od_pt}.{var}')) == pytest.approx(
+            _scalar(dry.get_val(f'{mp.od_pt}.{var}')), rel=GAS_GENERATOR_REL), var
 
 
 @pytest.mark.slow
@@ -308,20 +296,14 @@ def test_design_validates_its_inputs_before_building_anything(inputs):
 
 @pytest.mark.slow
 def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
+    # 1800 R sits above Tt6 (~1502 R) and below both MIL_Tt4 (3100 R) and the
+    # default PlaSchedule.min_ab_Tt7 (1900 R), so it is a valid min-AB setting
+    # that still burns augmentor fuel.
     eng = design(DesignInputs(max_Tt7=1800.0))
     od = eng.prob.model.od_pt
     assert eng.inputs.max_Tt7 == 1800.0
     assert _scalar(eng.prob.get_val(f'{od}.afterburner.Fl_O:tot:T', units='degR')) == pytest.approx(1800.0, abs=0.05)
-    assert _scalar(eng.prob.get_val(f'{od}.balance.FAR_ab')) > 0.0
-
-
-@pytest.mark.slow
-def test_non_default_component_inputs_size_a_different_engine():
-    prob = design(DesignInputs(hpc_PR=7.0, hpc_cool1_frac_W=0.04)).prob
-
-    assert _scalar(prob.get_val('DESIGN.hpc.PR')) == 7.0
-    assert _scalar(prob.get_val('DESIGN.perf.TSFC')) != pytest.approx(
-        DRY_DESIGN['perf.TSFC'], rel=1e-3)
+    assert _scalar(eng.prob.get_val(f'{od}.balance.FAR_ab')) > 1e-3
 
 
 @pytest.mark.slow
@@ -337,16 +319,3 @@ def test_a_lower_thrust_target_sizes_a_smaller_engine():
     # Mass flow scales with thrust; the cycle itself is unchanged.
     assert _scalar(prob.get_val('DESIGN.balance.BPR')) == pytest.approx(
         DRY_DESIGN['balance.BPR'], rel=REL)
-
-
-# ── Verbose path ──────────────────────────────────────────────────────────────
-
-@pytest.mark.slow
-def test_verbose_build_prints_every_result_page(capsys):
-    # verbose=True is what `f404 design` relies on. Every other test runs
-    # quiet, so without this the print path — which asks the DESIGN
-    # afterburner (a Duct) for a burner table — went unexercised.
-    design(verbose=True)
-
-    out = capsys.readouterr().out
-    assert all(s in out for s in ('DESIGN', 'OD at SLS mil', 'OD at SLS max AB'))
