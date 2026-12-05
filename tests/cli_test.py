@@ -603,7 +603,10 @@ def test_example_yaml_cannot_hide_a_command(recorded, capsys):
 
 
 @pytest.mark.slow
-def test_yaml_sweep_and_cli_sweep_produce_identical_decks(tmp_path, capsys):
+def test_yaml_sweep_and_cli_sweep_produce_identical_decks(engine, monkeypatch, tmp_path, capsys):
+    # Reuse the session engine so both YAML and CLI exercise the full sweep and
+    # CSV write path without paying for two fresh design() builds.
+    monkeypatch.setattr(sfe, 'design', lambda *args, **kwargs: engine)
     yaml_out = tmp_path / 'yaml'
     cli_out = tmp_path / 'nested' / 'flags'
     path = write_run(tmp_path / 'run.yml', mode='dry', mach=0, alt=0, dts=0,

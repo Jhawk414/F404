@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from f404 import sweep_full_envelope as sfe
+from f404 import sweep_full_envelope as sfe, sweep_utils as su
 from f404.config import DesignInputs, PlaSchedule
 from f404.problems import Engine, design
 from f404.sweep_full_envelope import (
@@ -232,8 +232,11 @@ def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path, monke
     # dry grid ends on an unreachable point (800 R is below compressor
     # delivery), so the wet sweep only produces a row if the failure didn't
     # leave the shared OD point broken: each mode restarts from the SLS state.
-    # Skip bridges so the deliberately unreachable point fails immediately.
+    # Skip bridges and tighten the Newton cap so the deliberately unreachable
+    # 800 R point fails fast on all platforms; SWEEP_MAXITER=20 is covered in
+    # sweep_utils_test.py.
     monkeypatch.setattr(sfe, 'MAX_BRIDGE_STEPS', 0)
+    monkeypatch.setattr(su, 'SWEEP_MAXITER', 3)
     results = run_sweeps('both', alts=[0.], dTs_vals=[0.],
                          dry_powers=[3100., 800.], wet_powers=[3608.],
                          machs=[0.001], out_dir=tmp_path)
