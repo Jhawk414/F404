@@ -471,12 +471,26 @@ def test_infeasible_high_thrust_target_raises_with_feasible_range():
 
 
 @pytest.mark.slow
-def test_early_newton_failure_distinguishes_convergence_error_and_omits_bogus_range():
-    # Cold-start NaN with no bound hits raises DesignConvergenceError (not InfeasibleDesignError).
-    with pytest.raises(DesignConvergenceError):
-        design(DesignInputs(hpc_PR=5.0))
+def test_early_newton_failure_distinguishes_convergence_error_and_omits_bogus_range(monkeypatch):
+    # Cap DESIGN at one Newton iteration instead of relying on a cold-start NaN
+    # like hpc_PR=5.0, whose iter-1 basin edge differs between macOS Accelerate
+    # and Linux OpenBLAS. Exercises the real OpenMDAO Problem, _design_converged,
+    # and _design_cycle_closed without platform-dependent solver luck.
+    orig_setup = om.Problem.setup
 
-    # Early Newton failure with unclosed cycle never prints a fabricated specific-thrust range.
+    def _cap_design_maxiter(self, *args, **kwargs):
+        result = orig_setup(self, *args, **kwargs)
+        self.model.DESIGN.nonlinear_solver.options['maxiter'] = 1
+        return result
+
+    monkeypatch.setattr(om.Problem, 'setup', _cap_design_maxiter)
+
+    # Unbound DESIGN failure raises DesignConvergenceError (not InfeasibleDesignError).
+    with pytest.raises(DesignConvergenceError):
+        design(DesignInputs())
+
+    # W-only bound hit with unclosed non-W residuals omits the specific-thrust range.
     with pytest.raises(InfeasibleDesignError) as excinfo:
-        design(DesignInputs(fn_target=20000.0, hpc_PR=12.0))
+        design(DesignInputs(fn_target=20000.0))
+    assert excinfo.value.saturated == ('balance.W',)
     assert 'specific thrust' not in str(excinfo.value)
