@@ -1,7 +1,62 @@
+import math
+
 import numpy as np
 import openmdao.api as om
 
 import pycycle.api as pyc
+
+# BalanceComp state bounds: single source of truth for MixedFlowTurbofan setup
+# and post-solve saturation checks (ADR-0007, #57).
+DESIGN_BALANCE_BOUNDS = {
+    'W':        (25.,   200.),
+    'BPR':      (0.25,  0.80),
+    'FAR_core': (1e-4,  None),
+    'hpt_PR':   (1.001, 3.0),
+    'lpt_PR':   (1.001, 3.5),
+}
+
+OD_BALANCE_BOUNDS = {
+    'W':        (25.,   200.),
+    'BPR':      (0.1,   1.0),
+    'FAR_core': (1e-4,  0.06),
+    # Lower bound 0 is the dry solution, not saturation; a wet point pinned
+    # there misses its Tt7 target and fails _target_met instead.
+    'FAR_ab':   (0.,    0.06),
+    'LP_Nmech': (500.,  None),
+    'HP_Nmech': (500.,  None),
+}
+
+OD_UNCHECKED_LOWER = frozenset({'FAR_ab'})
+
+# Fraction of bound width within which a state is considered saturated.
+BOUND_TOL_FRAC = 0.01
+
+
+def _scalar(value):
+    """Collapse an OpenMDAO length-1 array or scalar to a plain Python float."""
+    return float(np.asarray(value).item())
+
+
+def saturated_balances(prob, pt, bounds, *, unchecked_lower=(), tol_frac=BOUND_TOL_FRAC):
+    """Return ``(name, val, side, bound)`` for each balance state at/near a bound."""
+    hits = []
+    for name, (lo, hi) in bounds.items():
+        val = _scalar(prob[f'{pt}.balance.{name}'])
+        if not math.isfinite(val):
+            continue
+        check_lo = None if name in unchecked_lower else lo
+        if check_lo is not None and hi is not None:
+            tol = tol_frac * (hi - check_lo)
+            if val < check_lo + tol:
+                hits.append((name, val, 'lower', check_lo))
+            elif val > hi - tol:
+                hits.append((name, val, 'upper', hi))
+        elif check_lo is not None:
+            if val < check_lo * (1.0 + tol_frac):
+                hits.append((name, val, 'lower', check_lo))
+        elif hi is not None and val > hi * (1.0 - tol_frac):
+            hits.append((name, val, 'upper', hi))
+    return hits
 
 
 def _dynamic_head(g, m):
@@ -273,27 +328,33 @@ class MixedFlowTurbofan(pyc.Cycle):
 
         # Add BALANCE components to close the implicit components
         balance = self.add_subsystem('balance', om.BalanceComp())
+        bounds = DESIGN_BALANCE_BOUNDS if design else OD_BALANCE_BOUNDS
+
+        def add_bal(name, **kwargs):
+            lo, hi = bounds[name]
+            balance.add_balance(name, lower=lo, upper=hi, **kwargs)
+
         if design:
-            balance.add_balance('W', lower=25, upper=200., units='lbm/s', eq_units='lbf') #OG lower = 1e-3
+            add_bal('W', units='lbm/s', eq_units='lbf') #OG lower = 1e-3
             self.connect('balance.W', 'fc.W')
             self.connect('perf.Fn', 'balance.lhs:W')
             # self.add_subsystem('wDV',IndepVarComp('wDes',100,units='lbm/s'))
             # self.connect('wDV.wDes','fc.W')
 
-            balance.add_balance('BPR', eq_units=None, lower=0.25, upper=0.80, val=0.65)
+            add_bal('BPR', eq_units=None, val=0.65)
             self.connect('balance.BPR', 'splitter.BPR')
             self.connect('mixer.ER', 'balance.lhs:BPR')
 
-            balance.add_balance('FAR_core', eq_units='degR', lower=1e-4, val=.017)
+            add_bal('FAR_core', eq_units='degR', val=.017)
             self.connect('balance.FAR_core', 'burner.Fl_I:FAR')
             self.connect('burner.Fl_O:tot:T', 'balance.lhs:FAR_core')
 
-            balance.add_balance('hpt_PR', val=2.0, lower=1.001, upper=3.0, eq_units='hp', use_mult=True, mult_val=-1)
+            add_bal('hpt_PR', val=2.0, eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.hpt_PR', 'hpt.PR')
             self.connect('hp_shaft.pwr_in', 'balance.lhs:hpt_PR')
             self.connect('hp_shaft.pwr_out', 'balance.rhs:hpt_PR')
 
-            balance.add_balance('lpt_PR', val=2.5, lower=1.001, upper=3.5, eq_units='hp', use_mult=True, mult_val=-1)
+            add_bal('lpt_PR', val=2.5, eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.lpt_PR', 'lpt.PR')
             self.connect('lp_shaft.pwr_in', 'balance.lhs:lpt_PR')
             self.connect('lp_shaft.pwr_out', 'balance.rhs:lpt_PR')
@@ -301,7 +362,7 @@ class MixedFlowTurbofan(pyc.Cycle):
         else:
 
             # W floats until the nozzle throat matches the commanded A8 (rhs:W).
-            balance.add_balance('W', lower=25, upper=200., units='lbm/s', eq_units='inch**2') #OG lower = 1e-3
+            add_bal('W', units='lbm/s', eq_units='inch**2') #OG lower = 1e-3
             self.connect('balance.W', 'fc.W')
             self.connect('mixed_nozz.Throat:stat:area', 'balance.lhs:W')
 
@@ -321,28 +382,28 @@ class MixedFlowTurbofan(pyc.Cycle):
                               ('dPqP_dry', 'aug_ctrl.dPqP_dry')):
                 self.connect(src, f'a8_sched.{port}')
 
-            balance.add_balance('BPR', lower=0.1, upper=1.0, val=0.34, eq_units='psi')
+            add_bal('BPR', val=0.34, eq_units='psi')
             self.connect('balance.BPR', 'splitter.BPR')
             self.connect('mixer.Fl_I1_calc:stat:P', 'balance.lhs:BPR')
             self.connect('bypass_duct.Fl_O:stat:P', 'balance.rhs:BPR')
 
-            balance.add_balance('FAR_core', eq_units='degR', lower=1e-4, upper=.06, val=.017)
+            add_bal('FAR_core', eq_units='degR', val=.017)
             self.connect('balance.FAR_core', 'burner.Fl_I:FAR')
             self.connect('burner.Fl_O:tot:T', 'balance.lhs:FAR_core')
 
             # Lower bound exactly 0: when dry, aug_ctrl targets the inlet
             # temperature and the root sits on the bound.
-            balance.add_balance('FAR_ab', eq_units='degR', lower=0., upper=.06, val=0.)
+            add_bal('FAR_ab', eq_units='degR', val=0.)
             self.connect('balance.FAR_ab', 'afterburner.Fl_I:FAR')
             self.connect('afterburner.Fl_O:tot:T', 'balance.lhs:FAR_ab')
             self.connect('aug_ctrl.Tt7', 'balance.rhs:FAR_ab')
 
-            balance.add_balance('LP_Nmech', val=1., units='rpm', lower=500., eq_units='hp', use_mult=True, mult_val=-1)
+            add_bal('LP_Nmech', val=1., units='rpm', eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.LP_Nmech', 'LP_Nmech')
             self.connect('lp_shaft.pwr_in', 'balance.lhs:LP_Nmech')
             self.connect('lp_shaft.pwr_out', 'balance.rhs:LP_Nmech')
 
-            balance.add_balance('HP_Nmech', val=1., units='rpm', lower=500., eq_units='hp', use_mult=True, mult_val=-1)
+            add_bal('HP_Nmech', val=1., units='rpm', eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.HP_Nmech', 'HP_Nmech')
             self.connect('hp_shaft.pwr_in', 'balance.lhs:HP_Nmech')
             self.connect('hp_shaft.pwr_out', 'balance.rhs:HP_Nmech')

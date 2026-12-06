@@ -206,11 +206,15 @@ there is no `--mode`. Three flags override the targets:
 
 Each value must be a positive, finite number; otherwise the command exits 2
 before solving, naming the field (`design.fn_target: Input should be greater
-than 0 (got -5.0)`). A non-converging solve exits 1 with the solver's message.
-A `--max-tt7` at or below the SLS-mil augmentor inlet temperature (~1502 R)
-would leave the afterburner dry, so it exits 2 with `MaxTt7TooLowError`.
-Component inputs are set through a YAML `design:` block or from
-[Python](python.md).
+than 0 (got -5.0)`). A `DESIGN` solve that saturates a balance bound exits 2
+with `InfeasibleDesignError` (naming the saturated balances and, when
+`balance.W` saturates alone on a closed cycle, the thrust range supported by
+`DESIGN_BALANCE_BOUNDS`). A `--max-tt7` at or below the SLS-mil augmentor inlet
+temperature (~1502 R) would leave the afterburner dry, so it exits 2 with
+`MaxTt7TooLowError` (a subclass of `InfeasibleDesignError`). An unbound
+`DESIGN` convergence failure (`DesignConvergenceError`) or an off-design
+non-converging solve exits 1 with the solver's message. Component inputs are
+set through a YAML `design:` block or from [Python](python.md).
 
 `python -m f404.sweep_full_envelope [--mode ...]` still works and is
 the same as `f404 sweep`.

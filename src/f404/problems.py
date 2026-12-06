@@ -9,6 +9,7 @@ One engine and one OD topology serve both modes — see
 the public API is ``docs/adr/0005-public-python-api.md``.
 """
 from dataclasses import dataclass, field
+import math
 
 import numpy as np
 import openmdao.api as om
@@ -17,9 +18,16 @@ from pycycle.thermo.static_ps_resid import PsResid
 from f404.config import (  # noqa: F401 (targets re-exported)
     DRY_DSN_FN, MAX_Tt7, MIL_Tt4, DesignInputs, PlaSchedule,
 )
+from f404.engine_model import (
+    BOUND_TOL_FRAC,
+    DESIGN_BALANCE_BOUNDS,
+    OD_BALANCE_BOUNDS,
+    _scalar,
+    saturated_balances,
+)
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.printer import page_viewer
-from f404.sweep_utils import STATIC_MN, _scalar
+from f404.sweep_utils import STATIC_MN
 
 MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calibrated to it
 
@@ -27,12 +35,61 @@ MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calib
 DSN_ALT = 0.0   # ft  — sea level static
 DSN_MN  = STATIC_MN   # Mach — the sweeps' static Mach, so DESIGN and OD agree (#37)
 
+# Tight clipping tolerance for converged non-W DESIGN balances: catches states
+# pinned flat against a hard wall (within Newton atol) without rejecting valid
+# interior roots near a bound. DESIGN balance.W uses BOUND_TOL_FRAC so every
+# returned Engine also clears OD's 1% W guard at its SLS home point (ADR-0007).
+_DESIGN_CLIP_TOL = 1e-6
 
-class MaxTt7TooLowError(ValueError):
+# Reference thrust for the 120 / 100 lbm/s airflow initial guesses, kept
+# independent of DRY_DSN_FN so changing the default thrust target doesn't
+# break scaling (ADR-0007).
+_W_GUESS_REF_FN = 11000.  # lbf
+_DSN_W_GUESS = 120.0      # lbm/s at _W_GUESS_REF_FN
+_OD_W_GUESS  = 100.0      # lbm/s at _W_GUESS_REF_FN
+
+
+def _seed_w(base_guess, fn_target, bounds, *, interior_margin=False):
+    """Scale an airflow seed by thrust and clamp within ``bounds``.
+
+    DESIGN uses ``interior_margin=True`` so an extreme thrust target's initial
+    seed never looks saturated on an iteration-0 failure; OD clamps to hard
+    bounds so raising the OD ceiling (#38) cannot push small-engine seeds up.
+    """
+    lo, hi = bounds
+    margin = 2.0 * BOUND_TOL_FRAC * (hi - lo) if interior_margin else 0.0
+    return float(np.clip(base_guess * fn_target / _W_GUESS_REF_FN, lo + margin, hi - margin))
+
+
+class InfeasibleDesignError(ValueError):
+    """DESIGN sizing saturated a balance bound or violated a post-solve target.
+
+    A ``ValueError`` subclass so CLI callers exit 2 while Python callers
+    (parametric sweeps, calibration) can distinguish bound-infeasible inputs
+    from cold-start solver failures (``DesignConvergenceError``) and inspect
+    ``saturated`` (tuple of saturated ``balance.<name>`` paths).
+    """
+
+    def __init__(self, message, *, saturated=()):
+        super().__init__(message)
+        self.saturated = tuple(saturated)
+
+
+class DesignConvergenceError(om.AnalysisError):
+    """DESIGN Newton failed to converge without saturating any balance bound.
+
+    An ``openmdao.api.AnalysisError`` subclass, so existing ``AnalysisError``
+    handlers catch it and the CLI exits 1. Callers can retry with a closer
+    warm start or continuation rather than treating the design as infeasible.
+    """
+
+
+class MaxTt7TooLowError(InfeasibleDesignError):
     """``max_Tt7`` is at or below the augmentor inlet temperature at SLS mil.
 
     The afterburner would stay dry, so there is no max-AB point to solve. A
-    ``ValueError`` subclass, so callers that catch bad targets still do.
+    subclass of ``InfeasibleDesignError`` (and ``ValueError``), so callers
+    catching either still do.
     """
 
 
@@ -72,7 +129,9 @@ def _apply_design_inputs(prob, inputs):
 
     prob['DESIGN.fc.balance.Pt']    = 5.3
     prob['DESIGN.fc.balance.Tt']    = 450.
-    prob['DESIGN.balance.W']        = 120.0
+    prob['DESIGN.balance.W']        = _seed_w(
+        _DSN_W_GUESS, inputs.fn_target, DESIGN_BALANCE_BOUNDS['W'], interior_margin=True
+    )
     prob['DESIGN.balance.BPR']      = 0.65
     prob['DESIGN.balance.FAR_core'] = 0.025
     prob['DESIGN.balance.hpt_PR']   = 2.5506
@@ -80,24 +139,26 @@ def _apply_design_inputs(prob, inputs):
     prob['DESIGN.mixer.balance.P_tot'] = 55.  # ≈ bypass total P
 
 
-def _apply_od_inputs(prob, pt, mil_Tt4):
+def _apply_od_inputs(prob, pt, inputs):
     """Set OD flight conditions at the design point, plus initial guesses.
 
     The conditions have to be in place before the first ``run_model()``: it
     solves DESIGN and OD together, so an unset OD target (``rhs:FAR_core``
-    defaults to 0 degR) diverges immediately. The sweep overwrites all of
-    these per point.
+    defaults to 0 degR) diverges immediately. Scaling ``balance.W`` against
+    ``_W_GUESS_REF_FN`` keeps the initial guess below the choked flow of
+    smaller sized engines (ADR-0007). The sweep overwrites all of these per
+    point.
     """
     prob.set_val(pt + '.fc.alt', DSN_ALT, units='ft')
     prob.set_val(pt + '.fc.MN', DSN_MN)
     prob.set_val(pt + '.fc.dTs', 0.0, units='degR')
-    prob.set_val(pt + '.balance.rhs:FAR_core', mil_Tt4, units='degR')
+    prob.set_val(pt + '.balance.rhs:FAR_core', inputs.mil_Tt4, units='degR')
 
     prob[pt + '.fc.balance.Pt']    = 14.7
     prob[pt + '.fc.balance.Tt']    = 519.
     prob[pt + '.balance.FAR_core'] = 0.025
     prob[pt + '.balance.BPR']      = 0.35
-    prob[pt + '.balance.W']        = 100.
+    prob[pt + '.balance.W']        = _seed_w(_OD_W_GUESS, inputs.fn_target, OD_BALANCE_BOUNDS['W'])
     prob[pt + '.balance.HP_Nmech'] = 15000.
     prob[pt + '.balance.LP_Nmech'] = 10000.
     prob[pt + '.mixer.balance.P_tot'] = 55.
@@ -105,6 +166,108 @@ def _apply_od_inputs(prob, pt, mil_Tt4):
     prob[pt + '.lpt.PR']           = 2.401
     prob[pt + '.fan.map.RlineMap'] = 2.0
     prob[pt + '.hpc.map.RlineMap'] = 2.0
+
+
+def _design_converged(prob):
+    """True if DESIGN's Newton residual meets its atol or rtol tolerance.
+
+    Falls back to True if private OpenMDAO solver attributes change in a future
+    release so the original ``AnalysisError`` propagates instead of an
+    ``AttributeError``.
+    """
+    try:
+        dsn = prob.model._get_subsystem('DESIGN')
+        norm = float(dsn._residuals.get_norm())
+        if not math.isfinite(norm):
+            return False
+        solver = dsn.nonlinear_solver
+        atol = solver.options['atol']
+        rtol = solver.options['rtol']
+        norm0 = getattr(solver, '_norm0', 0.0)
+    except AttributeError:
+        return True
+    return norm <= atol or (norm0 > 0.0 and norm / norm0 <= rtol)
+
+
+def _design_cycle_closed(prob):
+    """True if every DESIGN residual other than ``balance.W`` meets ``atol``."""
+    try:
+        dsn = prob.model._get_subsystem('DESIGN')
+        atol = dsn.nonlinear_solver.options['atol']
+        for name, vec in dsn._residuals.items():
+            if name == 'balance.W':
+                continue
+            arr = np.asarray(vec)
+            if not np.all(np.isfinite(arr)) or float(np.max(np.abs(arr))) > atol:
+                return False
+    except (AttributeError, ValueError):
+        return False
+    return True
+
+
+def _check_design_feasibility(prob, inputs, cause=None):
+    """Diagnose a bound-clipped or failed DESIGN solve.
+
+    Converged DESIGN solves check ``balance.W`` at ``BOUND_TOL_FRAC`` (so every
+    returned Engine clears OD's 1% ``W`` guard at its SLS home point) and the
+    remaining DESIGN balances at ``_DESIGN_CLIP_TOL`` (accepting legitimate
+    near-bound interior roots while rejecting wall-clipped states). Failed
+    DESIGN solves check all DESIGN balances at ``BOUND_TOL_FRAC``; when
+    ``balance.W`` is the sole saturated state and every other DESIGN residual
+    closed, the message reports the thrust range accepted by
+    ``DESIGN_BALANCE_BOUNDS['W']``. An unbound DESIGN ``AnalysisError`` raises
+    ``DesignConvergenceError`` (an ``AnalysisError`` subclass); OD
+    ``AnalysisError``s (after a converged DESIGN solve) and unbound
+    ``RuntimeError``s propagate unchanged.
+    """
+    design_ok = cause is None or _design_converged(prob)
+    if design_ok:
+        non_w = {k: v for k, v in DESIGN_BALANCE_BOUNDS.items() if k != 'W'}
+        hits = (
+            saturated_balances(prob, 'DESIGN', {'W': DESIGN_BALANCE_BOUNDS['W']},
+                               tol_frac=BOUND_TOL_FRAC)
+            + saturated_balances(prob, 'DESIGN', non_w, tol_frac=_DESIGN_CLIP_TOL)
+        )
+    else:
+        hits = saturated_balances(prob, 'DESIGN', DESIGN_BALANCE_BOUNDS, tol_frac=BOUND_TOL_FRAC)
+
+    if not hits:
+        if isinstance(cause, om.AnalysisError) and not design_ok:
+            raise DesignConvergenceError(
+                f"DESIGN did not converge (no balance state at bounds; "
+                f"cold-start guess may be outside Newton's basin): {cause}"
+            ) from cause
+        return
+
+    err_cause = None if design_ok else cause
+    saturated = tuple(f'balance.{name}' for name, _, _, _ in hits)
+    if len(hits) == 1 and hits[0][0] == 'W' and _design_cycle_closed(prob):
+        _, w, side, _ = hits[0]
+        fn = _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf'))
+        if math.isfinite(fn) and fn > 0.0 and w > 0.0:
+            spec_fn = fn / w
+            w_lo, w_hi = DESIGN_BALANCE_BOUNDS['W']
+            tol = BOUND_TOL_FRAC * (w_hi - w_lo)
+            fn_min, fn_max = (w_lo + tol) * spec_fn, (w_hi - tol) * spec_fn
+            raise InfeasibleDesignError(
+                f"DESIGN sizing infeasible: balance.W = {w:.4g} lbm/s saturated "
+                f"its {side} bound in DESIGN_BALANCE_BOUNDS ({w_lo:g}-{w_hi:g} lbm/s, "
+                f"{BOUND_TOL_FRAC:g} margin). At this cycle's specific thrust "
+                f"({spec_fn:.1f} lbf/(lbm/s)), those airflow bounds support "
+                f"fn_target ≈ {fn_min:,.0f}-{fn_max:,.0f} lbf "
+                f"(requested {inputs.fn_target:g} lbf).",
+                saturated=saturated,
+            ) from err_cause
+
+    details = ', '.join(
+        f"balance.{name} = {val:.4g} ({side} bound {bound:g})"
+        for name, val, side, bound in hits
+    )
+    suffix = f" ({err_cause})" if err_cause is not None else ""
+    raise InfeasibleDesignError(
+        f"DESIGN sizing infeasible: saturated balance state(s): {details}.{suffix}",
+        saturated=saturated,
+    ) from err_cause
 
 
 def _check_max_Tt7_is_wet(prob, od, max_Tt7):
@@ -205,11 +368,15 @@ def design(inputs=DesignInputs(), *, schedules=PlaSchedule(), verbose=False):
     ------
     pydantic.ValidationError
         ``inputs`` or ``schedules`` is invalid or has an unknown field.
-    MaxTt7TooLowError
-        ``inputs.max_Tt7`` is at or below the SLS-mil augmentor inlet
-        temperature (~1500 R), checked after the dry solve.
+    InfeasibleDesignError
+        DESIGN saturated a balance bound, or ``inputs.max_Tt7`` is at or below
+        the SLS-mil augmentor inlet temperature (~1500 R, raised as
+        ``MaxTt7TooLowError``).
+    DesignConvergenceError
+        DESIGN did not converge without saturating any balance bound (a
+        subclass of ``openmdao.api.AnalysisError``).
     openmdao.api.AnalysisError
-        DESIGN or OD did not converge.
+        OD did not converge after a feasible DESIGN solve.
     """
     validated_inputs = DesignInputs.model_validate(inputs)
     validated_schedules = PlaSchedule.model_validate(schedules)
@@ -225,7 +392,7 @@ def _solve(inputs, verbose, schedules, on_mil=None):
 
     od = mp.od_pt
     _apply_design_inputs(prob, inputs)
-    _apply_od_inputs(prob, od, inputs.mil_Tt4)
+    _apply_od_inputs(prob, od, inputs)
     prob.set_val(od + '.aug_ctrl.Tt7_cmd', 0., units='degR')   # dry
 
     prob.set_solver_print(level=-1)
@@ -234,7 +401,12 @@ def _solve(inputs, verbose, schedules, on_mil=None):
         print("=" * 60)
         print("Running DESIGN (dry mil) + OD at SLS mil...")
         print("=" * 60)
-    prob.run_model()
+    try:
+        prob.run_model()
+    except (om.AnalysisError, RuntimeError) as exc:
+        _check_design_feasibility(prob, inputs, cause=exc)
+        raise
+    _check_design_feasibility(prob, inputs)
     if verbose:
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)

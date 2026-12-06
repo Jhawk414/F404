@@ -86,32 +86,15 @@ should include, per module, as applicable:
   have caught that regression immediately instead of requiring several
   rounds of debugging.
 
-## 3. Pydantic models for validated inputs (partially implemented)
+## 3. Pydantic models for validated inputs (resolved)
 
-> **Status: partially implemented** in [PR #45](https://github.com/Jhawk414/F404/pull/45):
-> sweep-run settings use a shared Pydantic `SweepConfig` for YAML and CLI flags.
-> [#17](https://github.com/Jhawk414/F404/issues/17) remains open for the three
-> candidates below. The preconditions this section set
-> — a stable `src/` layout and settled module boundaries — are now met (#4,
-> #5). PR #15 added the three most urgent design-target checks by hand in
-> `problems._validate_design_targets()`; #17 absorbs and replaces them.
-
-Remaining candidates for `pydantic` models:
-- Design-point input sets (`fn_target`, `Tt4`, `Tt7`, PR/eff guesses) —
-  currently passed as loose `float` args and `prob.set_val()` calls with
-  no validation that e.g. a PR is > 1 or an efficiency is in (0, 1).
-- Sweep point definitions (`{'alt', 'dTs', 'power'}` dicts) — currently
-  untyped dicts threaded through `build_snake_sweep` → `SweepRunner`.
-  A `SweepPoint` model would catch typos/unit mistakes at construction
-  time instead of at Newton-failure time.
-- `BalanceComp` bound definitions (the `_OD_BOUNDS` dict in
-  `sweep_utils.py`) — currently hand-maintained in parallel with the
-  actual bounds declared in `engine_model.py`; a shared model (or at
-  least a single source of truth) would remove the drift risk noted in
-  that file's docstring.
-
-Continue after the PLA decision/axis work and before the coupled idle/nozzle
-calibration work; the latest HANDOFF records the current sequence.
+> **Status: resolved.** Sweep-run settings use `SweepConfig` ([PR #45](https://github.com/Jhawk414/F404/pull/45)),
+> design inputs use `DesignInputs` ([PR #58](https://github.com/Jhawk414/F404/pull/58),
+> closing [#17](https://github.com/Jhawk414/F404/issues/17)), and balance bounds
+> live in `DESIGN_BALANCE_BOUNDS` / `OD_BALANCE_BOUNDS` in `engine_model.py`
+> ([ADR-0007](../adr/0007-single-source-bounds-and-design-feasibility.md),
+> [#57](https://github.com/Jhawk414/F404/issues/57)). `SweepPoint` dicts were
+> intentionally kept internal.
 
 ## 4. Branch hygiene
 

@@ -13,7 +13,9 @@ import pytest
 import yaml
 
 from f404 import cli, sweep_full_envelope as sfe
-from f404.problems import Engine, MaxTt7TooLowError
+from f404.problems import (
+    DesignConvergenceError, Engine, InfeasibleDesignError, MaxTt7TooLowError,
+)
 from f404.config import (
     RangeError,
     alt_axis,
@@ -329,6 +331,27 @@ def test_design_rejects_a_max_ab_target_that_leaves_the_afterburner_dry(monkeypa
     err = capsys.readouterr().err
     assert 'MaxTt7TooLowError: max_Tt7 must exceed' in err
     assert 'Tt6 =' in err and 'at sea-level static' in err
+
+
+def test_design_exits_2_with_diagnostic_on_infeasible_design(monkeypatch, capsys):
+    def reject(*args, **kwargs):
+        raise InfeasibleDesignError(
+            "DESIGN sizing infeasible: balance.W = 200 lbm/s saturated its upper bound.",
+            saturated=('balance.W',),
+        )
+    monkeypatch.setattr(cli, 'design', reject)
+
+    fails(capsys, ['design', '--fn-target', '15500'],
+          'InfeasibleDesignError: DESIGN sizing infeasible: balance.W')
+
+
+def test_design_exits_1_on_design_convergence_error(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise DesignConvergenceError("DESIGN did not converge (no balance state at bounds)")
+    monkeypatch.setattr(cli, 'design', fail)
+
+    assert cli.main(['design']) == 1
+    assert 'the solve did not converge' in capsys.readouterr().err
 
 
 # ── help rendering ────────────────────────────────────────────────────────────

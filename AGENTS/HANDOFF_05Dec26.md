@@ -1,4 +1,4 @@
-# F404 handoff — 30 Nov 2026
+# F404 handoff — 05 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -17,8 +17,8 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **353 tests (333 fast, 20 slow)**, covering
-  sizing goldens, convergence regressions, PLA scheduling, CLI behavior, deck
+- The full local suite collects **366 tests (342 fast, 24 slow)**, covering
+  sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
@@ -38,16 +38,36 @@ Architecture records:
 - [ADR-0005](../docs/adr/0005-public-python-api.md): the public Python API.
 - [ADR-0006](../docs/adr/0006-pla-definition.md): GE engine-level PLA
   definition, provisional `PlaSchedule`, and unified PLA sweep axis.
+- [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md):
+  single-source balance bounds, `InfeasibleDesignError` /
+  `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
 
 ## Latest work
 
+- [PR #76](https://github.com/Jhawk414/F404/pull/76) (`v0.5.0`) closes
+  [#57](https://github.com/Jhawk414/F404/issues/57) (design:
+  [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
+  Unified DESIGN and OD `BalanceComp` bounds into `DESIGN_BALANCE_BOUNDS` and
+  `OD_BALANCE_BOUNDS` in `engine_model.py` (deleting `sweep_utils._OD_BOUNDS`
+  and its drift test), shared `_scalar()` and `saturated_balances()`, scaled
+  DESIGN/OD `balance.W` initial guesses against `_W_GUESS_REF_FN = 11000` lbf
+  (interior-clamped for DESIGN, hard-bound clamped for OD so raising the OD
+  ceiling in `#38` does not push small-engine seeds up; keeping default
+  `f404 verify` at `0.0` relative difference), and exported
+  `InfeasibleDesignError` (with `MaxTt7TooLowError` subclassing it, OD-matched
+  `1%` margin on converged DESIGN `W`, `1e-6` wall-clipping on non-`W` DESIGN
+  balances, and residual-gated `DESIGN_BALANCE_BOUNDS` thrust range on closed
+  `W`-only saturation) and `DesignConvergenceError(om.AnalysisError)` (for
+  retryable unbound DESIGN convergence failures). Wider non-F404 cycle bounds
+  and thrust-scaled OD `W` bounds are tracked in
+  [#77](https://github.com/Jhawk414/F404/issues/77).
 - [PR #75](https://github.com/Jhawk414/F404/pull/75) closes
   [#72](https://github.com/Jhawk414/F404/issues/72). Pruned, shrunk, and
   consolidated the slowest tests across `sweep_full_envelope_test.py`,
   `cli_test.py`, `sweep_utils_test.py`, `problems_test.py`, and `conftest.py`,
   cutting local `-n 4` summed CPU time from ~202 s to ~52 s (serial ~3 min to
   ~51 s) and `full-ci` test wall time by ~60–80% while keeping 98% line
-  coverage and every golden and convergence guard.
+  coverage and every baseline and convergence guard.
 - [PR #74](https://github.com/Jhawk414/F404/pull/74) fixes
   [#69](https://github.com/Jhawk414/F404/issues/69). Quoted ranges keep their
   exact upper endpoint so a PLA below the afterburner gate stays dry.
@@ -88,7 +108,7 @@ cleaned up the PLA validation tests.
   one descending pass from `Engine.home('pla')` (`130°` SLS max AB), writing
   `cycle_deck_pla.csv` + `run_pla.resolved.yml` with `PLA_INPUT_COLUMNS`.
   `pla` is mutually exclusive with `throttle` and `mode`. Existing `--throttle`
-  decks, `f404 verify`, and goldens are unchanged.
+  decks, `f404 verify`, and sizing baselines are unchanged.
 
 ## Earlier work: history-free OD calls (#59)
 
@@ -127,8 +147,8 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 - `_validate_design_targets()` is gone: `DesignInputs` owns validation. Bounds
   and DESIGN feasibility diagnostics moved to
   [#57](https://github.com/Jhawk414/F404/issues/57).
-- Decks, goldens and `f404 verify` are unchanged (verify: max relative
-  difference 0.0; deck SHA-256 proof in the PR).
+- Existing decks, sizing baselines, and `f404 verify` are unchanged (verify:
+  max relative difference 0.0; deck SHA-256 proof in the PR).
 
 ## Earlier work: `f404 verify` and YAML runs
 
@@ -145,35 +165,29 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 
 ## Next work
 
-**#57 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
-[#38](https://github.com/Jhawk414/F404/issues/38) builds on #57's single bounds
-table and is otherwise independent.
+**#46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
+[#38](https://github.com/Jhawk414/F404/issues/38) is ready to update
+`OD_BALANCE_BOUNDS['W']` in `engine_model.py` and is otherwise independent.
 
-- **#57 ahead of #46:** `#46` MVP requires infeasible designs to surface as
-  failed rows with a reason, and wide parametric sweeps hit the hardcoded
-  `OD.balance.W = 100` NaN blowup on smaller `fn_target` values (explained by
-  the `anushka-tahiliani/robust-pycycle-engines` review on #57). Landing #57
-  first gives `#46` the single-source bounds table, DESIGN bound checks,
-  exported infeasible-sizing error, and scaled `W` guesses from day one without
-  throwaway error handling.
 - **#46 phases 1–3:** uses Tt4/Tt7 `throttle` (and provisional `pla`), so it
-  does not wait for calibration; settle the six gaps from the 29 Nov comment
-  before Phase 1.
+  does not wait for calibration; `#57` is landed (`InfeasibleDesignError` +
+  `.saturated` + scaled `W` guesses ready for Phase 1). Settle the six gaps
+  from the 29 Nov comment before Phase 1.
 - **#48 → #60 + #35 → #8 + #25:** build and verify the fitter first (`#48`),
   then land the two physics changes (`#60` HPX shaft balance, `#35` combustion
-  efficiency) before running the `#8 + #25` fits so goldens move once before the
-  first baseline fit and `HPX` has a nonzero Jacobian.
+  efficiency) before running the `#8 + #25` fits so the uncalibrated decks move
+  once before the first baseline fit and `HPX` has a nonzero Jacobian.
 
 | Issue | Remaining scope |
 |---|---|
-| [#57](https://github.com/Jhawk414/F404/issues/57) | Single-source balance bounds (drop `_OD_BOUNDS` and its drift test), DESIGN bound check, exported infeasible-sizing error, and `W` guess seeding from `DESIGN.balance.W` / `fn_target` (per #58 & AIAA 2026-4499 review) |
 | [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
-| [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving goldens |
-| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`. Fixing it applies the 250 hp extraction, moves every deck and golden, and should land before the baseline `#8`/`#25` fit so `HPX` is active in the Jacobian; re-add `HPX` to `DesignInputs` then |
+| [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving existing decks |
+| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`. Fixing it applies the 250 hp extraction, moves the existing decks and baselines, and should land before the baseline `#8`/`#25` fit so `HPX` is active in the Jacobian; re-add `HPX` to `DesignInputs` then |
 | [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners; land before wet calibration and recalibrate max AB afterward |
 | [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, together, run with #48 after #60 + #35 |
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; capture baseline before model changes and measure alongside calibration |
-| [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and OD airflow ceiling (independent once #57 lands) |
+| [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and OD airflow ceiling (`OD_BALANCE_BOUNDS['W']` in `engine_model.py`; independent) |
+| [#77](https://github.com/Jhawk414/F404/issues/77) | Wider non-F404 DESIGN cycle bounds and thrust-scaled/configurable OD `W` floor/ceiling (for `#46` generic sizing) |
 
 ### PLA and calibration constraints
 
@@ -222,6 +236,10 @@ PDF searches when available.
 
 **Environment and process**
 
+- Do not use `golden` or `goldens` in commit messages, docstrings, or PR
+  descriptions: the current decks have not been formally calibrated against the
+  full published F404 data. Prefer "existing deck", "uncalibrated deck", or
+  "baseline values".
 - `gh` defaults to upstream `OpenMDAO/pyCycle` in this checkout. Always pass
   `--repo Jhawk414/F404`. Older issue bodies use `src/F404_pycycle/` and stale
   convergence counts; use current code and decks.
@@ -238,7 +256,7 @@ PDF searches when available.
 **Model and solver**
 
 - One `OD` point: `engine.prob.model.od_pt`. Removed names include `OD_dry`,
-  `OD_wet`, `od_pts`, `frozen_pts`, `a8_ctrl`, `_OD_WET_BOUNDS`,
+  `OD_wet`, `od_pts`, `frozen_pts`, `a8_ctrl`, `_OD_WET_BOUNDS`, `_OD_BOUNDS`,
   `build_problem` and `run_mode_sweep`.
 - `SweepRunner` seeds its last-good state from the problem it receives
   (normally SLS max AB). `sweep()` and `run_point()` pass `start=` (static,
@@ -277,9 +295,11 @@ PDF searches when available.
   The guide mirrors read-only to the GitHub wiki; edit the repo copy.
 - Negative-start ranges are joined to their flags before argparse, including
   abbreviations. Add any new range flag to `_RANGE_FLAGS` in `cli.py`.
-- Validation exits 2 before solving. A non-converging design exits 1. There
-  is no CLI wet-throttle floor beyond positivity: the physical floor is the
-  solved augmentor inlet temperature, and a missed target is a failed row.
+- Validation and bound-infeasible `DESIGN` solves (`InfeasibleDesignError`,
+  `MaxTt7TooLowError`) exit 2; unbound `DESIGN` convergence failures
+  (`DesignConvergenceError`) and off-design non-converging solves exit 1.
+  There is no CLI wet-throttle floor beyond positivity: the physical floor is
+  the solved augmentor inlet temperature, and a missed target is a failed row.
 - Decks are full float64 CSVs: `INPUT_COLUMNS` + `DECK_COLUMNS` + `failure`,
   one row per request. Failed outputs are blank. Filter `df[df.converged]`.
   `f404 compare --changed-only` is the normal numeric regression proof;

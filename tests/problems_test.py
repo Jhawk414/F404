@@ -8,9 +8,14 @@ Golden values are held to a 1e-4 relative tolerance: tight enough that any
 real change to the cycle trips them, loose enough to survive last-digit
 differences in BLAS/LAPACK across platforms.
 """
+from types import SimpleNamespace
+
 import openmdao.api as om
 import pytest
 
+import f404
+from f404 import problems as problems_mod
+from f404.engine_model import DESIGN_BALANCE_BOUNDS, OD_BALANCE_BOUNDS
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.problems import (
     DRY_DSN_FN,
@@ -19,9 +24,14 @@ from f404.problems import (
     MAX_Tt7,
     MIL_Tt4,
     DESIGN_INPUT_PATHS,
+    DesignConvergenceError,
     DesignInputs,
+    InfeasibleDesignError,
     MaxTt7TooLowError,
+    _W_GUESS_REF_FN,
     _apply_design_inputs,
+    _apply_od_inputs,
+    _check_design_feasibility,
     design,
 )
 from f404.sweep_utils import STATIC_MN, _scalar
@@ -248,14 +258,239 @@ def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
 
 @pytest.mark.slow
 def test_a_lower_thrust_target_sizes_a_smaller_engine():
-    # Confirms fn_target is actually wired to the sizing balance rather than
-    # only being validated — the defaults alone can't show that.
-    prob = design(DesignInputs(fn_target=DRY_DSN_FN * 0.8)).prob
+    # Confirms fn_target is wired to the sizing balance and scaled OD W guesses
+    # keep smaller engines (W ≈ 78.8 lbm/s < 100 lbm/s) from choking in OD (#57).
+    prob = design(DesignInputs(fn_target=6000.0)).prob
 
     assert _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(
-        DRY_DSN_FN * 0.8, rel=1e-6)
-    assert _scalar(prob.get_val('DESIGN.balance.W', units='lbm/s')) < \
-        DRY_DESIGN['balance.W']
+        6000.0, rel=1e-6)
+    assert _scalar(prob.get_val('DESIGN.balance.W', units='lbm/s')) == pytest.approx(
+        78.8, rel=1e-2)
     # Mass flow scales with thrust; the cycle itself is unchanged.
     assert _scalar(prob.get_val('DESIGN.balance.BPR')) == pytest.approx(
         DRY_DESIGN['balance.BPR'], rel=REL)
+
+
+# ── Airflow guess seeding and DESIGN feasibility diagnostics (#57) ────────────
+
+class _DesignStub:
+    """Minimal Problem stand-in for testing guess seeding and DESIGN diagnostics."""
+
+    def __init__(self, values=(), *, res_norm=1e-10, residuals=None):
+        self._values = dict(values)
+        res_map = {'balance.BPR': 0.0, 'balance.FAR_core': 0.0} if residuals is None else residuals
+        res = SimpleNamespace(get_norm=lambda: res_norm, items=res_map.items)
+        dsn = SimpleNamespace(
+            _residuals=res,
+            nonlinear_solver=SimpleNamespace(
+                options={'atol': 1e-5, 'rtol': 1e-9},
+                _norm0=1.0,
+            ),
+        )
+        self.model = SimpleNamespace(_get_subsystem=lambda name: dsn)
+
+    def __getitem__(self, key):
+        return self._values[key]
+
+    def __setitem__(self, key, value):
+        self._values[key] = value
+
+    def get_val(self, key, units=None):
+        return self._values[key]
+
+    def set_val(self, key, value, units=None):
+        self._values[key] = value
+
+
+_CLEAN_DESIGN = {
+    'DESIGN.balance.W': 144.5,
+    'DESIGN.balance.BPR': 0.75,
+    'DESIGN.balance.FAR_core': 0.027,
+    'DESIGN.balance.hpt_PR': 2.64,
+    'DESIGN.balance.lpt_PR': 2.45,
+    'DESIGN.perf.Fn': 11000.0,
+}
+
+
+def test_design_errors_are_exported_with_distinct_contracts():
+    assert f404.InfeasibleDesignError is InfeasibleDesignError
+    assert f404.DesignConvergenceError is DesignConvergenceError
+    assert {'InfeasibleDesignError', 'DesignConvergenceError'} <= set(f404.__all__)
+    assert issubclass(InfeasibleDesignError, ValueError)
+    assert issubclass(MaxTt7TooLowError, InfeasibleDesignError)
+    assert issubclass(DesignConvergenceError, om.AnalysisError)
+    assert not issubclass(DesignConvergenceError, ValueError)
+    assert MaxTt7TooLowError('too low').saturated == ()
+
+
+def test_airflow_initial_guesses_scale_from_calibration_reference(monkeypatch):
+    prob = _DesignStub()
+
+    default = DesignInputs()
+    _apply_design_inputs(prob, default)
+    _apply_od_inputs(prob, 'OD', default)
+    assert prob['DESIGN.balance.W'] == 120.0
+    assert prob['OD.balance.W'] == 100.0
+
+    # Changing DRY_DSN_FN must not break scaling back to the 11,000 lbf seed calibration.
+    monkeypatch.setattr(problems_mod, 'DRY_DSN_FN', 4000.0)
+    small = DesignInputs(fn_target=4000.0)
+    _apply_design_inputs(prob, small)
+    _apply_od_inputs(prob, 'OD', small)
+    assert prob['DESIGN.balance.W'] == pytest.approx(120.0 * 4000.0 / _W_GUESS_REF_FN)
+    assert prob['OD.balance.W'] == pytest.approx(100.0 * 4000.0 / _W_GUESS_REF_FN)
+
+    # Extreme thrust targets clamp DESIGN inside the interior (not onto the wall),
+    # while OD clamps to hard bounds so raising OD_BALANCE_BOUNDS['W'][1] (#38)
+    # cannot push a small engine's lower seed above its sized airflow.
+    huge = DesignInputs(fn_target=50000.0)
+    _apply_design_inputs(prob, huge)
+    _apply_od_inputs(prob, 'OD', huge)
+    assert prob['DESIGN.balance.W'] < DESIGN_BALANCE_BOUNDS['W'][1]
+    assert prob['OD.balance.W'] == OD_BALANCE_BOUNDS['W'][1]
+
+    tiny = DesignInputs(fn_target=2150.0)
+    _apply_od_inputs(prob, 'OD', tiny)
+    seed_200 = prob['OD.balance.W']
+    monkeypatch.setitem(problems_mod.OD_BALANCE_BOUNDS, 'W', (25.0, 300.0))
+    _apply_od_inputs(prob, 'OD', tiny)
+    assert prob['OD.balance.W'] == seed_200 == 25.0
+
+
+def test_check_design_feasibility_accepts_interior_non_w_roots_and_guards_w_margin():
+    # Legitimate interior non-W root within 1% of hpt_PR=3.0 passes on a converged
+    # solve, even when a downstream OD error fires in the same run_model() call.
+    near_bound = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.hpt_PR': 2.986}, res_norm=1e-10)
+    _check_design_feasibility(near_bound, DesignInputs())
+    _check_design_feasibility(near_bound, DesignInputs(), cause=om.AnalysisError('OD failed'))
+
+    # A non-W state pinned flat on the wall still raises.
+    clipped_hpt = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.hpt_PR': 3.0})
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        _check_design_feasibility(clipped_hpt, DesignInputs())
+    assert excinfo.value.saturated == ('balance.hpt_PR',)
+
+    # Converged DESIGN W inside OD's 1% margin raises so Engine.home() never fails on W.
+    near_w = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.W': 199.0, 'DESIGN.perf.Fn': 15150.0})
+    with pytest.raises(InfeasibleDesignError, match=r'DESIGN_BALANCE_BOUNDS') as excinfo:
+        _check_design_feasibility(near_w, DesignInputs(fn_target=15150.0))
+    assert excinfo.value.saturated == ('balance.W',)
+
+
+@pytest.mark.parametrize('fn_target, w_val, fn_val, side', [
+    (15500.0, 200.0, 15224.7, 'upper'),
+    (1500.0, 25.0, 1903.1, 'lower'),
+])
+def test_check_design_feasibility_reports_thrust_range_for_closed_w_only_saturation(
+        fn_target, w_val, fn_val, side):
+    stub = _DesignStub(
+        {**_CLEAN_DESIGN, 'DESIGN.balance.W': w_val, 'DESIGN.perf.Fn': fn_val},
+        res_norm=0.02,
+        residuals={'balance.W': -0.02, 'balance.BPR': 1e-15},
+    )
+    cause = om.AnalysisError('Newton failed')
+
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        _check_design_feasibility(stub, DesignInputs(fn_target=fn_target), cause=cause)
+
+    err = excinfo.value
+    assert err.saturated == ('balance.W',)
+    assert err.__cause__ is cause
+    msg = str(err)
+    assert side in msg and 'DESIGN_BALANCE_BOUNDS' in msg and 'specific thrust' in msg
+
+
+def test_check_design_feasibility_omits_thrust_range_when_cycle_unclosed_or_multi_hit():
+    # Unclosed non-W residual with only W at bound must NOT fabricate a thrust range.
+    unclosed = _DesignStub(
+        {**_CLEAN_DESIGN, 'DESIGN.balance.W': 200.0, 'DESIGN.perf.Fn': 11720.0},
+        res_norm=1e3,
+        residuals={'balance.W': -0.2, 'balance.BPR': 0.44},
+    )
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        _check_design_feasibility(unclosed, DesignInputs(fn_target=20000.0),
+                                  cause=om.AnalysisError('NaN at iter 0'))
+    assert excinfo.value.saturated == ('balance.W',)
+    assert 'specific thrust' not in str(excinfo.value)
+
+    multi = _DesignStub(
+        {**_CLEAN_DESIGN, 'DESIGN.balance.W': 200.0, 'DESIGN.balance.BPR': 0.25,
+         'DESIGN.balance.hpt_PR': 3.0, 'DESIGN.perf.Fn': 10.0},
+        res_norm=1.0,
+    )
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        _check_design_feasibility(multi, DesignInputs(mil_Tt4=2500.0), cause=om.AnalysisError('failed'))
+    assert excinfo.value.saturated == ('balance.W', 'balance.BPR', 'balance.hpt_PR')
+    assert 'specific thrust' not in str(excinfo.value)
+
+
+def test_check_design_feasibility_splits_convergence_error_and_preserves_other_errors():
+    # Unbound DESIGN AnalysisError -> DesignConvergenceError (AnalysisError subclass).
+    failed_design = _DesignStub(_CLEAN_DESIGN, res_norm=float('nan'))
+    cause = om.AnalysisError("Solver 'NL: Newton' on system 'DESIGN': NaN")
+    with pytest.raises(DesignConvergenceError, match='no balance state at bounds') as excinfo:
+        _check_design_feasibility(failed_design, DesignInputs(hpc_PR=5.0), cause=cause)
+    assert excinfo.value.__cause__ is cause
+
+    # Converged DESIGN with OD AnalysisError -> returns so caller re-raises AnalysisError.
+    converged_design = _DesignStub(_CLEAN_DESIGN, res_norm=1e-10)
+    _check_design_feasibility(converged_design, DesignInputs(), cause=om.AnalysisError('OD failed'))
+
+    # Unbound RuntimeError -> returns so wiring/singular-Jacobian RuntimeError propagates.
+    _check_design_feasibility(failed_design, DesignInputs(), cause=RuntimeError('singular'))
+
+    # Missing private OpenMDAO attributes -> falls back to letting original cause propagate.
+    broken_model = _DesignStub(_CLEAN_DESIGN)
+    broken_model.model = SimpleNamespace()
+    _check_design_feasibility(broken_model, DesignInputs(), cause=cause)
+
+
+@pytest.mark.slow
+def test_near_bound_converged_design_is_accepted():
+    # Regression for #76 review: mil_Tt4=2800 converges with hpt_PR ≈ 2.983
+    # (inside 3.0) and must not be rejected as saturated.
+    eng = design(DesignInputs(mil_Tt4=2800.0))
+    assert _scalar(eng.prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(DRY_DSN_FN, rel=1e-6)
+    assert 2.95 < _scalar(eng.prob.get_val('DESIGN.balance.hpt_PR')) < 3.0
+
+
+@pytest.mark.slow
+def test_converged_design_in_w_margin_is_rejected():
+    # 15,150 lbf converges in DESIGN at W ≈ 199 lbm/s, inside OD's 1% W margin;
+    # design() rejects it so every returned Engine can run its SLS home point.
+    with pytest.raises(InfeasibleDesignError, match=r'DESIGN_BALANCE_BOUNDS') as excinfo:
+        design(DesignInputs(fn_target=15150.0))
+    assert excinfo.value.saturated == ('balance.W',)
+
+
+@pytest.mark.slow
+def test_infeasible_high_thrust_target_raises_with_feasible_range():
+    with pytest.raises(InfeasibleDesignError, match=r'DESIGN_BALANCE_BOUNDS.*specific thrust.*fn_target ≈') as excinfo:
+        design(DesignInputs(fn_target=15500.0))
+    assert excinfo.value.saturated == ('balance.W',)
+
+
+@pytest.mark.slow
+def test_early_newton_failure_distinguishes_convergence_error_and_omits_bogus_range(monkeypatch):
+    # Cap DESIGN at one Newton iteration instead of relying on a cold-start NaN
+    # like hpc_PR=5.0, whose iter-1 basin edge differs between macOS Accelerate
+    # and Linux OpenBLAS. Exercises the real OpenMDAO Problem, _design_converged,
+    # and _design_cycle_closed without platform-dependent solver luck.
+    orig_setup = om.Problem.setup
+
+    def _cap_design_maxiter(self, *args, **kwargs):
+        result = orig_setup(self, *args, **kwargs)
+        self.model.DESIGN.nonlinear_solver.options['maxiter'] = 1
+        return result
+
+    monkeypatch.setattr(om.Problem, 'setup', _cap_design_maxiter)
+
+    # Unbound DESIGN failure raises DesignConvergenceError (not InfeasibleDesignError).
+    with pytest.raises(DesignConvergenceError):
+        design(DesignInputs())
+
+    # W-only bound hit with unclosed non-W residuals omits the specific-thrust range.
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        design(DesignInputs(fn_target=20000.0))
+    assert excinfo.value.saturated == ('balance.W',)
+    assert 'specific thrust' not in str(excinfo.value)

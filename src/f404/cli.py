@@ -22,7 +22,7 @@ from f404.config import (
     alt_axis, dts_axis, load_config, mach_axis, pla_axis, throttle_axis,
 )
 from f404 import verify
-from f404.problems import design
+from f404.problems import InfeasibleDesignError, design
 
 
 # ── argparse wiring ───────────────────────────────────────────────────────────
@@ -331,7 +331,7 @@ def _run_verify_command(args, parser):
     sfe.configure_runtime()
     try:
         measured = verify.measure()
-    except om.AnalysisError as exc:
+    except (om.AnalysisError, InfeasibleDesignError) as exc:
         print(f"f404 verify: the solve did not converge: {exc}", file=sys.stderr)
         return 1
     checks = verify.compare(measured, reference)

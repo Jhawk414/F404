@@ -12,8 +12,8 @@ on the path.
 
 Each module has one `tests/<module>_test.py` ([#5](https://github.com/Jhawk414/F404/issues/5)).
 Tests marked `slow` build and solve a full `om.Problem`. The rest call pure
-functions or build a model without solving it. The golden baselines and the
-convergence regressions are all `slow`.
+functions or build a model without solving it. The baseline sizing checks and
+the convergence regressions are all `slow`.
 
 ## CI
 
