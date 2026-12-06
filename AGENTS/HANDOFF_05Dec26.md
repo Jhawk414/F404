@@ -51,14 +51,16 @@ Architecture records:
   `OD_BALANCE_BOUNDS` in `engine_model.py` (deleting `sweep_utils._OD_BOUNDS`
   and its drift test), shared `_scalar()` and `saturated_balances()`, scaled
   DESIGN/OD `balance.W` initial guesses against `_W_GUESS_REF_FN = 11000` lbf
-  clamped inside bounds (fixing the OD iteration-1 choke NaN on smaller thrust
-  targets while keeping default `f404 verify` at `0.0` relative difference),
-  and exported `InfeasibleDesignError` (with `MaxTt7TooLowError` subclassing
-  it, `1e-6` clipping tolerance on converged DESIGN solves, residual-gated
-  `DESIGN_BALANCE_BOUNDS` thrust range on closed `W`-only saturation) and
-  `DesignConvergenceError(om.AnalysisError)` (for retryable unbound DESIGN
-  convergence failures). Wider non-F404 cycle bounds and thrust-scaled OD `W`
-  bounds are tracked in [#77](https://github.com/Jhawk414/F404/issues/77).
+  (interior-clamped for DESIGN, hard-bound clamped for OD so raising the OD
+  ceiling in `#38` does not push small-engine seeds up; keeping default
+  `f404 verify` at `0.0` relative difference), and exported
+  `InfeasibleDesignError` (with `MaxTt7TooLowError` subclassing it, OD-matched
+  `1%` margin on converged DESIGN `W`, `1e-6` wall-clipping on non-`W` DESIGN
+  balances, and residual-gated `DESIGN_BALANCE_BOUNDS` thrust range on closed
+  `W`-only saturation) and `DesignConvergenceError(om.AnalysisError)` (for
+  retryable unbound DESIGN convergence failures). Wider non-F404 cycle bounds
+  and thrust-scaled OD `W` bounds are tracked in
+  [#77](https://github.com/Jhawk414/F404/issues/77).
 - [PR #75](https://github.com/Jhawk414/F404/pull/75) closes
   [#72](https://github.com/Jhawk414/F404/issues/72). Pruned, shrunk, and
   consolidated the slowest tests across `sweep_full_envelope_test.py`,

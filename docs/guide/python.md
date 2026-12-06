@@ -99,12 +99,13 @@ solver convergence failures
 ([ADR-0007](https://github.com/Jhawk414/F404/blob/main/docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
 
 - `InfeasibleDesignError` (a `ValueError` subclass exported from `f404`):
-  raised when `DESIGN` saturates a balance bound (wall-clipped at `1e-6` on
-  converged solves, or within `1%` on failed solves). `err.saturated` lists
-  every saturated balance state (for example `('balance.W',)` or
-  `('balance.BPR', 'balance.hpt_PR')`). When `balance.W` is the sole saturated
-  state and every other `DESIGN` residual closed, the message reports the
-  thrust range supported by `DESIGN_BALANCE_BOUNDS['W']`.
+  raised when `DESIGN` saturates a balance bound (`1%` margin on `balance.W`
+  to match OD's SLS guard and `1e-6` wall-clipping on non-`W` balances for
+  converged solves; `1%` on all DESIGN balances for failed solves).
+  `err.saturated` lists every saturated balance state (for example
+  `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`). When `balance.W`
+  is the sole saturated state and every other `DESIGN` residual closed, the
+  message reports the accepted thrust range inside `DESIGN_BALANCE_BOUNDS['W']`.
 - `f404.problems.MaxTt7TooLowError` (subclass of `InfeasibleDesignError`):
   raised when `max_Tt7` is at or below the SLS-mil augmentor inlet temperature.
 - `DesignConvergenceError` (an `openmdao.api.AnalysisError` subclass exported
