@@ -16,7 +16,7 @@ import openmdao.api as om
 import pytest
 
 from f404 import sweep_utils as su
-from f404.mp_cycle import MPMixedFlowTurbofan
+from f404.engine_model import BOUND_TOL_FRAC, OD_BALANCE_BOUNDS
 from f404.sweep_utils import (
     DECK_COLUMNS,
     FAILURE_COLUMN,
@@ -25,8 +25,6 @@ from f404.sweep_utils import (
     STATIC_MN,
     SWEEP_MAXITER,
     SweepConfigurationError,
-    _BOUND_TOL_FRAC,
-    _OD_BOUNDS,
     _TARGET_TOL_DEGR,
     SweepRunner,
     _scalar,
@@ -282,11 +280,8 @@ def test_far_ab_on_its_zero_lower_bound_is_the_dry_solution(afterburn):
 
 
 def test_an_unreadable_state_is_an_error_not_a_free_pass():
-    # If _OD_BOUNDS drifts from the balances engine_model.py declares, the
-    # affected state must stop being checked *loudly*. Skipping it would
-    # retire this guard for that state with no symptom — a bound-clipped
-    # solution would sail through as converged, which is the precise failure
-    # the guard exists to catch.
+    # An unreadable balance state must fail loudly rather than quietly
+    # skipping the saturation guard for that state.
     state = {k: v for k, v in CLEAN_STATE.items() if 'LP_Nmech' not in k}
 
     with pytest.raises(SweepConfigurationError, match='LP_Nmech'):
@@ -298,15 +293,15 @@ def test_the_unreadable_state_error_says_where_to_look():
         runner({})._state_at_bounds()
 
     message = str(excinfo.value)
-    assert '_OD_BOUNDS' in message
+    assert 'OD_BALANCE_BOUNDS' in message
     assert 'engine_model.py' in message
 
 
 def test_bound_tolerance_is_a_fraction_of_the_bound_width():
     # W spans 25-200 lbm/s, so the 1% band is 1.75 lbm/s wide: 197.0 is a
     # legitimate high-flow solution, 198.5 is saturated.
-    width = _OD_BOUNDS['balance.W'][1] - _OD_BOUNDS['balance.W'][0]
-    assert width * _BOUND_TOL_FRAC == pytest.approx(1.75)
+    width = OD_BALANCE_BOUNDS['W'][1] - OD_BALANCE_BOUNDS['W'][0]
+    assert width * BOUND_TOL_FRAC == pytest.approx(1.75)
 
     assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 197.0}))._state_at_bounds() is None
     assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 198.5}))._state_at_bounds() == 'balance.W'
@@ -392,41 +387,6 @@ def test_a_bridge_that_does_not_converge_is_rolled_back():
     assert deck['converged'].all() and n_bridges == 2
     # The dTs 50 point started exactly where the dTs 0 point converged.
     assert (warm_starts[1] == solutions[0]).all()
-
-
-# ── _OD_BOUNDS drift ──────────────────────────────────────────────────────────
-
-def test_od_bounds_table_matches_the_bounds_the_model_declares():
-    """`_OD_BOUNDS` is hand-maintained alongside the real BalanceComp bounds.
-
-    It exists because ``_state_at_bounds`` needs the numbers without
-    introspecting the model, but that makes it a second source of truth: edit
-    a bound in engine_model.py's off-design block and the saturation check
-    silently starts measuring against the old one. This locks the two
-    together until they are unified (#57).
-    """
-    prob = om.Problem(reports=False)
-    prob.model = mp = MPMixedFlowTurbofan()
-    prob.setup()
-
-    def scalar(bound):
-        # OpenMDAO stores bounds as length-1 arrays.
-        return None if bound is None else _scalar(bound)
-
-    for key, (lo, hi) in _OD_BOUNDS.items():
-        comp, var = key.split('.', 1)
-        owner = prob.model._get_subsystem(f"{mp.od_pt}.{comp}")
-        meta = owner._var_rel2meta[var]
-        declared_lo = scalar(meta['lower'])
-        declared_hi = scalar(meta['upper'])
-
-        # None for FAR_ab's lower bound means "not checked", not "unbounded".
-        if lo is None:
-            declared_lo = None
-        assert (declared_lo, declared_hi) == (lo, hi), (
-            f"{key}: engine_model.py declares ({declared_lo}, {declared_hi}) "
-            f"but sweep_utils._OD_BOUNDS says ({lo}, {hi})"
-        )
 
 
 # ── End to end ────────────────────────────────────────────────────────────────
@@ -539,7 +499,7 @@ def test_a_drifted_bounds_table_aborts_the_sweep(monkeypatch):
     prob = StubProblem(CLEAN_STATE)
     sweep_runner = SweepRunner(prob, od_pt=OD, command=lambda p: ('dry', p, 0.),
                                verbose=False)
-    monkeypatch.setattr(su, '_OD_BOUNDS', {**_OD_BOUNDS, 'balance.nonexistent': (0., 1.)})
+    monkeypatch.setattr(su, 'OD_BALANCE_BOUNDS', {**OD_BALANCE_BOUNDS, 'nonexistent': (0., 1.)})
 
     with pytest.raises(SweepConfigurationError, match='balance.nonexistent'):
         sweep_runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))

@@ -9,7 +9,16 @@ import pycycle.api as pyc
 import pytest
 from openmdao.utils.assert_utils import assert_check_partials
 
-from f404.engine_model import AugmentorControl, MixedFlowTurbofan, NozzleSchedule
+from f404.engine_model import (
+    BOUND_TOL_FRAC,
+    DESIGN_BALANCE_BOUNDS,
+    OD_BALANCE_BOUNDS,
+    OD_UNCHECKED_LOWER,
+    AugmentorControl,
+    MixedFlowTurbofan,
+    NozzleSchedule,
+    saturated_balances,
+)
 from f404.sweep_utils import _scalar
 
 DESIGN_BALANCES = {'W', 'BPR', 'FAR_core', 'hpt_PR', 'lpt_PR'}
@@ -70,6 +79,46 @@ def test_balance_set_matches_the_point_type(cycle, design, expected):
     model = cycle(design=design)
 
     assert set(model._get_subsystem('balance')._state_vars) == expected
+
+
+@pytest.mark.parametrize('design, bounds', [
+    (True, DESIGN_BALANCE_BOUNDS),
+    (False, OD_BALANCE_BOUNDS),
+])
+def test_balance_bounds_tables_drive_the_model_balances(cycle, design, bounds):
+    model = cycle(design=design)
+    balance = model._get_subsystem('balance')
+
+    assert set(balance._state_vars) == set(bounds)
+    for name, (lo, hi) in bounds.items():
+        meta = balance._var_rel2meta[name]
+        declared_lo = None if meta['lower'] is None else _scalar(meta['lower'])
+        declared_hi = None if meta['upper'] is None else _scalar(meta['upper'])
+        assert (declared_lo, declared_hi) == (lo, hi), name
+
+
+def test_saturated_balances_reports_all_bound_hits_and_skips_unchecked_and_nonfinite():
+    state = {
+        'DESIGN.balance.W': 200.0,
+        'DESIGN.balance.BPR': 0.25,
+        'DESIGN.balance.FAR_core': 0.025,
+        'DESIGN.balance.hpt_PR': float('nan'),
+        'DESIGN.balance.lpt_PR': float('inf'),
+    }
+    hits = saturated_balances(state, 'DESIGN', DESIGN_BALANCE_BOUNDS)
+    assert hits == [('W', 200.0, 'upper', 200.0), ('BPR', 0.25, 'lower', 0.25)]
+
+    dry_od = {
+        'OD.balance.W': 144.0,
+        'OD.balance.BPR': 0.75,
+        'OD.balance.FAR_core': 0.025,
+        'OD.balance.FAR_ab': 0.0,
+        'OD.balance.LP_Nmech': 10000.0,
+        'OD.balance.HP_Nmech': 14000.0,
+    }
+    assert saturated_balances(dry_od, 'OD', OD_BALANCE_BOUNDS,
+                              unchecked_lower=OD_UNCHECKED_LOWER) == []
+    assert BOUND_TOL_FRAC == pytest.approx(0.01)
 
 
 def test_far_ab_balance_reaches_zero_and_targets_the_augmentor_command(cycle):

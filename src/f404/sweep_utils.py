@@ -13,6 +13,12 @@ import numpy as np
 import openmdao.api as om
 import pandas as pd
 
+from f404.engine_model import (
+    OD_BALANCE_BOUNDS,
+    OD_UNCHECKED_LOWER,
+    saturated_balances,
+)
+
 log = logging.getLogger(__name__)
 
 
@@ -23,23 +29,6 @@ class SweepConfigurationError(Exception):
     failed point and carries on, which is right for a singular Jacobian and
     wrong for a model that no longer matches the tables here.
     """
-
-# OD BalanceComp bounds — must mirror engine_model.py off-design block.
-# Used by SweepRunner._state_at_bounds() to flag bound-clipped solutions
-# that Newton would otherwise report as "converged".
-_OD_BOUNDS = {
-    'balance.W':         (25.,   200.),
-    'balance.BPR':       (0.1,   1.0),
-    'balance.FAR_core':  (1e-4,  0.06),
-    'balance.LP_Nmech':  (500.,  None),  # no upper bound in BalanceComp
-    'balance.HP_Nmech':  (500.,  None),
-    # Lower bound 0 is the dry solution, not saturation; a wet point pinned
-    # there misses its Tt7 target and fails _target_met instead.
-    'balance.FAR_ab':    (None,  0.06),
-}
-
-# Fraction of bound width within which a state is considered saturated.
-_BOUND_TOL_FRAC = 0.01
 
 # Flight Mach for "static": 0 itself gives NaN residuals in the flow solve.
 STATIC_MN = 0.001
@@ -337,35 +326,18 @@ class SweepRunner:
         at a BalanceComp lower/upper bound — producing a residual minimum
         that's not a real solution. Bound saturation is the dead-giveaway.
         """
-        pt = self.od_pt
-        for key, (lo, hi) in _OD_BOUNDS.items():
-            try:
-                val = _scalar(self.prob[f'{pt}.{key}'])
-            except Exception as err:
-                # Fail loudly rather than skipping the state. Every key in
-                # _OD_BOUNDS exists on the OD point, so an unreadable one means the
-                # table has drifted from the model — and silently skipping it
-                # would retire this guard for that state without a symptom,
-                # which is the exact false-convergence failure it exists to
-                # catch.
-                raise SweepConfigurationError(
-                    f"Cannot read OD balance state '{pt}.{key}' while checking "
-                    f"for bound saturation ({type(err).__name__}: {err}). "
-                    f"_OD_BOUNDS in sweep_utils.py mirrors the bounds declared "
-                    f"in engine_model.py's off-design block; if a balance was "
-                    f"renamed or removed there, update it here too."
-                ) from err
-            if lo is not None and hi is not None:
-                tol = _BOUND_TOL_FRAC * (hi - lo)
-                if val > hi - tol or val < lo + tol:
-                    return key
-            elif hi is None:
-                # Half-bounded — only check the lower bound, scale tol off lo.
-                if val < lo * (1.0 + _BOUND_TOL_FRAC):
-                    return key
-            elif val > hi * (1.0 - _BOUND_TOL_FRAC):
-                return key
-        return None
+        try:
+            hits = saturated_balances(
+                self.prob, self.od_pt, OD_BALANCE_BOUNDS,
+                unchecked_lower=OD_UNCHECKED_LOWER,
+            )
+        except Exception as err:
+            raise SweepConfigurationError(
+                f"Cannot read OD balance state on '{self.od_pt}' while checking "
+                f"for bound saturation ({type(err).__name__}: {err}). "
+                f"Check OD_BALANCE_BOUNDS in engine_model.py."
+            ) from err
+        return f'balance.{hits[0][0]}' if hits else None
 
     def _target_met(self, target):
         """Verify the FAR balances actually drove T4 (and T7, if wet) to target.
