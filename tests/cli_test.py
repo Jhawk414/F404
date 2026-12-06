@@ -13,7 +13,9 @@ import pytest
 import yaml
 
 from f404 import cli, sweep_full_envelope as sfe
-from f404.problems import Engine, InfeasibleDesignError, MaxTt7TooLowError
+from f404.problems import (
+    DesignConvergenceError, Engine, InfeasibleDesignError, MaxTt7TooLowError,
+)
 from f404.config import (
     RangeError,
     alt_axis,
@@ -339,13 +341,17 @@ def test_design_exits_2_with_diagnostic_on_infeasible_design(monkeypatch, capsys
         )
     monkeypatch.setattr(cli, 'design', reject)
 
-    with pytest.raises(SystemExit) as exc:
-        cli.main(['design', '--fn-target', '15500'])
+    fails(capsys, ['design', '--fn-target', '15500'],
+          'InfeasibleDesignError: DESIGN sizing infeasible: balance.W')
 
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert 'InfeasibleDesignError: DESIGN sizing infeasible' in err
-    assert 'balance.W' in err
+
+def test_design_exits_1_on_design_convergence_error(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise DesignConvergenceError("DESIGN did not converge (no balance state at bounds)")
+    monkeypatch.setattr(cli, 'design', fail)
+
+    assert cli.main(['design']) == 1
+    assert 'the solve did not converge' in capsys.readouterr().err
 
 
 # ── help rendering ────────────────────────────────────────────────────────────

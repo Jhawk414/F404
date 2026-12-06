@@ -73,7 +73,7 @@ def dry_mil():
     prob.model = mp = MPMixedFlowTurbofan()
     prob.setup()
     _apply_design_inputs(prob, inputs)
-    _apply_od_inputs(prob, mp.od_pt, inputs.mil_Tt4, inputs.fn_target)
+    _apply_od_inputs(prob, mp.od_pt, inputs)
     prob.set_val(f'{mp.od_pt}.aug_ctrl.Tt7_cmd', 0., units='degR')
     prob.set_solver_print(level=-1)
     prob.run_model()
