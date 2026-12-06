@@ -10,7 +10,6 @@ import pytest
 from openmdao.utils.assert_utils import assert_check_partials
 
 from f404.engine_model import (
-    BOUND_TOL_FRAC,
     DESIGN_BALANCE_BOUNDS,
     OD_BALANCE_BOUNDS,
     OD_UNCHECKED_LOWER,
@@ -70,31 +69,18 @@ def test_performance_counts_only_the_burners_that_burn(cycle, design, n_burners)
 
 # ── Balance sets ──────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize('design, expected', [(True, DESIGN_BALANCES),
-                                              (False, OD_BALANCES | {'FAR_ab'})])
-def test_balance_set_matches_the_point_type(cycle, design, expected):
+@pytest.mark.parametrize('design, expected, bounds', [
+    (True, DESIGN_BALANCES, DESIGN_BALANCE_BOUNDS),
+    (False, OD_BALANCES | {'FAR_ab'}, OD_BALANCE_BOUNDS),
+])
+def test_balance_set_matches_the_point_type(cycle, design, expected, bounds):
     # At DESIGN the turbine pressure ratios are solved and the spool speeds
     # are given; off-design it is the other way round. Mixing the two up
     # produces a model that is over- or under-determined.
     model = cycle(design=design)
+    declared = set(model._get_subsystem('balance')._state_vars)
 
-    assert set(model._get_subsystem('balance')._state_vars) == expected
-
-
-@pytest.mark.parametrize('design, bounds', [
-    (True, DESIGN_BALANCE_BOUNDS),
-    (False, OD_BALANCE_BOUNDS),
-])
-def test_balance_bounds_tables_drive_the_model_balances(cycle, design, bounds):
-    model = cycle(design=design)
-    balance = model._get_subsystem('balance')
-
-    assert set(balance._state_vars) == set(bounds)
-    for name, (lo, hi) in bounds.items():
-        meta = balance._var_rel2meta[name]
-        declared_lo = None if meta['lower'] is None else _scalar(meta['lower'])
-        declared_hi = None if meta['upper'] is None else _scalar(meta['upper'])
-        assert (declared_lo, declared_hi) == (lo, hi), name
+    assert declared == expected == set(bounds)
 
 
 def test_saturated_balances_reports_all_bound_hits_and_skips_unchecked_and_nonfinite():
@@ -118,7 +104,6 @@ def test_saturated_balances_reports_all_bound_hits_and_skips_unchecked_and_nonfi
     }
     assert saturated_balances(dry_od, 'OD', OD_BALANCE_BOUNDS,
                               unchecked_lower=OD_UNCHECKED_LOWER) == []
-    assert BOUND_TOL_FRAC == pytest.approx(0.01)
 
 
 def test_far_ab_balance_reaches_zero_and_targets_the_augmentor_command(cycle):

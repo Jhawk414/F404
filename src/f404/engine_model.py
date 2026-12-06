@@ -32,11 +32,16 @@ OD_UNCHECKED_LOWER = frozenset({'FAR_ab'})
 BOUND_TOL_FRAC = 0.01
 
 
+def _scalar(value):
+    """Collapse an OpenMDAO length-1 array or scalar to a plain Python float."""
+    return float(np.asarray(value).item())
+
+
 def saturated_balances(prob, pt, bounds, *, unchecked_lower=(), tol_frac=BOUND_TOL_FRAC):
     """Return ``(name, val, side, bound)`` for each balance state at/near a bound."""
     hits = []
     for name, (lo, hi) in bounds.items():
-        val = float(np.asarray(prob[f'{pt}.balance.{name}']).item())
+        val = _scalar(prob[f'{pt}.balance.{name}'])
         if not math.isfinite(val):
             continue
         check_lo = None if name in unchecked_lower else lo

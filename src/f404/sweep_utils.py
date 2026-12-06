@@ -16,6 +16,7 @@ import pandas as pd
 from f404.engine_model import (
     OD_BALANCE_BOUNDS,
     OD_UNCHECKED_LOWER,
+    _scalar,
     saturated_balances,
 )
 
@@ -42,18 +43,6 @@ _TARGET_TOL_DEGR = 5.0
 # run to any cap, so a higher one only makes failures slower (ADR-0003, #40).
 # The model's own default (50) still applies to design()'s cold solve.
 SWEEP_MAXITER = 20
-
-
-def _scalar(value):
-    """Collapse an OpenMDAO value to a plain Python float.
-
-    ``prob.get_val()`` and ``prob[...]`` return length-1 ``ndarray``s, and
-    ``float()`` on an array with ``ndim > 0`` has been deprecated since NumPy
-    1.25 and is slated to raise. Every read in this module goes through here
-    so the deck stays plain floats without accumulating that deprecation
-    across ~18 columns per sweep point.
-    """
-    return float(np.asarray(value).item())
 
 
 def build_snake_sweep(alts, dTs_values, powers, machs=(STATIC_MN,)):
