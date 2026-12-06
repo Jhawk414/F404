@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from f404 import cli, sweep_full_envelope as sfe
-from f404.problems import Engine, MaxTt7TooLowError
+from f404.problems import Engine, InfeasibleDesignError, MaxTt7TooLowError
 from f404.config import (
     RangeError,
     alt_axis,
@@ -329,6 +329,23 @@ def test_design_rejects_a_max_ab_target_that_leaves_the_afterburner_dry(monkeypa
     err = capsys.readouterr().err
     assert 'MaxTt7TooLowError: max_Tt7 must exceed' in err
     assert 'Tt6 =' in err and 'at sea-level static' in err
+
+
+def test_design_exits_2_with_diagnostic_on_infeasible_design(monkeypatch, capsys):
+    def reject(*args, **kwargs):
+        raise InfeasibleDesignError(
+            "DESIGN sizing infeasible: balance.W = 200 lbm/s saturated its upper bound.",
+            saturated=('balance.W',),
+        )
+    monkeypatch.setattr(cli, 'design', reject)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['design', '--fn-target', '15500'])
+
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert 'InfeasibleDesignError: DESIGN sizing infeasible' in err
+    assert 'balance.W' in err
 
 
 # ── help rendering ────────────────────────────────────────────────────────────

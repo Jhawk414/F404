@@ -66,15 +66,14 @@ def dry_mil():
 
     Solves DESIGN + OD dry mil in a single run_model() pass instead of running
     design()'s wet max-AB step and re-solving dry. This mirrors the dry-mil
-    first half of ``f404.problems._solve()`` and must track any setup or
-    guess-seeding changes made there (e.g., #57).
+    first half of ``f404.problems._solve()``.
     """
     inputs = DesignInputs()
     prob = om.Problem(reports=False)
     prob.model = mp = MPMixedFlowTurbofan()
     prob.setup()
     _apply_design_inputs(prob, inputs)
-    _apply_od_inputs(prob, mp.od_pt, inputs.mil_Tt4)
+    _apply_od_inputs(prob, mp.od_pt, inputs.mil_Tt4, inputs.fn_target)
     prob.set_val(f'{mp.od_pt}.aug_ctrl.Tt7_cmd', 0., units='degR')
     prob.set_solver_print(level=-1)
     prob.run_model()
