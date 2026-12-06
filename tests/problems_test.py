@@ -340,25 +340,40 @@ def test_airflow_initial_guesses_scale_from_calibration_reference(monkeypatch):
     assert prob['DESIGN.balance.W'] == pytest.approx(120.0 * 4000.0 / _W_GUESS_REF_FN)
     assert prob['OD.balance.W'] == pytest.approx(100.0 * 4000.0 / _W_GUESS_REF_FN)
 
-    # Extreme thrust targets clamp cleanly inside the interior, not onto the bound wall.
+    # Extreme thrust targets clamp DESIGN inside the interior (not onto the wall),
+    # while OD clamps to hard bounds so raising OD_BALANCE_BOUNDS['W'][1] (#38)
+    # cannot push a small engine's lower seed above its sized airflow.
     huge = DesignInputs(fn_target=50000.0)
     _apply_design_inputs(prob, huge)
     _apply_od_inputs(prob, 'OD', huge)
     assert prob['DESIGN.balance.W'] < DESIGN_BALANCE_BOUNDS['W'][1]
-    assert prob['OD.balance.W'] < OD_BALANCE_BOUNDS['W'][1]
+    assert prob['OD.balance.W'] == OD_BALANCE_BOUNDS['W'][1]
+
+    tiny = DesignInputs(fn_target=2150.0)
+    _apply_od_inputs(prob, 'OD', tiny)
+    seed_200 = prob['OD.balance.W']
+    monkeypatch.setitem(problems_mod.OD_BALANCE_BOUNDS, 'W', (25.0, 300.0))
+    _apply_od_inputs(prob, 'OD', tiny)
+    assert prob['OD.balance.W'] == seed_200 == 25.0
 
 
-def test_check_design_feasibility_accepts_interior_converged_roots_and_rejects_wall_clip():
-    # Legitimate interior root within 1% of hpt_PR=3.0 passes on a converged solve,
-    # even when a downstream OD error fires in the same run_model() call.
+def test_check_design_feasibility_accepts_interior_non_w_roots_and_guards_w_margin():
+    # Legitimate interior non-W root within 1% of hpt_PR=3.0 passes on a converged
+    # solve, even when a downstream OD error fires in the same run_model() call.
     near_bound = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.hpt_PR': 2.986}, res_norm=1e-10)
     _check_design_feasibility(near_bound, DesignInputs())
     _check_design_feasibility(near_bound, DesignInputs(), cause=om.AnalysisError('OD failed'))
 
-    # A state pinned flat on the wall still raises even without an AnalysisError.
-    clipped = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.W': 200.0, 'DESIGN.perf.Fn': 15224.7})
+    # A non-W state pinned flat on the wall still raises.
+    clipped_hpt = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.hpt_PR': 3.0})
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        _check_design_feasibility(clipped_hpt, DesignInputs())
+    assert excinfo.value.saturated == ('balance.hpt_PR',)
+
+    # Converged DESIGN W inside OD's 1% margin raises so Engine.home() never fails on W.
+    near_w = _DesignStub({**_CLEAN_DESIGN, 'DESIGN.balance.W': 199.0, 'DESIGN.perf.Fn': 15150.0})
     with pytest.raises(InfeasibleDesignError, match=r'DESIGN_BALANCE_BOUNDS') as excinfo:
-        _check_design_feasibility(clipped, DesignInputs(fn_target=15224.8))
+        _check_design_feasibility(near_w, DesignInputs(fn_target=15150.0))
     assert excinfo.value.saturated == ('balance.W',)
 
 
@@ -440,10 +455,11 @@ def test_near_bound_converged_design_is_accepted():
 
 
 @pytest.mark.slow
-def test_wall_clipped_converged_design_is_rejected():
-    # 15,224.8 lbf satisfies Newton atol=1e-5 while W is pinned flat on 200.0.
+def test_converged_design_in_w_margin_is_rejected():
+    # 15,150 lbf converges in DESIGN at W ≈ 199 lbm/s, inside OD's 1% W margin;
+    # design() rejects it so every returned Engine can run its SLS home point.
     with pytest.raises(InfeasibleDesignError, match=r'DESIGN_BALANCE_BOUNDS') as excinfo:
-        design(DesignInputs(fn_target=15224.8))
+        design(DesignInputs(fn_target=15150.0))
     assert excinfo.value.saturated == ('balance.W',)
 
 

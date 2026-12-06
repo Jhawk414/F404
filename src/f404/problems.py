@@ -35,9 +35,10 @@ MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calib
 DSN_ALT = 0.0   # ft  — sea level static
 DSN_MN  = STATIC_MN   # Mach — the sweeps' static Mach, so DESIGN and OD agree (#37)
 
-# Tight clipping tolerance for converged DESIGN solves: catches states pinned
-# flat against a hard wall (within Newton atol) without rejecting valid
-# interior roots near a bound (ADR-0007).
+# Tight clipping tolerance for converged non-W DESIGN balances: catches states
+# pinned flat against a hard wall (within Newton atol) without rejecting valid
+# interior roots near a bound. DESIGN balance.W uses BOUND_TOL_FRAC so every
+# returned Engine also clears OD's 1% W guard at its SLS home point (ADR-0007).
 _DESIGN_CLIP_TOL = 1e-6
 
 # Reference thrust for the 120 / 100 lbm/s airflow initial guesses, kept
@@ -48,10 +49,15 @@ _DSN_W_GUESS = 120.0      # lbm/s at _W_GUESS_REF_FN
 _OD_W_GUESS  = 100.0      # lbm/s at _W_GUESS_REF_FN
 
 
-def _seed_w(base_guess, fn_target, bounds):
-    """Scale an airflow seed by thrust and clamp cleanly inside ``bounds``."""
+def _seed_w(base_guess, fn_target, bounds, *, interior_margin=False):
+    """Scale an airflow seed by thrust and clamp within ``bounds``.
+
+    DESIGN uses ``interior_margin=True`` so an extreme thrust target's initial
+    seed never looks saturated on an iteration-0 failure; OD clamps to hard
+    bounds so raising the OD ceiling (#38) cannot push small-engine seeds up.
+    """
     lo, hi = bounds
-    margin = 2.0 * BOUND_TOL_FRAC * (hi - lo)
+    margin = 2.0 * BOUND_TOL_FRAC * (hi - lo) if interior_margin else 0.0
     return float(np.clip(base_guess * fn_target / _W_GUESS_REF_FN, lo + margin, hi - margin))
 
 
@@ -123,7 +129,9 @@ def _apply_design_inputs(prob, inputs):
 
     prob['DESIGN.fc.balance.Pt']    = 5.3
     prob['DESIGN.fc.balance.Tt']    = 450.
-    prob['DESIGN.balance.W']        = _seed_w(_DSN_W_GUESS, inputs.fn_target, DESIGN_BALANCE_BOUNDS['W'])
+    prob['DESIGN.balance.W']        = _seed_w(
+        _DSN_W_GUESS, inputs.fn_target, DESIGN_BALANCE_BOUNDS['W'], interior_margin=True
+    )
     prob['DESIGN.balance.BPR']      = 0.65
     prob['DESIGN.balance.FAR_core'] = 0.025
     prob['DESIGN.balance.hpt_PR']   = 2.5506
@@ -200,19 +208,29 @@ def _design_cycle_closed(prob):
 def _check_design_feasibility(prob, inputs, cause=None):
     """Diagnose a bound-clipped or failed DESIGN solve.
 
-    Converged DESIGN solves use ``_DESIGN_CLIP_TOL`` so legitimate interior
-    roots near a bound are accepted while states pinned flat against a bound
-    still raise ``InfeasibleDesignError``. Failed DESIGN solves use
-    ``BOUND_TOL_FRAC``; when ``balance.W`` is the sole saturated state and
-    every other DESIGN residual closed, the message reports the thrust range
-    supported by ``DESIGN_BALANCE_BOUNDS['W']``. An unbound DESIGN
-    ``AnalysisError`` raises ``DesignConvergenceError`` (an ``AnalysisError``
-    subclass); OD ``AnalysisError``s (after a converged DESIGN solve) and
-    unbound ``RuntimeError``s propagate unchanged.
+    Converged DESIGN solves check ``balance.W`` at ``BOUND_TOL_FRAC`` (so every
+    returned Engine clears OD's 1% ``W`` guard at its SLS home point) and the
+    remaining DESIGN balances at ``_DESIGN_CLIP_TOL`` (accepting legitimate
+    near-bound interior roots while rejecting wall-clipped states). Failed
+    DESIGN solves check all DESIGN balances at ``BOUND_TOL_FRAC``; when
+    ``balance.W`` is the sole saturated state and every other DESIGN residual
+    closed, the message reports the thrust range accepted by
+    ``DESIGN_BALANCE_BOUNDS['W']``. An unbound DESIGN ``AnalysisError`` raises
+    ``DesignConvergenceError`` (an ``AnalysisError`` subclass); OD
+    ``AnalysisError``s (after a converged DESIGN solve) and unbound
+    ``RuntimeError``s propagate unchanged.
     """
     design_ok = cause is None or _design_converged(prob)
-    tol_frac = _DESIGN_CLIP_TOL if design_ok else BOUND_TOL_FRAC
-    hits = saturated_balances(prob, 'DESIGN', DESIGN_BALANCE_BOUNDS, tol_frac=tol_frac)
+    if design_ok:
+        non_w = {k: v for k, v in DESIGN_BALANCE_BOUNDS.items() if k != 'W'}
+        hits = (
+            saturated_balances(prob, 'DESIGN', {'W': DESIGN_BALANCE_BOUNDS['W']},
+                               tol_frac=BOUND_TOL_FRAC)
+            + saturated_balances(prob, 'DESIGN', non_w, tol_frac=_DESIGN_CLIP_TOL)
+        )
+    else:
+        hits = saturated_balances(prob, 'DESIGN', DESIGN_BALANCE_BOUNDS, tol_frac=BOUND_TOL_FRAC)
+
     if not hits:
         if isinstance(cause, om.AnalysisError) and not design_ok:
             raise DesignConvergenceError(
@@ -229,12 +247,14 @@ def _check_design_feasibility(prob, inputs, cause=None):
         if math.isfinite(fn) and fn > 0.0 and w > 0.0:
             spec_fn = fn / w
             w_lo, w_hi = DESIGN_BALANCE_BOUNDS['W']
+            tol = BOUND_TOL_FRAC * (w_hi - w_lo)
+            fn_min, fn_max = (w_lo + tol) * spec_fn, (w_hi - tol) * spec_fn
             raise InfeasibleDesignError(
                 f"DESIGN sizing infeasible: balance.W = {w:.4g} lbm/s saturated "
-                f"its {side} bound in DESIGN_BALANCE_BOUNDS ({w_lo:g}-{w_hi:g} lbm/s). "
-                f"At this cycle's specific thrust ({spec_fn:.1f} lbf/(lbm/s)), "
-                f"those airflow bounds support fn_target ≈ "
-                f"{w_lo * spec_fn:,.0f}-{w_hi * spec_fn:,.0f} lbf "
+                f"its {side} bound in DESIGN_BALANCE_BOUNDS ({w_lo:g}-{w_hi:g} lbm/s, "
+                f"{BOUND_TOL_FRAC:g} margin). At this cycle's specific thrust "
+                f"({spec_fn:.1f} lbf/(lbm/s)), those airflow bounds support "
+                f"fn_target ≈ {fn_min:,.0f}-{fn_max:,.0f} lbf "
                 f"(requested {inputs.fn_target:g} lbf).",
                 saturated=saturated,
             ) from err_cause
