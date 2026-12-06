@@ -97,9 +97,9 @@ pytest tests                  # full suite, ~1 min (~30 s with -n 4)
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in the latest [`AGENTS/HANDOFF_*.md`](AGENTS/). Next up are `f404.studio`
-([#46](https://github.com/Jhawk414/F404/issues/46)) and single-source bounds
-([#57](https://github.com/Jhawk414/F404/issues/57)).
+in the latest [`AGENTS/HANDOFF_*.md`](AGENTS/). Next up is `f404.studio`
+([#46](https://github.com/Jhawk414/F404/issues/46)), followed by calibration
+([#48](https://github.com/Jhawk414/F404/issues/48)).
 
 ## Acknowledgments
 

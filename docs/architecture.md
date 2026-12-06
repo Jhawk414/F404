@@ -12,9 +12,9 @@ F404 application code lives in `src/f404/`, apart from the vendored upstream
 ```text
 F404/
 ├── src/f404/                   # F404 application code
-│   ├── engine_model.py         # MixedFlowTurbofan cycle, AugmentorControl, NozzleSchedule (A8)
+│   ├── engine_model.py         # MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule (A8)
 │   ├── mp_cycle.py             # MPMixedFlowTurbofan: DESIGN (dry mil) feeding one OD point; augmentor-loss constants
-│   ├── problems.py             # design() -> Engine: applies DesignInputs, sizes the engine, solves SLS mil and max AB
+│   ├── problems.py             # design() -> Engine: applies DesignInputs, scales W guesses, checks DESIGN feasibility, solves SLS mil and max AB
 │   ├── sweep_utils.py          # snake grid, bridge warm-starting, SweepRunner, result extraction
 │   ├── sweep_full_envelope.py  # sweep(), run_point(), run_sweeps() CLI driver, deck CSV writer
 │   ├── config.py               # Pydantic input models, YAML loading, range parsing
@@ -43,9 +43,11 @@ with figures, in `md/`.
 ![F404 architecture and public API](f404_architecture.svg)
 
 `printer.py` prints the console tables for `verbose=True` and is left off the
-diagram. The package exports `DesignInputs`, `PlaSchedule`, `Engine`, `design`,
-`run_point` and `sweep` ([ADR-0005](adr/0005-public-python-api.md),
-[ADR-0006](adr/0006-pla-definition.md)).
+diagram. The package exports `DesignInputs`, `PlaSchedule`, `Engine`,
+`InfeasibleDesignError`, `design`, `run_point` and `sweep`
+([ADR-0005](adr/0005-public-python-api.md),
+[ADR-0006](adr/0006-pla-definition.md),
+[ADR-0007](adr/0007-single-source-bounds-and-design-feasibility.md)).
 
 ## DESIGN and OD
 
