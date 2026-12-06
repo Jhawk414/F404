@@ -6,7 +6,10 @@ the same numbers. Design decisions are in
 [ADR-0005](https://github.com/Jhawk414/F404/blob/main/docs/adr/0005-public-python-api.md).
 
 ```python
-from f404 import DesignInputs, InfeasibleDesignError, PlaSchedule, design, run_point, sweep
+from f404 import (
+    DesignConvergenceError, DesignInputs, InfeasibleDesignError,
+    PlaSchedule, design, run_point, sweep,
+)
 
 eng = design(DesignInputs(hpc_PR=7.0, hpc_cool1_frac_W=0.04))   # ~3 s
 row = run_point(eng, mode='dry', alt=5000, mach=0.8, dts=-30, throttle=2700)
@@ -91,20 +94,25 @@ an `Engine`:
   Newton solver keeps the sweeps' 20-iteration cap; `design()` uses 50.
 
 `verbose=True` prints Newton iterations and the result tables, as
-`f404 design` does. An infeasible or bound-saturated `DESIGN` solve raises
-`InfeasibleDesignError` (a `ValueError` subclass exported from `f404`; see
-[ADR-0007](https://github.com/Jhawk414/F404/blob/main/docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
+`f404 design` does. `design()` distinguishes bound-infeasible inputs from
+solver convergence failures
+([ADR-0007](https://github.com/Jhawk414/F404/blob/main/docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
 
-- `err.saturated` lists every saturated DESIGN balance state (for example
-  `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`). When `balance.W`
-  is the only saturated state on a closed cycle, the message reports the
-  feasible thrust range from `Fn / W`.
-- Unbound `DESIGN` `AnalysisError`s are also wrapped in `InfeasibleDesignError`
-  with `saturated=()` and the original `AnalysisError` chained via `__cause__`.
-- A `max_Tt7` that leaves the afterburner dry raises
-  `f404.problems.MaxTt7TooLowError`, a subclass of `InfeasibleDesignError`.
-- An off-design `AnalysisError` after a feasible `DESIGN` solve still raises
-  `openmdao.api.AnalysisError`.
+- `InfeasibleDesignError` (a `ValueError` subclass exported from `f404`):
+  raised when `DESIGN` saturates a balance bound (wall-clipped at `1e-6` on
+  converged solves, or within `1%` on failed solves). `err.saturated` lists
+  every saturated balance state (for example `('balance.W',)` or
+  `('balance.BPR', 'balance.hpt_PR')`). When `balance.W` is the sole saturated
+  state and every other `DESIGN` residual closed, the message reports the
+  thrust range supported by `DESIGN_BALANCE_BOUNDS['W']`.
+- `f404.problems.MaxTt7TooLowError` (subclass of `InfeasibleDesignError`):
+  raised when `max_Tt7` is at or below the SLS-mil augmentor inlet temperature.
+- `DesignConvergenceError` (an `openmdao.api.AnalysisError` subclass exported
+  from `f404`): raised when `DESIGN` fails to converge with no balance at
+  bounds (e.g. cold-start basin miss), signaling a failure worth retrying with
+  a closer warm start.
+- `openmdao.api.AnalysisError`: raised if off-design fails to converge after a
+  feasible `DESIGN` solve.
 
 Treat an `Engine` as fixed. To change the design, call `design()` again;
 setting a design value on `eng.prob` directly leaves `inputs` and `anchor`

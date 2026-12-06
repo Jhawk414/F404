@@ -39,8 +39,8 @@ Architecture records:
 - [ADR-0006](../docs/adr/0006-pla-definition.md): GE engine-level PLA
   definition, provisional `PlaSchedule`, and unified PLA sweep axis.
 - [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md):
-  single-source balance bounds, `InfeasibleDesignError`, and `fn_target`-scaled
-  airflow initial guesses.
+  single-source balance bounds, `InfeasibleDesignError` /
+  `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
 
 ## Latest work
 
@@ -49,14 +49,16 @@ Architecture records:
   [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
   Unified DESIGN and OD `BalanceComp` bounds into `DESIGN_BALANCE_BOUNDS` and
   `OD_BALANCE_BOUNDS` in `engine_model.py` (deleting `sweep_utils._OD_BOUNDS`
-  and its drift test), added shared `saturated_balances()`, scaled DESIGN/OD
-  `balance.W` initial guesses by `fn_target / DRY_DSN_FN` (fixing the OD
-  iteration-1 choke NaN on smaller thrust targets while keeping default
-  `f404 verify` at `0.0` relative difference), and exported
-  `InfeasibleDesignError` from `f404` (with `MaxTt7TooLowError` subclassing it,
-  `.saturated` listing saturated DESIGN balances, feasible thrust range on
-  `W`-only saturation, and unbound DESIGN `AnalysisError`s wrapped with
-  `saturated=()`).
+  and its drift test), shared `_scalar()` and `saturated_balances()`, scaled
+  DESIGN/OD `balance.W` initial guesses against `_W_GUESS_REF_FN = 11000` lbf
+  clamped inside bounds (fixing the OD iteration-1 choke NaN on smaller thrust
+  targets while keeping default `f404 verify` at `0.0` relative difference),
+  and exported `InfeasibleDesignError` (with `MaxTt7TooLowError` subclassing
+  it, `1e-6` clipping tolerance on converged DESIGN solves, residual-gated
+  `DESIGN_BALANCE_BOUNDS` thrust range on closed `W`-only saturation) and
+  `DesignConvergenceError(om.AnalysisError)` (for retryable unbound DESIGN
+  convergence failures). Wider non-F404 cycle bounds and thrust-scaled OD `W`
+  bounds are tracked in [#77](https://github.com/Jhawk414/F404/issues/77).
 - [PR #75](https://github.com/Jhawk414/F404/pull/75) closes
   [#72](https://github.com/Jhawk414/F404/issues/72). Pruned, shrunk, and
   consolidated the slowest tests across `sweep_full_envelope_test.py`,
@@ -183,6 +185,7 @@ usage: [`docs/guide/python.md`](../docs/guide/python.md).
 | [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, together, run with #48 after #60 + #35 |
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; capture baseline before model changes and measure alongside calibration |
 | [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and OD airflow ceiling (`OD_BALANCE_BOUNDS['W']` in `engine_model.py`; independent) |
+| [#77](https://github.com/Jhawk414/F404/issues/77) | Wider non-F404 DESIGN cycle bounds and thrust-scaled/configurable OD `W` floor/ceiling (for `#46` generic sizing) |
 
 ### PLA and calibration constraints
 
@@ -290,8 +293,9 @@ PDF searches when available.
   The guide mirrors read-only to the GitHub wiki; edit the repo copy.
 - Negative-start ranges are joined to their flags before argparse, including
   abbreviations. Add any new range flag to `_RANGE_FLAGS` in `cli.py`.
-- Validation and infeasible `DESIGN` solves (`InfeasibleDesignError`,
-  `MaxTt7TooLowError`) exit 2; an off-design non-converging solve exits 1.
+- Validation and bound-infeasible `DESIGN` solves (`InfeasibleDesignError`,
+  `MaxTt7TooLowError`) exit 2; unbound `DESIGN` convergence failures
+  (`DesignConvergenceError`) and off-design non-converging solves exit 1.
   There is no CLI wet-throttle floor beyond positivity: the physical floor is
   the solved augmentor inlet temperature, and a missed target is a failed row.
 - Decks are full float64 CSVs: `INPUT_COLUMNS` + `DECK_COLUMNS` + `failure`,

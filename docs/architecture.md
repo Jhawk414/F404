@@ -44,8 +44,8 @@ with figures, in `md/`.
 
 `printer.py` prints the console tables for `verbose=True` and is left off the
 diagram. The package exports `DesignInputs`, `PlaSchedule`, `Engine`,
-`InfeasibleDesignError`, `design`, `run_point` and `sweep`
-([ADR-0005](adr/0005-public-python-api.md),
+`InfeasibleDesignError`, `DesignConvergenceError`, `design`, `run_point` and
+`sweep` ([ADR-0005](adr/0005-public-python-api.md),
 [ADR-0006](adr/0006-pla-definition.md),
 [ADR-0007](adr/0007-single-source-bounds-and-design-feasibility.md)).
 

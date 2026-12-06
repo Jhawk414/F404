@@ -25,18 +25,20 @@ Constraints:
    - Export a shared `saturated_balances(prob, pt, bounds, *, unchecked_lower=(), tol_frac=BOUND_TOL_FRAC)` helper from `engine_model.py` returning `[(name, value, side, bound), ...]` for every finite balance state within `tol_frac` of a checked bound.
    - Delete `_OD_BOUNDS`, `_BOUND_TOL_FRAC`, and `test_od_bounds_table_matches_the_bounds_the_model_declares` from `sweep_utils.py` and `tests/sweep_utils_test.py`. `SweepRunner._state_at_bounds()` delegates to `saturated_balances()` and preserves `SweepConfigurationError` on unreadable states and `balance.<name>` failure tags.
 
-2. **Exported `InfeasibleDesignError` and post-solve DESIGN bound diagnostics.**
-   - Define `InfeasibleDesignError(ValueError)` in `src/f404/problems.py` with a `.saturated: tuple[str, ...]` attribute (e.g. `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`), and export it from `f404/__init__.py`.
-   - Make `MaxTt7TooLowError` a subclass of `InfeasibleDesignError` (preserving `ValueError` and `MaxTt7TooLowError` compatibility so `#46`/`#48` can catch `InfeasibleDesignError` once for every infeasible design target).
-   - In `problems._solve()`, check `saturated_balances(prob, 'DESIGN', DESIGN_BALANCE_BOUNDS)` both after `prob.run_model()` succeeds (catching bound-clipped solutions before printing or `on_mil`) and inside `except (om.AnalysisError, RuntimeError)` (catching bound-saturated non-convergence).
-   - When `balance.W` is the sole saturated state and `DESIGN.perf.Fn` and `W` are finite and positive, compute specific thrust `Fn / W` and report the feasible thrust range (both the hard bound limit and the usable interior range accounting for `BOUND_TOL_FRAC`). When multiple balances saturate or non-`W` balances saturate, omit the thrust-range estimate (which is unphysical when the cycle itself failed to close) and list every saturated balance with its value and violated bound.
-   - When `prob.run_model()` fails with `om.AnalysisError` inside `DESIGN` (determined from `DESIGN`'s unconverged residual norm) and **no** DESIGN balance is saturated (e.g. iteration-0/1 NaN divergence on `hpc_PR = 12.0` or `5.0`), still wrap it in `InfeasibleDesignError(..., saturated=()) from exc` so `#46`/`#48` can catch a single exception type for any DESIGN sizing failure while using `err.saturated` to distinguish bound clipping from cold-start/numerical divergence.
-   - Do **not** wrap `OD` `AnalysisError`s (when `DESIGN` converged cleanly with no saturated balances), non-bound-saturated `RuntimeError`s, or programming/wiring exceptions (`KeyError`, `TypeError`, `AttributeError`); those propagate unchanged so real OpenMDAO or model-wiring bugs are never disguised as infeasible designs.
+2. **Exported `InfeasibleDesignError` and `DesignConvergenceError`, plus post-solve DESIGN bound diagnostics.**
+   - Define `InfeasibleDesignError(ValueError)` in `src/f404/problems.py` with a `.saturated: tuple[str, ...]` attribute (e.g. `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`), and `DesignConvergenceError(om.AnalysisError)` for unbound DESIGN convergence failures. Export both from `f404/__init__.py`.
+   - Make `MaxTt7TooLowError` a subclass of `InfeasibleDesignError` (preserving `ValueError` and `MaxTt7TooLowError` compatibility so `#46`/`#48` can catch `InfeasibleDesignError` once for every bound- or target-infeasible design).
+   - In `problems._solve()`, inspect `DESIGN` both after `prob.run_model()` succeeds and inside `except (om.AnalysisError, RuntimeError)`:
+     - Compute `design_ok = cause is None or _design_converged(prob)` up front so a downstream OD error after a valid near-bound `DESIGN` root never loosens `DESIGN`'s saturation threshold.
+     - Converged `DESIGN` solves check bounds with a tight clipping tolerance (`_DESIGN_CLIP_TOL = 1e-6`), accepting legitimate interior roots near a bound (such as `mil_Tt4 = 2800 R` at `hpt_PR = 2.983` or `hpc_PR = 7.64` at `hpt_PR = 2.986`) while still rejecting states pinned flat on a hard wall (`fn_target = 15,224.8 lbf` at `W = 200.0`).
+     - Failed `DESIGN` solves check bounds with `BOUND_TOL_FRAC = 0.01`. When `balance.W` is the sole saturated state and every other `DESIGN` residual closed (`_design_cycle_closed(prob)` checks all non-`balance.W` residuals in `DESIGN._residuals` against `atol`), compute specific thrust `Fn / W` and report the thrust range supported by `DESIGN_BALANCE_BOUNDS['W']`. Otherwise list every saturated balance state and omit the specific-thrust estimate.
+     - When `prob.run_model()` fails with `om.AnalysisError` inside `DESIGN` and **no** DESIGN balance is saturated (e.g. cold-start basin NaN on `hpc_PR = 5.0`), raise `DesignConvergenceError(om.AnalysisError)` chained `from exc`. Callers can retry with a closer warm start, `except om.AnalysisError` keeps working, and the CLI keeps exit 1.
+     - Private OpenMDAO lookups (`_get_subsystem`, `_residuals`, `_norm0`) in `_design_converged()` and `_design_cycle_closed()` are guarded with `AttributeError` fallbacks so an upstream OpenMDAO rename never masks the original `AnalysisError` or fabricates a thrust range.
+     - Do **not** wrap `OD` `AnalysisError`s (when `DESIGN` converged cleanly), non-bound-saturated `RuntimeError`s, or programming/wiring exceptions (`KeyError`, `TypeError`, `AttributeError`).
 
-3. **Scale initial `W` guesses by `fn_target / DRY_DSN_FN`.**
-   - In `_apply_design_inputs()`: `prob['DESIGN.balance.W'] = float(np.clip(120.0 * scale, w_lo, w_hi))` where `scale = inputs.fn_target / DRY_DSN_FN`.
-   - In `_apply_od_inputs()`: `prob[pt + '.balance.W'] = float(np.clip(100.0 * scale, w_lo, w_hi))` (accepting optional `fn_target=DRY_DSN_FN`).
-   - Keep fixed F404 balance bounds (`25–200 lbm/s` for `W`) rather than dynamic guess-scaled bounds; `#38` will raise the OD `W` upper bound in one place in `OD_BALANCE_BOUNDS`.
+3. **Scale initial `W` guesses against their calibration reference (`_W_GUESS_REF_FN = 11000.`).**
+   - `_seed_w(base_guess, fn_target, bounds)` scales `120.0` (`DESIGN`) and `100.0` (`OD`) by `fn_target / _W_GUESS_REF_FN` (decoupled from `DRY_DSN_FN` so changing the default thrust target does not break scaling) and clamps inside `(lo + margin, hi - margin)` (`margin = 2 * BOUND_TOL_FRAC * (hi - lo)`) so an extreme thrust target's initial seed is never mistaken for bound saturation on an iteration-0 failure.
+   - Keep shipped F404 balance bounds (`25–200 lbm/s` for `W`, `BPR` `0.25–0.80`, `hpt_PR` `1.001–3.0`, `lpt_PR` `1.001–3.5`) unchanged in `#57`; wider cycle bounds and thrust-scaled/configurable OD `W` bounds are tracked in [#77](https://github.com/Jhawk414/F404/issues/77) alongside [#38](https://github.com/Jhawk414/F404/issues/38).
 
 ## Options Considered
 
@@ -70,16 +72,16 @@ Constraints:
 
 ### 2. Airflow initial-guess seeding
 
-#### Option 2A: Scale `DESIGN.balance.W` and `OD.balance.W` by `fn_target / DRY_DSN_FN` (Chosen)
+#### Option 2A: Scale `DESIGN.balance.W` and `OD.balance.W` against `_W_GUESS_REF_FN` (Chosen)
 
 | Dimension | Assessment |
 |---|---|
-| Complexity | Low (4 lines across `_apply_design_inputs` and `_apply_od_inputs`) |
-| Default parity | Exact `0.000e+00` bit-for-bit (`scale == 1.0`) |
-| OpenMDAO coupling | Zero — standard single `prob.run_model()` |
+| Complexity | Low (`_seed_w()` shared by `_apply_design_inputs` and `_apply_od_inputs`) |
+| Default parity | Exact `0.000e+00` bit-for-bit (`fn_target == _W_GUESS_REF_FN`) |
+| Solver execution | Standard single `prob.run_model()` (no `_auto_ivc` / `_transfer` orchestration) |
 | Convergence coverage | 38/38 parity with two-stage seeding across Spikes 002–003 |
 
-**Pros:** Bit-identical default engine (`verify` = `0.0`, existing dry/wet decks unchanged); zero private OpenMDAO calls; trivial to mirror in `tests/conftest.py`.
+**Pros:** Bit-identical default engine (`verify` = `0.0`, existing dry/wet decks unchanged); standard `prob.run_model()` execution (private `_residuals` reads occur only in guarded diagnostic helpers on failure paths); trivial to mirror in `tests/conftest.py`.
 **Cons:** Does not adjust `OD.balance.W` if a future cycle change alters specific thrust enough for `100 * scale` to exceed the sized inlet's choked flow (requires >65% higher specific thrust than default, not reachable inside current cycle bounds).
 
 #### Option 2B: Two-stage solve (run `DESIGN` first, seed `OD.balance.W = DESIGN.balance.W`, then `prob.run_model()`)
@@ -109,21 +111,21 @@ Constraints:
 
 ### 3. DESIGN bound tolerance and error scope
 
-#### Option 3A: Share `BOUND_TOL_FRAC = 0.01` with OD; wrap DESIGN `AnalysisError`s and bound saturation in `InfeasibleDesignError` (Chosen)
+#### Option 3A: Tight clipping tolerance (`1e-6`) on converged DESIGN solves; split `InfeasibleDesignError(ValueError)` and `DesignConvergenceError(om.AnalysisError)` (Chosen)
 
 | Dimension | Assessment |
 |---|---|
-| Consistency | DESIGN and OD enforce identical 1% bound margins |
-| Caller ergonomics | `#46`/`#48` catch one `InfeasibleDesignError` for every DESIGN sizing failure and inspect `.saturated` |
-| Failure isolation | `OD` `AnalysisError`s and non-bound `RuntimeError`/wiring bugs stay unwrapped |
+| Interior roots | Converged near-bound designs (`mil_Tt4 = 2800`, `hpc_PR = 7.64`) stay accepted |
+| Wall-clipped roots | States pinned flat on a bound (`fn_target = 15,224.8` at `W = 200.0`) still fail fast |
+| Caller ergonomics | `#46`/`#48` distinguish bound hits (`InfeasibleDesignError`, exit 2) from retryable cold-start failures (`DesignConvergenceError`, exit 1) and OD failures (`om.AnalysisError`) |
 
-**Pros:** Any DESIGN point rejected by the 1% `W` margin (e.g. `W = 199.0` at `fn_target = 15,150 lbf`) would immediately be rejected by `SweepRunner._state_at_bounds()` on the first SLS OD point anyway; sharing `BOUND_TOL_FRAC` keeps `design()` and `sweep()` consistent. Wrapping DESIGN `AnalysisError`s with `saturated=()` keeps `#46`/`#48` error handling uniform while keeping the original `AnalysisError` chained via `__cause__` and leaving OD/wiring failures unwrapped.
-**Cons:** A theoretically feasible design whose cold-start guess falls outside Newton's basin on `DESIGN` (e.g. `hpc_PR = 5.0` hitting NaN on iteration 1) also raises `InfeasibleDesignError` with `saturated=()`, exiting 2 on the CLI rather than 1. Documented in the docstring, commit message, and PR review focus.
+**Pros:** Avoids rejecting valid converged cycles near non-OD bounds (`hpt_PR = 2.983` / `2.986`), eliminates conflicting hard-vs-usable thrust limits in `W` error messages, and keeps cold-start basin misses (such as `hpc_PR = 5.0`, which converges via continuation) in the `AnalysisError` hierarchy so callers know to retry rather than discard the design.
+**Cons:** Two exported design error types instead of one; a converged `DESIGN` inside OD's 1% `W` band (e.g. `W = 199.0`) passes `design()` and fails only on sea-level static OD points (while converging at altitude where `W` drops).
 
-#### Option 3B: Exact-clipping check on DESIGN (`tol = 0` or `1e-6`), or leave unbound DESIGN `AnalysisError`s unwrapped
+#### Option 3B: Apply `BOUND_TOL_FRAC = 0.01` to converged DESIGN solves and wrap all DESIGN `AnalysisError`s in `InfeasibleDesignError`
 
-**Pros:** Exact clipping allows sizing up to `W = 199.9 lbm/s` (though OD sweeps immediately reject it). Leaving unbound DESIGN `AnalysisError`s unwrapped keeps CLI exit 1 for iteration-0/1 NaN failures.
-**Cons:** Exact clipping creates an inconsistency where `design()` accepts `W = 199.5` and `run_point()` at SLS dry mil immediately fails with `bound:balance.W`; leaving unbound DESIGN `AnalysisError`s unwrapped forces `#46`/`#48` to catch both `InfeasibleDesignError` and `om.AnalysisError` for sizing failures.
+**Pros:** Single error class and identical 1% margin on DESIGN and OD.
+**Cons:** Regresses valid converged engines that `main` accepts (`mil_Tt4 = 2800` at `hpt_PR = 2.983`, `hpc_PR = 7.64` at `hpt_PR = 2.986`), produces conflicting hard-vs-usable limits in `W` messages, and misclassifies retryable cold-start basin failures (`hpc_PR = 5.0`) as infeasible designs.
 
 ## Spike Results
 
@@ -167,8 +169,8 @@ Option 1A + 2A + 3A gives the smallest, cleanest surface with zero OpenMDAO inte
 ## Consequences
 
 - **Easier:** `#38` changes the OD `W` upper bound in one line (`OD_BALANCE_BOUNDS`); `#46` and `#48` catch `f404.InfeasibleDesignError` and read `.saturated` directly; users running `f404 design --fn-target 15500` or `--mil-tt4 2500` get an actionable diagnosis and exit code 2; `design(DesignInputs(fn_target=3000..15000))` succeeds cleanly.
-- **Harder / changed behavior:** Borderline designs previously accepted inside the 1% bound margin (e.g. `fn_target = 15,150 lbf`, `W = 199.0 lbm/s`) now raise `InfeasibleDesignError` at `design()` time rather than passing sizing and failing on the first OD sweep point. Unbound DESIGN `AnalysisError`s also raise `InfeasibleDesignError` (with `saturated=()`) rather than raw `om.AnalysisError`.
-- **To revisit:** When `#46` adds wide parametric sizing studies or `#38` widens OD `W`, re-check whether fixed `DESIGN_BALANCE_BOUNDS['W'] = (25, 200)` should remain fixed or become optional/configurable.
+- **Harder / changed behavior:** Wall-clipped designs that previously satisfied Newton's `atol` while pinned on a hard bound (e.g. `fn_target = 15,224.8 lbf` at `W = 200.0 lbm/s`) now raise `InfeasibleDesignError` at `design()` time. Unbound `DESIGN` `AnalysisError`s raise `DesignConvergenceError` (an `om.AnalysisError` subclass, preserving CLI exit 1 and `except om.AnalysisError`).
+- **To revisit:** Tracked in [#77](https://github.com/Jhawk414/F404/issues/77) (alongside [#38](https://github.com/Jhawk414/F404/issues/38)): widening non-`W` DESIGN cycle bounds (`BPR`, `hpt_PR`, `lpt_PR`) for non-F404 sizing studies and scaling or configuring OD `W` floor/ceiling bounds (e.g. a 3,500 lbf engine needs `W ≈ 23 lbm/s` at 20,000 ft / M0.6 / PLA 31, below the fixed 25 lbm/s OD floor).
 
 ## Action Items
 
