@@ -50,6 +50,7 @@ Repository = "https://github.com/Jhawk414/F404"
 Issues = "https://github.com/Jhawk414/F404/issues"
 
 [tool.setuptools]
+include-package-data = false
 packages = [
     # F404 application code (src/ layout) shares this distribution with the
     # vendored pycycle/ library so a single `pip install -e .` covers the repo.

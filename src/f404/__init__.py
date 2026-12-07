@@ -23,7 +23,7 @@ try:
 except PackageNotFoundError:
     # Running directly from a source checkout (via pytest pythonpath) without
     # an installed distribution.
-    __version__ = '0.0.0+unknown'
+    __version__ = '0.0.0.dev0'
 
 __all__ = [
     'DesignConvergenceError', 'DesignInputs', 'Engine',

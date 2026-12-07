@@ -5,6 +5,7 @@ model is built, because the alternative is a deck that quietly covers a
 different envelope than the one requested.
 """
 import importlib
+import importlib.metadata
 from types import SimpleNamespace
 
 import openmdao.api as om
@@ -298,7 +299,12 @@ def test_package_metadata_declares_f404_identity_and_version():
     pyproject = open('pyproject.toml').read()
     assert 'name = "f404"' in pyproject
     assert '"verify_reference.json"' in pyproject
-    assert isinstance(f404.__version__, str) and f404.__version__
+    try:
+        meta = importlib.metadata.metadata('f404')
+    except importlib.metadata.PackageNotFoundError:
+        pytest.skip('f404 distribution is not installed in this environment')
+    assert meta['Name'] == 'f404'
+    assert f404.__version__ == importlib.metadata.version('f404')
 
 
 def test_documented_wet_range_sweeps_below_core_temperature(recorded, tmp_path):
