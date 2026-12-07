@@ -7,6 +7,8 @@ The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)
 
     from f404 import DesignInputs, design, run_point, sweep
 """
+from importlib.metadata import PackageNotFoundError, version
+
 from f404.config import DesignInputs, PlaSchedule
 from f404.problems import (
     DesignConvergenceError,
@@ -15,6 +17,13 @@ from f404.problems import (
     design,
 )
 from f404.sweep_full_envelope import run_point, sweep
+
+try:
+    __version__ = version('f404')
+except PackageNotFoundError:
+    # Running directly from a source checkout (via pytest pythonpath) without
+    # an installed distribution.
+    __version__ = '0.0.0+unknown'
 
 __all__ = [
     'DesignConvergenceError', 'DesignInputs', 'Engine',
