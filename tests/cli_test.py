@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import yaml
 
+import f404
 from f404 import cli, sweep_full_envelope as sfe
 from f404.problems import (
     DesignConvergenceError, Engine, InfeasibleDesignError, MaxTt7TooLowError,
@@ -288,9 +289,16 @@ def test_bad_design_arguments_fail_before_any_solve(capsys, argv, fragment):
 
 
 def test_python_dash_m_and_the_console_script_share_one_entry_point():
-    # setup.py registers f404=f404.cli:main; __main__ calls the same.
+    # pyproject.toml registers f404 = "f404.cli:main"; __main__ calls the same.
     assert importlib.import_module('f404.cli').main is cli.main
-    assert "f404=f404.cli:main" in open('setup.py').read()
+    assert 'f404 = "f404.cli:main"' in open('pyproject.toml').read()
+
+
+def test_package_metadata_declares_f404_identity_and_version():
+    pyproject = open('pyproject.toml').read()
+    assert 'name = "f404"' in pyproject
+    assert '"verify_reference.json"' in pyproject
+    assert isinstance(f404.__version__, str) and f404.__version__
 
 
 def test_documented_wet_range_sweeps_below_core_temperature(recorded, tmp_path):

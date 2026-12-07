@@ -8,7 +8,7 @@ on:
   # running it on every F404 PR is pure latency. F404 application code is
   # covered by f404_test_workflow.yml instead.
   #
-  # Deliberately not listed: setup.py. A packaging change can in principle
+  # Deliberately not listed: pyproject.toml. A packaging change can in principle
   # break the pycycle install without touching pycycle/ — run this manually
   # from the Actions tab (workflow_dispatch, below) when changing it.
   push:
@@ -120,6 +120,9 @@ jobs:
       - name: Checkout code
         if: ${{ ! matrix.EXCLUDE }}
         uses: actions/checkout@v3
+        with:
+          # Full history so setuptools-scm can resolve v* git tags.
+          fetch-depth: 0
 
       - name: Setup conda
         if: ${{ ! matrix.EXCLUDE }}
@@ -258,6 +261,9 @@ jobs:
       - name: Checkout code
         if: ${{ ! matrix.EXCLUDE }}
         uses: actions/checkout@v3
+        with:
+          # Full history so setuptools-scm can resolve v* git tags.
+          fetch-depth: 0
 
       - name: Setup conda
         if: ${{ ! matrix.EXCLUDE }}

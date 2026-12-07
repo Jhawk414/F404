@@ -37,6 +37,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # Full history so setuptools-scm can resolve v* git tags.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -90,6 +93,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # Full history so setuptools-scm can resolve v* git tags.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
