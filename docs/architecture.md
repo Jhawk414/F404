@@ -7,7 +7,8 @@ records are in [`adr/`](adr/).
 ## Repo layout
 
 F404 application code lives in `src/f404/`, apart from the vendored upstream
-`pycycle` library at the repo root ([#4](https://github.com/Jhawk414/F404/issues/4)).
+`pycycle` library at the repo root ([#4](https://github.com/Jhawk414/F404/issues/4),
+[ADR-0008](adr/0008-package-identity-and-pycycle-vendoring.md)).
 
 ```text
 F404/
@@ -28,7 +29,7 @@ F404/
 ├── AGENTS/                     # session handoff notes
 ├── run.yml                     # default sweep configuration
 ├── pycycle/, example_cycles/   # vendored upstream pyCycle
-└── setup.py, pyproject.toml    # packaging and test configuration
+└── pyproject.toml              # packaging and test configuration
 ```
 
 Under `docs/`, `guide/` holds the user guides (mirrored read-only to the GitHub

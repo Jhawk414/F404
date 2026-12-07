@@ -1,4 +1,4 @@
-# F404 handoff — 05 Dec 2026
+# F404 handoff — 06 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **366 tests (342 fast, 24 slow)**, covering
+- The full local suite collects **367 tests (343 fast, 24 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -41,9 +41,21 @@ Architecture records:
 - [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md):
   single-source balance bounds, `InfeasibleDesignError` /
   `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
+- [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md):
+  `f404` package identity, PEP 621 `pyproject.toml` + `setuptools-scm`
+  (`v*` tags), and keeping vendored `pycycle/` until upstream releases
+  `OpenMDAO/pyCycle#117`.
 
 ## Latest work
 
+- **Packaging migration (`v0.5.1` pending merge)** closes
+  [#80](https://github.com/Jhawk414/F404/issues/80) (design:
+  [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md)).
+  Migrated distribution metadata from `setup.py` (`om-pycycle`) to PEP 621
+  `pyproject.toml` under `name = "f404"` with `setuptools-scm` reading
+  `v[0-9]*` tags, exposed `f404.__version__`, deleted `setup.py`, and added
+  `fetch-depth: 0` to CI checkouts. Keeps vendoring `pycycle/` at repo root
+  until upstream `om-pycycle` publishes a PyPI release `> 4.4.0` with `#117`.
 - [PR #76](https://github.com/Jhawk414/F404/pull/76) (`v0.5.0`) closes
   [#57](https://github.com/Jhawk414/F404/issues/57) (design:
   [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
@@ -243,8 +255,11 @@ PDF searches when available.
 - `gh` defaults to upstream `OpenMDAO/pyCycle` in this checkout. Always pass
   `--repo Jhawk414/F404`. Older issue bodies use `src/F404_pycycle/` and stale
   convergence counts; use current code and decks.
-- Re-run `pip install -e ".[all]"` after pulling package/dependency changes.
-  A stale non-editable pyCycle install once shadowed the checkout.
+- Re-run `pip install -e ".[all]"` after pulling package/dependency changes
+  (existing checkouts upgrading past `#80` must run `pip uninstall om-pycycle`
+  once first). A stale non-editable pyCycle install once shadowed the
+  checkout; use a dedicated virtual environment if upstream `om-pycycle` is
+  installed elsewhere.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.

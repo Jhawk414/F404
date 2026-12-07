@@ -52,7 +52,14 @@ pip install -e .[all]
 ```
 
 This also installs the vendored pyCycle. It needs Python 3.9+ and OpenMDAO
-3.17.0+. Check the install with:
+3.17.0+.
+
+> **Upgrading an existing checkout:** Run `pip uninstall om-pycycle` once before
+> `pip install -e .[all]`. Use a dedicated virtual environment if you also
+> install upstream `om-pycycle` elsewhere, as both provide a top-level `pycycle`
+> module.
+
+Check the install with:
 
 ```bash
 f404 verify    # ~3 s
