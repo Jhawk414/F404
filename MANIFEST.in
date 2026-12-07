@@ -1,0 +1,11 @@
+prune AGENTS
+prune deck
+prune docs
+prune example_cycles
+prune tests
+prune .github
+prune pycycle/docs
+exclude .gitignore
+exclude .gitattributes
+exclude .git_archival.txt
+exclude run.yml
