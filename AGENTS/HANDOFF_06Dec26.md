@@ -53,9 +53,11 @@ Architecture records:
   [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md)).
   Migrated distribution metadata from `setup.py` (`om-pycycle`) to PEP 621
   `pyproject.toml` under `name = "f404"` with `setuptools-scm` reading
-  `v[0-9]*` tags, exposed `f404.__version__`, deleted `setup.py`, and added
-  `fetch-depth: 0` to CI checkouts. Keeps vendoring `pycycle/` at repo root
-  until upstream `om-pycycle` publishes a PyPI release `> 4.4.0` with `#117`.
+  `v[0-9]*` tags (plus `.git_archival.txt` for tagged archives), pruned
+  non-package repo assets via `MANIFEST.in` and `include-package-data = false`,
+  exposed `f404.__version__`, deleted `setup.py`, and added `fetch-depth: 0`
+  to CI checkouts. Keeps vendoring `pycycle/` at repo root until upstream
+  `om-pycycle` publishes a PyPI release `> 4.4.0` with `#117`.
 - [PR #76](https://github.com/Jhawk414/F404/pull/76) (`v0.5.0`) closes
   [#57](https://github.com/Jhawk414/F404/issues/57) (design:
   [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
@@ -259,7 +261,8 @@ PDF searches when available.
   (existing checkouts upgrading past `#80` must run `pip uninstall om-pycycle`
   once first). A stale non-editable pyCycle install once shadowed the
   checkout; use a dedicated virtual environment if upstream `om-pycycle` is
-  installed elsewhere.
+  used elsewhere, since installing/uninstalling `om-pycycle` in the same venv
+  overwrites/deletes the shared `pycycle/` files on disk.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.

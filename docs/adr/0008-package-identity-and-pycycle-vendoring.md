@@ -34,8 +34,10 @@ Upstream status was checked on 2026-12-06: both GitHub (`OpenMDAO/pyCycle`) and 
    - Preserve the `[test]` and `[all]` extras, the `f404 = "f404.cli:main"` console script, and `verify_reference.json` plus the vendored `pycycle` test/tabular data files in `[tool.setuptools.package-data]`.
 
 2. **Derive the version from `v*` git tags via `setuptools-scm`.**
-   - Configure `[tool.setuptools_scm]` with `git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]` so `setuptools-scm` reads F404's `v0.x.y` tags and ignores upstream pyCycle's bare `X.Y.Z` tags (`1.0`–`4.4.0`), with `fallback_version = "0.0.0.dev0"` for tagless archive installs.
-   - Expose `f404.__version__` via stdlib `importlib.metadata.version('f404')` with a `PackageNotFoundError` fallback to `'0.0.0+unknown'` so running `pytest` directly from a source checkout without a prior install continues to work.
+   - Configure `[tool.setuptools_scm]` with `git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]` so `setuptools-scm` reads F404's `v0.x.y` tags and ignores upstream pyCycle's bare `X.Y.Z` tags (`1.0`–`4.4.0`), with `fallback_version = "0.0.0.dev0"` as the single unknown-version sentinel.
+   - Include `.git_archival.txt` with `export-subst` in `.gitattributes` so tagged `git archive` / GitHub release source tarballs preserve the release version rather than falling back to `0.0.0.dev0`.
+   - Set `include-package-data = false` under `[tool.setuptools]` and prune repository-only directories (`docs/`, `deck/`, `AGENTS/`, `example_cycles/`, `tests/`, `pycycle/docs/`) in `MANIFEST.in` so wheels and sdists ship only package code and declared `package-data`.
+   - Expose `f404.__version__` via stdlib `importlib.metadata.version('f404')` with a `PackageNotFoundError` fallback to `'0.0.0.dev0'` so running `pytest` directly from a source checkout without a prior install continues to work.
    - Update CI workflows to use `fetch-depth: 0` on `actions/checkout` so `setuptools-scm` can read release tags in CI.
 
 3. **Keep vendoring `pycycle/` at the repo root for now (Option A).**
@@ -81,7 +83,7 @@ Upstream status was checked on 2026-12-06: both GitHub (`OpenMDAO/pyCycle`) and 
 | Namespace isolation | Top-level `pycycle` still collides if upstream `om-pycycle` shares the same venv |
 
 **Pros:** Zero churn on vendored code; keeps `#117` and silenced `PsResid` print working today; easy to delete `pycycle/` later when upstream releases.
-**Cons:** Installing upstream `om-pycycle` into the same virtual environment still overwrites the top-level `pycycle` import namespace (mitigated by using a dedicated virtual environment).
+**Cons:** Installing upstream `om-pycycle` into the same non-editable virtual environment overwrites the vendored `pycycle/` files in place without warning (reinstating `4.4.0` without `#117`), and `pip uninstall om-pycycle` then deletes `pycycle/` entirely, leaving `f404` installed metadata-wise but broken with `ModuleNotFoundError: No module named 'pycycle.api'` until `f404` is reinstalled. A dedicated virtual environment avoids this.
 
 #### Option B: Namespace-vendor under `f404._vendor.pycycle`
 
@@ -106,18 +108,20 @@ Upstream status was checked on 2026-12-06: both GitHub (`OpenMDAO/pyCycle`) and 
 
 ## Trade-off Analysis
 
-Option 2 + Option A resolves all three distribution-level problems immediately (distribution identity `f404`, accurate tag-derived versioning, and unblocking future PyPI publication) without touching 107 vendored files. The accepted trade-off is that co-installing upstream `om-pycycle` in the same virtual environment no longer uninstalls `f404`, but will still shadow the top-level `pycycle` module on `sys.path`; a dedicated virtual environment avoids that collision until Option C becomes viable.
+Option 2 + Option A resolves all three distribution-level problems immediately (distribution identity `f404`, accurate tag-derived versioning, and unblocking future PyPI publication) without touching 107 vendored files. The accepted trade-off is that co-installing upstream `om-pycycle` in the same virtual environment preserves `f404`'s own distribution metadata and `src/f404` code, not the shared `pycycle/` directory: `pip install om-pycycle` overwrites vendored `pycycle/` in place without warning (dropping `#117`), and `pip uninstall om-pycycle` removes `pycycle/` completely until `f404` is reinstalled. A dedicated virtual environment prevents that collision until Option C becomes viable.
 
 ## Consequences
 
-- **Easier:** `pip show f404` and `f404.__version__` report F404's own version; `pip install om-pycycle` no longer removes `f404`; all build and test configuration lives in `pyproject.toml`.
+- **Easier:** `pip show f404` and `f404.__version__` report F404's own version; `pip install om-pycycle` no longer removes the `f404` distribution itself; all build and test configuration lives in `pyproject.toml`.
 - **Changed for existing checkouts:** Developers upgrading an existing local environment must run `pip uninstall om-pycycle` once before `pip install -e ".[all]"`.
+- **Same-venv `om-pycycle` limitation:** Do not install or uninstall `om-pycycle` inside an `f404` environment, as it overwrites or deletes the shared `pycycle/` files on disk.
 - **To revisit (Option C):** Re-evaluate deleting `pycycle/` and depending on `om-pycycle>=<next release>` once `OpenMDAO/pyCycle` publishes a PyPI release `> 4.4.0` that includes `#117` (at which point `f404` will also silence the `PsResid` print externally, and note `#126` if not yet released).
 
 ## Action Items
 
 1. [x] Verify upstream `OpenMDAO/pyCycle` GitHub/PyPI release status (`4.4.0`, lacks `#117`).
-2. [ ] Migrate packaging to PEP 621 `pyproject.toml`, expose `f404.__version__`, and delete `setup.py`.
-3. [ ] Update CI workflows (`fetch-depth: 0`) and packaging tests in `tests/cli_test.py`.
-4. [ ] Verify editable install, non-editable wheel install, `om-pycycle` co-install, `f404 verify`, and fast tests in fresh venvs.
-5. [ ] Update `README.md`, `docs/architecture.md`, `CITATION.cff` (`0.5.1`), and `AGENTS/HANDOFF_06Dec26.md`, then tag `v0.5.1` on `main` after merge.
+2. [x] Migrate packaging to PEP 621 `pyproject.toml`, expose `f404.__version__`, and delete `setup.py`.
+3. [x] Update CI workflows (`fetch-depth: 0`) and packaging tests in `tests/cli_test.py`.
+4. [x] Verify editable install, non-editable wheel/sdist build, `git archive` version, `om-pycycle` co-install behavior, `f404 verify`, and fast tests in fresh venvs.
+5. [x] Update `README.md`, `docs/architecture.md`, `CITATION.cff` (`0.5.1`), and `AGENTS/HANDOFF_06Dec26.md`.
+6. [ ] Tag `v0.5.1` on `main` after merge.

@@ -48,16 +48,16 @@ the life of an `Engine`.
 ```bash
 git clone git@github.com:Jhawk414/F404.git
 cd F404
-pip install -e .[all]
+pip install -e ".[all]"
 ```
 
 This also installs the vendored pyCycle. It needs Python 3.9+ and OpenMDAO
 3.17.0+.
 
 > **Upgrading an existing checkout:** Run `pip uninstall om-pycycle` once before
-> `pip install -e .[all]`. Use a dedicated virtual environment if you also
-> install upstream `om-pycycle` elsewhere, as both provide a top-level `pycycle`
-> module.
+> `pip install -e ".[all]"`. Use a dedicated virtual environment if you also
+> use upstream `om-pycycle`, as installing it in the same environment overwrites
+> the vendored `pycycle/` in place and uninstalling it deletes `pycycle/`.
 
 Check the install with:
 
