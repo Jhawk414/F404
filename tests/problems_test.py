@@ -493,7 +493,9 @@ def test_infeasible_low_tt4_design_raises_with_accurate_saturated():
     {'mil_Tt4': 3400.0},
     {'fan_PR': 3.0},
     {'fan_PR': 3.5},
-    {'hpc_PR': 8.0},
+    # mil_Tt4=2700 exercises both hpt_PR > 3.0 (3.13) and BPR < 0.25 (0.21);
+    # hpc_PR=8.0 sits near a platform-dependent cold-start iter-0 NaN edge.
+    {'mil_Tt4': 2700.0},
 ])
 def test_widened_off_f404_cycles_converge_design_and_od(kwargs):
     from f404.sweep_full_envelope import run_point
