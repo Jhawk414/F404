@@ -10,6 +10,8 @@ the public API is ``docs/adr/0005-public-python-api.md``.
 """
 from dataclasses import dataclass, field
 import math
+from types import MappingProxyType
+from typing import Mapping, Optional
 
 import numpy as np
 import openmdao.api as om
@@ -22,6 +24,7 @@ from f404.engine_model import (
     BOUND_TOL_FRAC,
     DESIGN_BALANCE_BOUNDS,
     OD_BALANCE_BOUNDS,
+    OD_UNCHECKED_LOWER,
     _scalar,
     saturated_balances,
 )
@@ -47,6 +50,18 @@ _DESIGN_CLIP_TOL = 1e-6
 _W_GUESS_REF_FN = 11000.  # lbf
 _DSN_W_GUESS = 120.0      # lbm/s at _W_GUESS_REF_FN
 _OD_W_GUESS  = 100.0      # lbm/s at _W_GUESS_REF_FN
+
+
+def _scale_w_bounds(base_bounds, fn_target):
+    """Return a copy of ``base_bounds`` with ``W`` scaled by ``fn_target``."""
+    scale = fn_target / _W_GUESS_REF_FN
+    w_lo, w_hi = base_bounds['W']
+    lo, hi = w_lo * scale, w_hi * scale
+    if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo < hi):
+        raise ValueError(
+            f"fn_target ({fn_target:g} lbf) produces invalid scaled W bounds ({lo!r}, {hi!r})"
+        )
+    return {**base_bounds, 'W': (lo, hi)}
 
 
 def _seed_w(base_guess, fn_target, bounds, *, interior_margin=False):
@@ -120,7 +135,7 @@ DESIGN_INPUT_PATHS = {
 }
 
 
-def _apply_design_inputs(prob, inputs):
+def _apply_design_inputs(prob, inputs, design_bounds=DESIGN_BALANCE_BOUNDS):
     """Set the DESIGN flight condition, every design input, and initial guesses."""
     prob.set_val('DESIGN.fc.alt', DSN_ALT, units='ft')
     prob.set_val('DESIGN.fc.MN', DSN_MN)
@@ -130,7 +145,7 @@ def _apply_design_inputs(prob, inputs):
     prob['DESIGN.fc.balance.Pt']    = 5.3
     prob['DESIGN.fc.balance.Tt']    = 450.
     prob['DESIGN.balance.W']        = _seed_w(
-        _DSN_W_GUESS, inputs.fn_target, DESIGN_BALANCE_BOUNDS['W'], interior_margin=True
+        _DSN_W_GUESS, inputs.fn_target, design_bounds['W'], interior_margin=True
     )
     prob['DESIGN.balance.BPR']      = 0.65
     prob['DESIGN.balance.FAR_core'] = 0.025
@@ -139,7 +154,7 @@ def _apply_design_inputs(prob, inputs):
     prob['DESIGN.mixer.balance.P_tot'] = 55.  # ≈ bypass total P
 
 
-def _apply_od_inputs(prob, pt, inputs):
+def _apply_od_inputs(prob, pt, inputs, od_bounds=OD_BALANCE_BOUNDS):
     """Set OD flight conditions at the design point, plus initial guesses.
 
     The conditions have to be in place before the first ``run_model()``: it
@@ -158,7 +173,7 @@ def _apply_od_inputs(prob, pt, inputs):
     prob[pt + '.fc.balance.Tt']    = 519.
     prob[pt + '.balance.FAR_core'] = 0.025
     prob[pt + '.balance.BPR']      = 0.35
-    prob[pt + '.balance.W']        = _seed_w(_OD_W_GUESS, inputs.fn_target, OD_BALANCE_BOUNDS['W'])
+    prob[pt + '.balance.W']        = _seed_w(_OD_W_GUESS, inputs.fn_target, od_bounds['W'])
     prob[pt + '.balance.HP_Nmech'] = 15000.
     prob[pt + '.balance.LP_Nmech'] = 10000.
     prob[pt + '.mixer.balance.P_tot'] = 55.
@@ -205,7 +220,7 @@ def _design_cycle_closed(prob):
     return True
 
 
-def _check_design_feasibility(prob, inputs, cause=None):
+def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_BALANCE_BOUNDS):
     """Diagnose a bound-clipped or failed DESIGN solve.
 
     Converged DESIGN solves check ``balance.W`` at ``BOUND_TOL_FRAC`` (so every
@@ -215,21 +230,21 @@ def _check_design_feasibility(prob, inputs, cause=None):
     DESIGN solves check all DESIGN balances at ``BOUND_TOL_FRAC``; when
     ``balance.W`` is the sole saturated state and every other DESIGN residual
     closed, the message reports the thrust range accepted by
-    ``DESIGN_BALANCE_BOUNDS['W']``. An unbound DESIGN ``AnalysisError`` raises
+    ``design_bounds['W']``. An unbound DESIGN ``AnalysisError`` raises
     ``DesignConvergenceError`` (an ``AnalysisError`` subclass); OD
     ``AnalysisError``s (after a converged DESIGN solve) and unbound
     ``RuntimeError``s propagate unchanged.
     """
     design_ok = cause is None or _design_converged(prob)
     if design_ok:
-        non_w = {k: v for k, v in DESIGN_BALANCE_BOUNDS.items() if k != 'W'}
+        non_w = {k: v for k, v in design_bounds.items() if k != 'W'}
         hits = (
-            saturated_balances(prob, 'DESIGN', {'W': DESIGN_BALANCE_BOUNDS['W']},
+            saturated_balances(prob, 'DESIGN', {'W': design_bounds['W']},
                                tol_frac=BOUND_TOL_FRAC)
             + saturated_balances(prob, 'DESIGN', non_w, tol_frac=_DESIGN_CLIP_TOL)
         )
     else:
-        hits = saturated_balances(prob, 'DESIGN', DESIGN_BALANCE_BOUNDS, tol_frac=BOUND_TOL_FRAC)
+        hits = saturated_balances(prob, 'DESIGN', design_bounds, tol_frac=BOUND_TOL_FRAC)
 
     if not hits:
         if isinstance(cause, om.AnalysisError) and not design_ok:
@@ -246,12 +261,12 @@ def _check_design_feasibility(prob, inputs, cause=None):
         fn = _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf'))
         if math.isfinite(fn) and fn > 0.0 and w > 0.0:
             spec_fn = fn / w
-            w_lo, w_hi = DESIGN_BALANCE_BOUNDS['W']
+            w_lo, w_hi = design_bounds['W']
             tol = BOUND_TOL_FRAC * (w_hi - w_lo)
             fn_min, fn_max = (w_lo + tol) * spec_fn, (w_hi - tol) * spec_fn
             raise InfeasibleDesignError(
                 f"DESIGN sizing infeasible: balance.W = {w:.4g} lbm/s saturated "
-                f"its {side} bound in DESIGN_BALANCE_BOUNDS ({w_lo:g}-{w_hi:g} lbm/s, "
+                f"its {side} bound ({w_lo:g}-{w_hi:g} lbm/s, "
                 f"{BOUND_TOL_FRAC:g} margin). At this cycle's specific thrust "
                 f"({spec_fn:.1f} lbf/(lbm/s)), those airflow bounds support "
                 f"fn_target ≈ {fn_min:,.0f}-{fn_max:,.0f} lbf "
@@ -308,6 +323,14 @@ class Engine:
     anchor: np.ndarray
     ps_guesses: tuple = field(repr=False)
     schedules: PlaSchedule
+    od_bounds: Mapping[str, tuple[Optional[float], Optional[float]]] = field(
+        default_factory=lambda: MappingProxyType(dict(OD_BALANCE_BOUNDS)),
+        repr=False,
+    )
+    od_unchecked_lower: frozenset[str] = field(
+        default_factory=lambda: OD_UNCHECKED_LOWER,
+        repr=False,
+    )
 
     def restore_anchor(self):
         """Put the OD point back to SLS max AB, where ``design()`` left it.
@@ -386,13 +409,18 @@ def design(inputs=DesignInputs(), *, schedules=PlaSchedule(), verbose=False):
 def _solve(inputs, verbose, schedules, on_mil=None):
     """``design()``, plus ``on_mil(prob, od_pt)`` called once OD has converged
     at SLS mil, to read that point before max AB overwrites it (``verify``)."""
+    design_bounds = _scale_w_bounds(DESIGN_BALANCE_BOUNDS, inputs.fn_target)
+    od_bounds = _scale_w_bounds(OD_BALANCE_BOUNDS, inputs.fn_target)
+
     prob = om.Problem(reports=False)
-    prob.model = mp = MPMixedFlowTurbofan()
+    prob.model = mp = MPMixedFlowTurbofan(
+        design_bounds=design_bounds, od_bounds=od_bounds,
+    )
     prob.setup()
 
     od = mp.od_pt
-    _apply_design_inputs(prob, inputs)
-    _apply_od_inputs(prob, od, inputs)
+    _apply_design_inputs(prob, inputs, design_bounds)
+    _apply_od_inputs(prob, od, inputs, od_bounds)
     prob.set_val(od + '.aug_ctrl.Tt7_cmd', 0., units='degR')   # dry
 
     prob.set_solver_print(level=-1)
@@ -404,9 +432,9 @@ def _solve(inputs, verbose, schedules, on_mil=None):
     try:
         prob.run_model()
     except (om.AnalysisError, RuntimeError) as exc:
-        _check_design_feasibility(prob, inputs, cause=exc)
+        _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
         raise
-    _check_design_feasibility(prob, inputs)
+    _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
     if verbose:
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
@@ -415,15 +443,31 @@ def _solve(inputs, verbose, schedules, on_mil=None):
 
     _check_max_Tt7_is_wet(prob, od, inputs.max_Tt7)
 
+    dry_outputs = _od_outputs(prob).copy()
+    dry_ps = tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob))
+
     # Go wet, warm-started from dry mil.
     prob.set_val(od + '.aug_ctrl.Tt7_cmd', inputs.max_Tt7, units='degR')
     if verbose:
         print("=" * 60)
         print("Running OD at SLS max AB...")
         print("=" * 60)
-    prob.run_model()
+    try:
+        prob.run_model()
+    except om.AnalysisError:
+        _od_outputs(prob)[:] = dry_outputs
+        for comp, cache in zip(_ps_resids(prob), dry_ps):
+            comp._ps_guess_cache = np.copy(cache)
+        od_ls = prob.model._get_subsystem(od).nonlinear_solver.linesearch
+        od_ls.options['maxiter'] = 5
+        try:
+            prob.run_model()
+        finally:
+            od_ls.options['maxiter'] = 0
     if verbose:
         page_viewer(prob, od)
-    return Engine(prob, inputs, _od_outputs(prob).copy(),
-                  tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
-                  schedules)
+    return Engine(
+        prob, inputs, _od_outputs(prob).copy(),
+        tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
+        schedules, MappingProxyType(dict(od_bounds)), OD_UNCHECKED_LOWER,
+    )

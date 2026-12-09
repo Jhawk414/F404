@@ -164,7 +164,11 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     engine.restore_anchor()
     prob = engine.prob
     prob.set_solver_print(level=-1)
-    runner = SweepRunner(prob, od_pt=prob.model.od_pt, verbose=verbose, **runner_kw)
+    runner = SweepRunner(
+        prob, od_pt=prob.model.od_pt, verbose=verbose,
+        bounds=engine.od_bounds, unchecked_lower=engine.od_unchecked_lower,
+        **runner_kw,
+    )
     df = runner.run_sweep(points, bridge_threshold=threshold,
                           max_bridge_steps=MAX_BRIDGE_STEPS, start=home)
     if out_dir is not None:
