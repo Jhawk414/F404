@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import pycycle.api as pyc
 
 from f404.config import DesignInputs
@@ -29,8 +31,8 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
 
     def initialize(self):
         super().initialize()
-        self.options.declare('design_bounds', default=None, types=dict, allow_none=True)
-        self.options.declare('od_bounds', default=None, types=dict, allow_none=True)
+        self.options.declare('design_bounds', default=None, types=Mapping, allow_none=True)
+        self.options.declare('od_bounds', default=None, types=Mapping, allow_none=True)
 
     def setup(self):
         # Create design instance of model — dry mil sizes the gas generator

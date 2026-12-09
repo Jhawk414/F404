@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 import math
 
 import numpy as np
@@ -204,7 +205,7 @@ class MixedFlowTurbofan(pyc.Cycle):
     def initialize(self):
         super().initialize()
         self.options.declare(
-            'balance_bounds', default=None, types=dict, allow_none=True,
+            'balance_bounds', default=None, types=Mapping, allow_none=True,
             desc='Override BalanceComp (lower, upper) bounds per state.',
         )
 
