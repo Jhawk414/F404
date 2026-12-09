@@ -179,3 +179,12 @@ Option 1A + 2A + 3A keeps the runtime solve on standard `prob.run_model()` (limi
 3. [x] Add `InfeasibleDesignError` (with `MaxTt7TooLowError` subclassing it), export it from `f404/__init__.py`, scale `W` initial guesses in `problems.py`, and add post-solve DESIGN bound checking and `W` specific-thrust diagnosis.
 4. [x] Add proportionate unit and slow tests across `engine_model_test.py`, `sweep_utils_test.py`, `problems_test.py`, and `cli_test.py`.
 5. [x] Update `README.md`, `docs/architecture.md`, `docs/guide/python.md`, `docs/guide/cli.md`, `docs/improvements/IMPROVEMENTS.md`, `AGENTS/HANDOFF_05Dec26.md`, and bump `CITATION.cff` to `v0.5.0`.
+
+## Addendum: #77 (Widened cycle bounds, thrust-scaled `W` bounds, and `Engine`-owned `od_bounds`)
+
+Implemented for [#77](https://github.com/Jhawk414/F404/issues/77):
+
+- **Widened non-`W` bounds:** `DESIGN_BALANCE_BOUNDS` widens `BPR` to `(0.05, 3.0)`, `hpt_PR` to `(1.001, 5.0)`, and `lpt_PR` to `(1.001, 6.0)`. `OD_BALANCE_BOUNDS` widens `BPR` to `(0.05, 4.0)` so off-F404 cycles with `BPR > 1.0` (e.g. `mil_Tt4 = 3400 R`, `fan_PR = 3.0` / `3.5`) solve cleanly in both `DESIGN` and `OD`. Default `f404 verify` remains `0.0` relative difference and all previously converged F404 deck points are unchanged.
+- **Thrust-scaled `W` bounds and per-instance options:** `_scale_w_bounds()` scales `W` bounds in both `DESIGN_BALANCE_BOUNDS` and `OD_BALANCE_BOUNDS` by `fn_target / _W_GUESS_REF_FN` (preserving `(25.0, 200.0)` at `11,000 lbf` and raising `ValueError` on degenerate float bounds). `MixedFlowTurbofan` and `MPMixedFlowTurbofan` accept `balance_bounds` / `design_bounds` / `od_bounds` (`Mapping` or `None`) without runtime OpenMDAO metadata introspection.
+- **Max-AB Armijo fallback:** `problems._solve()` retries the SLS max-AB solve once with `linesearch.options['maxiter'] = 5` (restoring dry-mil OD outputs and `PsResid` caches first, and resetting `maxiter = 0` in `finally`) if the fast `maxiter = 0` pass raises `om.AnalysisError` (needed for e.g. `fan_PR = 3.5`).
+- **`Engine` ownership and `SweepRunner` seam:** `Engine` stores immutable `od_bounds` (`MappingProxyType`) and `od_unchecked_lower` (`frozenset`), and `sweep()` forwards them to `SweepRunner(..., bounds=..., unchecked_lower=...)`, removing `SweepRunner`'s hard dependency on module-global `OD_BALANCE_BOUNDS`.

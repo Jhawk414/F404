@@ -17,7 +17,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **367 tests (343 fast, 24 slow)**, covering
+- The full local suite collects **376 tests (347 fast, 29 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
@@ -48,6 +48,17 @@ Architecture records:
 
 ## Latest work
 
+- **#77** (design addendum in
+  [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
+  Widened non-`W` cycle bounds (`DESIGN_BALANCE_BOUNDS`: `BPR` `0.05–3.0`,
+  `hpt_PR` `1.001–5.0`, `lpt_PR` `1.001–6.0`; `OD_BALANCE_BOUNDS`: `BPR`
+  `0.05–4.0`), scaled `DESIGN` and `OD` `W` bounds by `fn_target / 11000`,
+  added `balance_bounds` / `design_bounds` / `od_bounds` options on
+  `MixedFlowTurbofan` / `MPMixedFlowTurbofan`, added an Armijo `maxiter=5`
+  fallback on SLS max AB in `problems._solve()`, and moved active `od_bounds`
+  and `od_unchecked_lower` onto `Engine` so `SweepRunner` reads bounds from
+  the engine rather than module globals. `f404 verify` remains `0.0` relative
+  difference.
 - [PR #81](https://github.com/Jhawk414/F404/pull/81) (`v0.5.1`) closes
   [#80](https://github.com/Jhawk414/F404/issues/80) (design:
   [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md)).
@@ -135,17 +146,17 @@ Architecture records:
 
 ## Next work
 
-**#77 → #82 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
+**#82 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
 [#38](https://github.com/Jhawk414/F404/issues/38) is independent and updates
 `OD_BALANCE_BOUNDS['W']` in `engine_model.py`.
 [#78](https://github.com/Jhawk414/F404/issues/78),
 [#79](https://github.com/Jhawk414/F404/issues/79), and
 [#83](https://github.com/Jhawk414/F404/issues/83) sit in `backlog`.
 
-- **#77 → #82 → #46 phases 1–3:** Widen non-F404 DESIGN bounds and move OD
-  airflow bounds onto `Engine` (`#77`), then decouple `Engine`, `SweepRunner`,
+- **#82 → #46 phases 1–3:** Decouple `Engine`, `SweepRunner`,
   and deck extraction from `MPMixedFlowTurbofan` and prove a second topology
-  (`#82`) before starting `f404.studio` (`#46`). Building `#46` on that generic
+  (`#82`, building on `#77`'s `Engine`-owned `od_bounds`) before starting
+  `f404.studio` (`#46`). Building `#46` on that generic
   contract avoids rewriting `studio` against a second interface. `#46` uses
   Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration;
   settle the six gaps from the 29 Nov comment before Phase 1.
@@ -160,7 +171,6 @@ Architecture records:
 
 | Issue | Remaining scope |
 |---|---|
-| [#77](https://github.com/Jhawk414/F404/issues/77) | Wider non-F404 DESIGN cycle bounds and thrust-scaled/per-`Engine` OD `W` floor/ceiling (`SweepRunner` reads live bounds off `Engine`/`BalanceComp`) |
 | [#82](https://github.com/Jhawk414/F404/issues/82) | Multi-topology cycle contract decoupling `Engine`, `SweepRunner`, and `DECK_COLUMNS` from `MPMixedFlowTurbofan`, proven on `simple_turbojet` and `high_bypass_turbofan` while keeping F404 `verify` at `0.0` rel diff |
 | [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
 | [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving existing decks |

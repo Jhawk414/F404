@@ -88,6 +88,10 @@ an `Engine`:
   `eng.prob.model.od_pt` (`'OD'`).
 - `eng.inputs`: the `DesignInputs` it was sized from.
 - `eng.schedules`: the `PlaSchedule` used by `pla=` calls.
+- `eng.od_bounds` and `eng.od_unchecked_lower`: immutable mapping of the
+  engine's active off-design `BalanceComp` bounds (with `W` scaled by
+  `fn_target / 11000`, `25–200 lbm/s` at the default sizing) and the set of
+  states whose lower bound is not treated as saturation (`{'FAR_ab'}`).
 - `eng.anchor`: the OD output vector at SLS max AB that every OD call
   starts from. `eng.restore_anchor()` puts it back, along with the OD
   static-pressure guess caches (`eng.ps_guesses`). After an OD call the OD
@@ -105,7 +109,8 @@ solver convergence failures
   `err.saturated` lists every saturated balance state (for example
   `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`). When `balance.W`
   is the sole saturated state and every other `DESIGN` residual closed, the
-  message reports the accepted thrust range inside `DESIGN_BALANCE_BOUNDS['W']`.
+  message reports the accepted thrust range inside the engine's scaled
+  `DESIGN` `W` bounds (`DESIGN_BALANCE_BOUNDS['W']` at default sizing).
 - `f404.problems.MaxTt7TooLowError` (subclass of `InfeasibleDesignError`):
   raised when `max_Tt7` is at or below the SLS-mil augmentor inlet temperature.
 - `DesignConvergenceError` (an `openmdao.api.AnalysisError` subclass exported
