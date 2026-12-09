@@ -263,14 +263,15 @@ def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_
             spec_fn = fn / w
             w_lo, w_hi = design_bounds['W']
             tol = BOUND_TOL_FRAC * (w_hi - w_lo)
-            fn_min, fn_max = (w_lo + tol) * spec_fn, (w_hi - tol) * spec_fn
+            spec_min = inputs.fn_target / (w_hi - tol)
+            spec_max = inputs.fn_target / (w_lo + tol)
             raise InfeasibleDesignError(
                 f"DESIGN sizing infeasible: balance.W = {w:.4g} lbm/s saturated "
                 f"its {side} bound ({w_lo:g}-{w_hi:g} lbm/s, "
-                f"{BOUND_TOL_FRAC:g} margin). At this cycle's specific thrust "
-                f"({spec_fn:.1f} lbf/(lbm/s)), those airflow bounds support "
-                f"fn_target ≈ {fn_min:,.0f}-{fn_max:,.0f} lbf "
-                f"(requested {inputs.fn_target:g} lbf).",
+                f"{BOUND_TOL_FRAC:g} margin). Because W bounds scale with fn_target, "
+                f"clearing this wall at this thrust requires specific thrust "
+                f"Fn/W ≈ {spec_min:.1f}-{spec_max:.1f} lbf/(lbm/s) "
+                f"(current {spec_fn:.1f} lbf/(lbm/s)).",
                 saturated=saturated,
             ) from err_cause
 

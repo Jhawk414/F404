@@ -260,7 +260,7 @@ class SweepRunner:
         self._print = print if verbose else (lambda *args, **kwargs: None)
         self._bounds = OD_BALANCE_BOUNDS if bounds is None else bounds
         self._unchecked_lower = (
-            OD_UNCHECKED_LOWER if unchecked_lower is None else unchecked_lower
+            OD_UNCHECKED_LOWER if unchecked_lower is None else frozenset(unchecked_lower)
         )
         # Snapshot of the most recently converged OD state — used to restore a
         # clean warm-start before retrying a failed point with safe linesearch.

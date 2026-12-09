@@ -309,6 +309,13 @@ def test_runner_uses_injected_bounds_over_module_globals():
                              command=lambda p: ('dry', p, 0.), bounds=scaled)
     assert sr_clipped._state_at_bounds() == 'balance.W'
 
+    dry_iter = dict(CLEAN_STATE, **{f'{OD}.balance.FAR_ab': 0.0})
+    sr_iter = SweepRunner(StubProblem(dry_iter), od_pt=OD,
+                          command=lambda p: ('dry', p, 0.),
+                          unchecked_lower=iter(['FAR_ab']))
+    assert sr_iter._state_at_bounds() is None
+    assert sr_iter._state_at_bounds() is None
+
 
 def test_bound_tolerance_is_a_fraction_of_the_bound_width():
     # W spans 25-200 lbm/s, so the 1% band is 1.75 lbm/s wide: 197.0 is a

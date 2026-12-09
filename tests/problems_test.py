@@ -397,7 +397,7 @@ def test_check_design_feasibility_reports_thrust_range_for_closed_w_only_saturat
     assert err.saturated == ('balance.W',)
     assert err.__cause__ is cause
     msg = str(err)
-    assert side in msg and 'specific thrust' in msg and 'fn_target ≈' in msg
+    assert side in msg and 'specific thrust' in msg and 'Fn/W ≈' in msg
 
 
 def test_check_design_feasibility_omits_thrust_range_when_cycle_unclosed_or_multi_hit():
@@ -476,7 +476,7 @@ def test_near_bound_converged_design_is_accepted():
 def test_infeasible_low_specific_thrust_design_reports_w_range():
     # fan_PR=2.5 lowers specific thrust enough that 11,000 lbf saturates the
     # 200 lbm/s DESIGN W ceiling while the rest of the cycle closes cleanly.
-    with pytest.raises(InfeasibleDesignError, match=r'specific thrust.*fn_target ≈') as excinfo:
+    with pytest.raises(InfeasibleDesignError, match=r'specific thrust.*Fn/W ≈') as excinfo:
         design(DesignInputs(fan_PR=2.5))
     assert excinfo.value.saturated == ('balance.W',)
 
@@ -506,13 +506,16 @@ def test_widened_off_f404_cycles_converge_design_and_od(kwargs):
 
 @pytest.mark.slow
 def test_scaled_w_bounds_support_small_and_large_engines():
-    from f404.sweep_full_envelope import run_point
+    from f404.sweep_full_envelope import run_point, sweep
 
     small = design(DesignInputs(fn_target=3500.0))
     assert _scalar(small.prob['DESIGN.balance.W']) == pytest.approx(45.98, rel=1e-2)
     assert small.od_bounds['W'][0] < 10.0
     idle = run_point(small, mode='dry', alt=20000, mach=0.6, dts=0, throttle=2500)
     assert idle['converged'] and idle['W'] < 25.0
+    pla_df = sweep(small, alt=[0, 10000, 20000], mach=[0, 0.6], dts=0, pla=[87, 59, 31])
+    pla_idle = pla_df[(pla_df.alt == 20000) & (pla_df.MN == 0.6) & (pla_df.PLA == 31)].iloc[0]
+    assert pla_idle['converged'] and pla_idle['W'] < 25.0
 
     large = design(DesignInputs(fn_target=25000.0))
     assert _scalar(large.prob['DESIGN.balance.W']) > 200.0
