@@ -208,8 +208,8 @@ Each value must be a positive, finite number; otherwise the command exits 2
 before solving, naming the field (`design.fn_target: Input should be greater
 than 0 (got -5.0)`). A `DESIGN` solve that saturates a balance bound exits 2
 with `InfeasibleDesignError` (naming the saturated balances and, when
-`balance.W` saturates alone on a closed cycle, the thrust range supported by
-the active `DESIGN` `W` bounds). A `--max-tt7` at or below the SLS-mil augmentor inlet
+`balance.W` saturates alone on a closed cycle, the specific-thrust range required
+to clear the scaled `DESIGN` `W` bounds). A `--max-tt7` at or below the SLS-mil augmentor inlet
 temperature (~1502 R) would leave the afterburner dry, so it exits 2 with
 `MaxTt7TooLowError` (a subclass of `InfeasibleDesignError`). An unbound
 `DESIGN` convergence failure (`DesignConvergenceError`) or an off-design

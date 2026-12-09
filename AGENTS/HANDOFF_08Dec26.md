@@ -13,7 +13,8 @@ Current state and next work only. Earlier session history is in
 - Dry A8 is the DESIGN throat. Wet A8 uses explicit choked-flow continuity,
   holding the gas generator near its dry state. Dry PLA/A8 scheduling is open.
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
-  levels: **792 points per mode**. Dry **643/792**, wet **663/792** converge.
+  levels: **792 points per mode**. Committed pre-`#77` decks converge
+  **643/792** dry and **663/792** wet (`BPR` capped at `1.0`).
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
@@ -279,9 +280,14 @@ PDF searches when available.
 - The two wet points lost on the pre-#37 throttle grid were replayed at caps
   20 and 50: one stalled at residual 1.76e7; the other started with NaN.
   They are warm-start/convergence problems, not slow convergers.
-- Dry low-power failures grow with Mach as BPR reaches 1.0. Wet cold-corner
+- In the committed pre-`#77` decks, dry low-power failures grew with Mach as
+  BPR reached `1.0` (`#77` widened OD `BPR` to `4.0`). Wet cold-corner
   failures mostly follow dry MIL failures. One cold M0.95 point reaches the
-  200 lbm/s OD airflow ceiling (#38).
+  200 lbm/s OD airflow ceiling (`#38`).
+- At `fn_target = 3,500 lbf`, `sweep(..., pla=[87, 59, 31])` and
+  `run_point(..., mode='dry', throttle=2500)` reach `20,000 ft / M0.6 / idle`
+  (`W = 22.67 lbm/s`), whereas a direct single-point `run_point(..., pla=31)`
+  still fails on its 5-step bridge from SLS max AB (`pla=130`).
 - Use `_scalar()` for OpenMDAO length-1 arrays. Bare `float(array)` can be
   caught by broad failure guards and silently mark every point unconverged.
   Keep NumPy's scalar-deprecation-as-error filter scoped to `f404.*`; unscoped

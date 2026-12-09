@@ -109,8 +109,8 @@ solver convergence failures
   `err.saturated` lists every saturated balance state (for example
   `('balance.W',)` or `('balance.BPR', 'balance.hpt_PR')`). When `balance.W`
   is the sole saturated state and every other `DESIGN` residual closed, the
-  message reports the accepted thrust range inside the engine's scaled
-  `DESIGN` `W` bounds (`DESIGN_BALANCE_BOUNDS['W']` at default sizing).
+  message reports the specific-thrust range required to clear the scaled
+  `DESIGN` `W` bounds.
 - `f404.problems.MaxTt7TooLowError` (subclass of `InfeasibleDesignError`):
   raised when `max_Tt7` is at or below the SLS-mil augmentor inlet temperature.
 - `DesignConvergenceError` (an `openmdao.api.AnalysisError` subclass exported
