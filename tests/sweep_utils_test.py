@@ -257,7 +257,7 @@ def test_clean_state_is_not_flagged_as_bound_saturated():
 @pytest.mark.parametrize('state_var, value', [
     ('balance.W', 199.5),        # inlet flow pinned at the 200 lbm/s ceiling
     ('balance.W', 25.5),         # ...or at the 25 lbm/s floor
-    ('balance.BPR', 0.995),      # bypass ratio clipped at 1.0
+    ('balance.BPR', 3.99),       # bypass ratio clipped at 4.0
     ('balance.FAR_core', 0.0599),
     ('balance.FAR_ab', 0.0599),
     ('balance.LP_Nmech', 502.),  # stalled LP spool sitting on its 500 rpm floor
@@ -294,7 +294,27 @@ def test_the_unreadable_state_error_says_where_to_look():
 
     message = str(excinfo.value)
     assert 'OD_BALANCE_BOUNDS' in message
-    assert 'engine_model.py' in message
+    assert 'Engine.od_bounds' in message
+
+
+def test_runner_uses_injected_bounds_over_module_globals():
+    scaled = {**OD_BALANCE_BOUNDS, 'W': (7.95, 63.64)}
+    small_idle = dict(CLEAN_STATE, **{f'{OD}.balance.W': 22.7})
+    sr = SweepRunner(StubProblem(small_idle), od_pt=OD,
+                     command=lambda p: ('dry', p, 0.), bounds=scaled)
+    assert sr._state_at_bounds() is None
+
+    clipped = dict(CLEAN_STATE, **{f'{OD}.balance.W': 63.5})
+    sr_clipped = SweepRunner(StubProblem(clipped), od_pt=OD,
+                             command=lambda p: ('dry', p, 0.), bounds=scaled)
+    assert sr_clipped._state_at_bounds() == 'balance.W'
+
+    dry_iter = dict(CLEAN_STATE, **{f'{OD}.balance.FAR_ab': 0.0})
+    sr_iter = SweepRunner(StubProblem(dry_iter), od_pt=OD,
+                          command=lambda p: ('dry', p, 0.),
+                          unchecked_lower=iter(['FAR_ab']))
+    assert sr_iter._state_at_bounds() is None
+    assert sr_iter._state_at_bounds() is None
 
 
 def test_bound_tolerance_is_a_fraction_of_the_bound_width():
@@ -492,14 +512,15 @@ def test_an_unexpected_error_aborts_the_sweep_rather_than_failing_a_point():
         sweep_runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))
 
 
-def test_a_drifted_bounds_table_aborts_the_sweep(monkeypatch):
+def test_a_drifted_bounds_table_aborts_the_sweep():
     # SweepConfigurationError is deliberately not a RuntimeError, so it
     # travels through _run_point's except clause instead of being recorded
     # as an ordinary failed point.
     prob = StubProblem(CLEAN_STATE)
-    sweep_runner = SweepRunner(prob, od_pt=OD, command=lambda p: ('dry', p, 0.),
-                               verbose=False)
-    monkeypatch.setattr(su, 'OD_BALANCE_BOUNDS', {**OD_BALANCE_BOUNDS, 'nonexistent': (0., 1.)})
+    sweep_runner = SweepRunner(
+        prob, od_pt=OD, command=lambda p: ('dry', p, 0.), verbose=False,
+        bounds={**OD_BALANCE_BOUNDS, 'nonexistent': (0., 1.)},
+    )
 
     with pytest.raises(SweepConfigurationError, match='balance.nonexistent'):
         sweep_runner.run_sweep(build_snake_sweep([0.], [0.], [3100.]))

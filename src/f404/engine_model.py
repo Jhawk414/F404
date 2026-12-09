@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 import math
 
 import numpy as np
@@ -9,15 +10,15 @@ import pycycle.api as pyc
 # and post-solve saturation checks (ADR-0007, #57).
 DESIGN_BALANCE_BOUNDS = {
     'W':        (25.,   200.),
-    'BPR':      (0.25,  0.80),
+    'BPR':      (0.05,  3.0),
     'FAR_core': (1e-4,  None),
-    'hpt_PR':   (1.001, 3.0),
-    'lpt_PR':   (1.001, 3.5),
+    'hpt_PR':   (1.001, 5.0),
+    'lpt_PR':   (1.001, 6.0),
 }
 
 OD_BALANCE_BOUNDS = {
     'W':        (25.,   200.),
-    'BPR':      (0.1,   1.0),
+    'BPR':      (0.05,  4.0),
     'FAR_core': (1e-4,  0.06),
     # Lower bound 0 is the dry solution, not saturation; a wet point pinned
     # there misses its Tt7 target and fails _target_met instead.
@@ -201,6 +202,13 @@ class MixedFlowTurbofan(pyc.Cycle):
     (0 = dry) and ``a8_sched`` sets the nozzle throat.
     """
 
+    def initialize(self):
+        super().initialize()
+        self.options.declare(
+            'balance_bounds', default=None, types=Mapping, allow_none=True,
+            desc='Override BalanceComp (lower, upper) bounds per state.',
+        )
+
     def setup(self):
         design = self.options['design']
         afterburn = not design
@@ -328,7 +336,9 @@ class MixedFlowTurbofan(pyc.Cycle):
 
         # Add BALANCE components to close the implicit components
         balance = self.add_subsystem('balance', om.BalanceComp())
-        bounds = DESIGN_BALANCE_BOUNDS if design else OD_BALANCE_BOUNDS
+        bounds = self.options['balance_bounds']
+        if bounds is None:
+            bounds = DESIGN_BALANCE_BOUNDS if design else OD_BALANCE_BOUNDS
 
         def add_bal(name, **kwargs):
             lo, hi = bounds[name]

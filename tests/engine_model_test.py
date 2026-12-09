@@ -27,9 +27,11 @@ OD_BALANCES = {'W', 'BPR', 'FAR_core', 'LP_Nmech', 'HP_Nmech'}
 @pytest.fixture
 def cycle():
     """Build (but don't solve) a DESIGN or off-design cycle."""
-    def build(design=True):
+    def build(design=True, balance_bounds=None):
         prob = om.Problem()
-        prob.model = MixedFlowTurbofan(design=design, thermo_method='TABULAR')
+        prob.model = MixedFlowTurbofan(
+            design=design, thermo_method='TABULAR', balance_bounds=balance_bounds,
+        )
         prob.setup()
         return prob.model
     return build
@@ -86,13 +88,13 @@ def test_balance_set_matches_the_point_type(cycle, design, expected, bounds):
 def test_saturated_balances_reports_all_bound_hits_and_skips_unchecked_and_nonfinite():
     state = {
         'DESIGN.balance.W': 200.0,
-        'DESIGN.balance.BPR': 0.25,
+        'DESIGN.balance.BPR': 0.05,
         'DESIGN.balance.FAR_core': 0.025,
         'DESIGN.balance.hpt_PR': float('nan'),
         'DESIGN.balance.lpt_PR': float('inf'),
     }
     hits = saturated_balances(state, 'DESIGN', DESIGN_BALANCE_BOUNDS)
-    assert hits == [('W', 200.0, 'upper', 200.0), ('BPR', 0.25, 'lower', 0.25)]
+    assert hits == [('W', 200.0, 'upper', 200.0), ('BPR', 0.05, 'lower', 0.05)]
 
     dry_od = {
         'OD.balance.W': 144.0,
@@ -121,6 +123,15 @@ def test_both_points_take_the_augmentor_loss_from_aug_ctrl(cycle, design):
     model = cycle(design=design)
 
     assert model._conn_global_abs_in2out['afterburner.p_loss.dPqP'] == 'aug_ctrl.dPqP'
+
+
+def test_mixed_flow_turbofan_accepts_per_instance_balance_bounds(cycle):
+    custom = {**OD_BALANCE_BOUNDS, 'W': (10., 80.)}
+    model = cycle(design=False, balance_bounds=custom)
+    w_meta = model._get_subsystem('balance')._var_rel2meta['W']
+
+    assert _scalar(w_meta['lower']) == 10.
+    assert _scalar(w_meta['upper']) == 80.
 
 
 @pytest.mark.parametrize('design, expected', [(False, True), (True, False)])

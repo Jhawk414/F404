@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import pycycle.api as pyc
 
 from f404.config import DesignInputs
@@ -27,9 +29,17 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
 
     od_pt = 'OD'
 
+    def initialize(self):
+        super().initialize()
+        self.options.declare('design_bounds', default=None, types=Mapping, allow_none=True)
+        self.options.declare('od_bounds', default=None, types=Mapping, allow_none=True)
+
     def setup(self):
         # Create design instance of model — dry mil sizes the gas generator
-        self.pyc_add_pnt('DESIGN', MixedFlowTurbofan(design=True, thermo_method='TABULAR'))
+        self.pyc_add_pnt('DESIGN', MixedFlowTurbofan(
+            design=True, thermo_method='TABULAR',
+            balance_bounds=self.options['design_bounds'],
+        ))
 
         # BPR balance drives mixer.ER (= Pt_core/Pt_bypass) to 1.0 — equal total
         # pressures at mixer inlet. The actual BPR falls out of the thermodynamics.
@@ -82,7 +92,10 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
         self.pyc_add_cycle_param('lpt.cool1:frac_P', 1.0)
 
         # Off-design point — conditions set by the calling script via prob.set_val()
-        self.pyc_add_pnt(self.od_pt, MixedFlowTurbofan(design=False, thermo_method='TABULAR'))
+        self.pyc_add_pnt(self.od_pt, MixedFlowTurbofan(
+            design=False, thermo_method='TABULAR',
+            balance_bounds=self.options['od_bounds'],
+        ))
 
         # Map scalars: transfer design compressor/turbine map scaling to OD
         self.pyc_connect_des_od('fan.s_PR', 'fan.s_PR')

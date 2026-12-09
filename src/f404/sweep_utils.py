@@ -240,10 +240,17 @@ class SweepRunner:
         If True, record ``PLA`` in each row using ``PLA_INPUT_COLUMNS``.
     verbose : bool
         Print a progress line per sweep and bridge point.
+    bounds : mapping, optional
+        OD balance bounds ``{name: (lower, upper)}``. Defaults to
+        ``OD_BALANCE_BOUNDS``.
+    unchecked_lower : iterable of str, optional
+        Balance names whose lower bound is not treated as saturation.
+        Defaults to ``OD_UNCHECKED_LOWER``.
     """
 
     def __init__(self, prob, od_pt, command, *, power_label='power',
-                 power_unit='R', pla_column=False, verbose=True):
+                 power_unit='R', pla_column=False, verbose=True,
+                 bounds=None, unchecked_lower=None):
         self.prob = prob
         self.od_pt = od_pt
         self._command = command
@@ -251,6 +258,10 @@ class SweepRunner:
         self._power_unit = power_unit
         self._pla_column = pla_column
         self._print = print if verbose else (lambda *args, **kwargs: None)
+        self._bounds = OD_BALANCE_BOUNDS if bounds is None else bounds
+        self._unchecked_lower = (
+            OD_UNCHECKED_LOWER if unchecked_lower is None else frozenset(unchecked_lower)
+        )
         # Snapshot of the most recently converged OD state — used to restore a
         # clean warm-start before retrying a failed point with safe linesearch.
         self._last_good_state = None
@@ -317,14 +328,14 @@ class SweepRunner:
         """
         try:
             hits = saturated_balances(
-                self.prob, self.od_pt, OD_BALANCE_BOUNDS,
-                unchecked_lower=OD_UNCHECKED_LOWER,
+                self.prob, self.od_pt, self._bounds,
+                unchecked_lower=self._unchecked_lower,
             )
         except Exception as err:
             raise SweepConfigurationError(
                 f"Cannot read OD balance state on '{self.od_pt}' while checking "
                 f"for bound saturation ({type(err).__name__}: {err}). "
-                f"Check OD_BALANCE_BOUNDS in engine_model.py."
+                f"Check OD_BALANCE_BOUNDS / Engine.od_bounds."
             ) from err
         return f'balance.{hits[0][0]}' if hits else None
 

@@ -153,6 +153,34 @@ def test_default_dry_throttle_runs_down_from_the_engines_mil_tt4(monkeypatch):
     assert [p['power'] for p in captured['points']] == [3000., 2800., 2600., 2400.]
 
 
+def test_sweep_forwards_engine_od_bounds_to_sweep_runner(monkeypatch):
+    captured = {}
+    custom_bounds = {'W': (7.95, 63.64)}
+    custom_unchecked = frozenset({'FAR_ab'})
+    prob = SimpleNamespace(model=SimpleNamespace(od_pt='OD'),
+                           set_solver_print=lambda **kw: None)
+    stub_engine = Engine(
+        prob=prob, inputs=DesignInputs(), anchor=None, ps_guesses=(),
+        schedules=PlaSchedule(), od_bounds=custom_bounds,
+        od_unchecked_lower=custom_unchecked,
+    )
+    monkeypatch.setattr(Engine, 'restore_anchor', lambda self: None)
+
+    class CapturingRunner:
+        def __init__(self, *args, **kwargs):
+            captured['bounds'] = kwargs.get('bounds')
+            captured['unchecked_lower'] = kwargs.get('unchecked_lower')
+
+        def run_sweep(self, points, **kwargs):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(sfe, 'SweepRunner', CapturingRunner)
+    sweep(stub_engine, mode='dry', mach=0, alt=0, dts=0)
+
+    assert captured['bounds'] is custom_bounds
+    assert captured['unchecked_lower'] is custom_unchecked
+
+
 def test_run_point_returns_a_failed_point_as_a_row(monkeypatch):
     def fail_row(points, kwargs):
         pt = points[0]

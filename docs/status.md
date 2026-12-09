@@ -33,9 +33,10 @@ are `INPUT_COLUMNS` and `DECK_COLUMNS` (both in `sweep_utils.py`), then `failure
 Tracked in [issue #3](https://github.com/Jhawk414/F404/issues/3) and readable from
 the `failure` column:
 
-- **Dry part power (Tt4 2500 R) gets worse with Mach.** BPR climbs toward its 1.0
-  bound ([#25](https://github.com/Jhawk414/F404/issues/25)). Only 3 of 33 points
-  converge at M 0.95.
+- **Dry part power (Tt4 2500 R) gets worse with Mach.** In the committed decks
+  (generated before `#77` widened OD `BPR` to `4.0`), BPR climbs toward the
+  prior `1.0` bound ([#25](https://github.com/Jhawk414/F404/issues/25)). Only 3
+  of 33 points converge at M 0.95.
 - **Dry and wet mil fail on the cold side (dTs < 0).** Wet fails where dry mil
   does, because the A8 law holds the wet gas generator at the dry-mil operating
   point. The one exception is 2500 ft, static, dTs −20 R, T7 3007.68 R, where dry
