@@ -15,7 +15,7 @@ Until this change, power lever angle (PLA) was absent from the cycle model. Swee
 
 ### Published F404 PLA landmarks and control laws
 
-From the unclassified F404 corpus indexed in [`docs/unclassified_perf_data/README.md`](../unclassified_perf_data/README.md):
+From the unclassified F404 corpus indexed in [`engines/f404/README.md`](https://github.com/Jhawk414/open-engine-data/blob/main/engines/f404/README.md) (moved from `docs/unclassified_perf_data/README.md`):
 
 | PLA (deg) | Regime / Landmark | Provenance & Sources |
 |---|---|---|

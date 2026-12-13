@@ -1,4 +1,4 @@
-# F404 handoff — 08 Dec 2026
+# F404 handoff — 12 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -49,6 +49,7 @@ Architecture records:
 
 ## Latest work
 
+- **Performance data spin-off:** Moved engine-specific F404 performance literature (`docs/unclassified_perf_data/`, 44 MB) to [Jhawk414/open-engine-data](https://github.com/Jhawk414/open-engine-data) ([`engines/f404/`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404)) and updated repo/ADR/reference links to point there. General aerothermal methods (`docs/references/`) remain in `F404`.
 - **#77** (design addendum in
   [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
   Widened non-`W` cycle bounds (`DESIGN_BALANCE_BOUNDS`: `BPR` `0.05–3.0`,
@@ -208,7 +209,7 @@ Architecture records:
 
 ## Data and references
 
-Start at [`docs/unclassified_perf_data/README.md`](../docs/unclassified_perf_data/README.md).
+Start at [`engines/f404/README.md`](https://github.com/Jhawk414/open-engine-data/blob/main/engines/f404/README.md) in [Jhawk414/open-engine-data](https://github.com/Jhawk414/open-engine-data).
 Search its *Cross-Study Multi-Condition Reference Map* and *Research Selection
 Guide*, then read only the relevant paper. The collection is large; delegate
 PDF searches when available.

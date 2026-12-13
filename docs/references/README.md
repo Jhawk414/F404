@@ -2,11 +2,11 @@
 
 This directory archives foundational aerothermodynamic literature, empirical correlations, rig test evaluations, and analytical methods used across the cycle model and control algorithms.
 
-Unlike [docs/unclassified_perf_data/](../unclassified_perf_data/README.md), which stores engine-specific performance numbers and flight test recordings for the General Electric F404, this library contains general aerothermal physics, component drag models, pressure loss correlations, and non-F404 rig experiments.
+Unlike [Jhawk414/open-engine-data (`engines/f404/`)](https://github.com/Jhawk414/open-engine-data/blob/main/engines/f404/README.md), which stores engine-specific performance numbers and flight test recordings for the General Electric F404, this library contains general aerothermal physics, component drag models, pressure loss correlations, and non-F404 rig experiments.
 
 ## Directory Structure and Vault Layout
 
-This directory mirrors the unclassified performance data layout and operates as an Obsidian knowledge vault:
+This directory mirrors the [open-engine-data](https://github.com/Jhawk414/open-engine-data) vault layout and operates as an Obsidian knowledge vault:
 
 ```
 docs/references/

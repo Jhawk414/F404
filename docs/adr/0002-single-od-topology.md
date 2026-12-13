@@ -303,7 +303,8 @@ Rline-2.0 hold moved the gas generator to a different operating point.
 ### Minimum stable augmentor fuel-air ratio
 
 No published F404 value turned up in the papers collected for #33 or in
-`docs/unclassified_perf_data/`.
+`docs/unclassified_perf_data/` (moved to
+[`Jhawk414/open-engine-data`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404)).
 
 - 1950s single-zone afterburners on JP-4 blow out lean at an overall f/a of
   about 0.03–0.06. The limit rises as pressure falls and velocity rises

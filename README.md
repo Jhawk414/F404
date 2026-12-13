@@ -19,8 +19,8 @@ one row per requested point, converged or not.
 **Status:** in development. The model is one engine, sized at SLS dry mil power,
 and runs dry and wet as one off-design point. It has not been validated against
 public F404 data. The sources are archived in
-[`docs/unclassified_perf_data/`](docs/unclassified_perf_data/README.md), and the
-methods the model uses are in [`docs/references/`](docs/references/README.md).
+[`Jhawk414/open-engine-data`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404),
+and the methods the model uses are in [`docs/references/`](docs/references/README.md).
 Convergence coverage is in [`docs/status.md`](docs/status.md).
 
 ## Cycle

@@ -34,10 +34,11 @@ F404/
 
 Under `docs/`, `guide/` holds the user guides (mirrored read-only to the GitHub
 wiki), `adr/` the decision records, and `improvements/` planning notes.
-[`unclassified_perf_data/`](unclassified_perf_data/README.md) indexes published F404 performance data,
-and [`references/`](references/README.md) lists the aerothermal methods the model uses.
-Both keep source PDFs in `pdf/` and Obsidian-compatible markdown conversions,
-with figures, in `md/`.
+[`references/`](references/README.md) lists the general aerothermal methods the
+model uses (keeping source PDFs in `pdf/` and Obsidian-compatible markdown
+conversions, with figures, in `md/`). Published F404 performance data is
+archived in
+[`Jhawk414/open-engine-data`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404).
 
 ## Modules and public API
 
