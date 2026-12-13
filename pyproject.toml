@@ -53,7 +53,7 @@ Issues = "https://github.com/Jhawk414/F404/issues"
 include-package-data = false
 packages = [
     # F404 application code (src/ layout) shares this distribution with the
-    # vendored pycycle/ library so a single `pip install -e .` covers the repo.
+    # vendored pycycle/ library, so one editable install covers the repo.
     "f404",
     "pycycle",
     "pycycle.elements",

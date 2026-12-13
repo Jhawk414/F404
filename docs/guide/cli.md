@@ -1,8 +1,10 @@
 # CLI guide
 
 The `f404` command (or `python -m f404`) sweeps the sized engine, prints its design
-result, and compares decks. Install with `pip install -e .[all]`; see the
-[README](https://github.com/Jhawk414/F404/blob/main/README.md#installation).
+result, and compares decks. Follow the
+[README installation steps](https://github.com/Jhawk414/F404/blob/main/README.md#installation).
+Activate your environment to run the commands below, or prefix them with
+`uv run --locked --extra all`.
 
 ```bash
 f404 run.yml                    # run the committed YAML grid; decks in deck/

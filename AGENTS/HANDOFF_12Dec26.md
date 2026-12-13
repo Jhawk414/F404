@@ -239,12 +239,11 @@ PDF searches when available.
 - `gh` defaults to upstream `OpenMDAO/pyCycle` in this checkout. Always pass
   `--repo Jhawk414/F404`. Older issue bodies use `src/F404_pycycle/` and stale
   convergence counts; use current code and decks.
-- Re-run `pip install -e ".[all]"` after pulling package/dependency changes
-  (existing checkouts upgrading past `#80` must run `pip uninstall om-pycycle`
-  once first). A stale non-editable pyCycle install once shadowed the
-  checkout; use a dedicated virtual environment if upstream `om-pycycle` is
-  used elsewhere, since installing/uninstalling `om-pycycle` in the same venv
-  overwrites/deletes the shared `pycycle/` files on disk.
+- Re-run `uv sync --locked --extra all` after pulling dependency changes.
+  Use `uv lock --upgrade` when intentionally updating the locked versions.
+  Give F404 its own environment if you also use upstream `om-pycycle`.
+  Both distributions install `pycycle/`, so installing or uninstalling
+  either in a shared environment can overwrite or remove files the other uses.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.
