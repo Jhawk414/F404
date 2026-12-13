@@ -45,24 +45,27 @@ the life of an `Engine`.
 
 ## Installation
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
+
 ```bash
 git clone git@github.com:Jhawk414/F404.git
 cd F404
-pip install -e ".[all]"
+uv sync --locked --extra all
 ```
 
 This also installs the vendored pyCycle. It needs Python 3.9+ and OpenMDAO
 3.17.0+.
 
-> **Upgrading an existing checkout:** Run `pip uninstall om-pycycle` once before
-> `pip install -e ".[all]"`. Use a dedicated virtual environment if you also
-> use upstream `om-pycycle`, as installing it in the same environment overwrites
-> the vendored `pycycle/` in place and uninstalling it deletes `pycycle/`.
+With pip, run `python -m pip install -e ".[all]"` in an active virtual environment.
+
+If you already use upstream `om-pycycle`, create a fresh environment for F404.
+Both distributions install `pycycle/`, so installing or uninstalling either
+one in a shared environment can overwrite or remove files the other uses.
 
 Check the install with:
 
 ```bash
-f404 verify    # ~3 s
+uv run --no-sync f404 verify    # ~3 s
 ```
 
 `verify` solves DESIGN, SLS dry mil and SLS max AB, and compares the results to
@@ -97,8 +100,8 @@ Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
 ## Development
 
 ```bash
-pytest tests -m "not slow"    # fast tests, ~6 s
-pytest tests                  # full suite, ~1 min (~30 s with -n 4)
+uv run --no-sync pytest tests -m "not slow"    # fast tests, ~6 s
+uv run --no-sync pytest tests                  # full suite, ~1 min (~30 s with -n 4)
 ```
 
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
