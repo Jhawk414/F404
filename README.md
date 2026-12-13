@@ -53,8 +53,8 @@ cd F404
 uv sync --locked --extra all
 ```
 
-This also installs the vendored pyCycle. It needs Python 3.9+ and OpenMDAO
-3.17.0+.
+The development environment defaults to Python 3.12, matching the fast CI job.
+F404 includes the vendored pyCycle and supports Python 3.9+ and OpenMDAO 3.17.0+.
 
 With pip, run `python -m pip install -e ".[all]"` in an active virtual environment.
 
@@ -65,7 +65,7 @@ one in a shared environment can overwrite or remove files the other uses.
 Check the install with:
 
 ```bash
-uv run --no-sync f404 verify    # ~3 s
+uv run --locked --extra all f404 verify    # ~3 s
 ```
 
 `verify` solves DESIGN, SLS dry mil and SLS max AB, and compares the results to
@@ -100,8 +100,8 @@ Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
 ## Development
 
 ```bash
-uv run --no-sync pytest tests -m "not slow"    # fast tests, ~6 s
-uv run --no-sync pytest tests                  # full suite, ~1 min (~30 s with -n 4)
+uv run --locked --extra all pytest tests -m "not slow"    # fast tests, ~6 s
+uv run --locked --extra all pytest tests                  # full suite, ~1 min (~30 s with -n 4)
 ```
 
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
