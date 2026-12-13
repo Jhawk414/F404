@@ -6,7 +6,7 @@ Unlike [Jhawk414/open-engine-data (`engines/f404/`)](https://github.com/Jhawk414
 
 ## Directory Structure and Vault Layout
 
-This directory mirrors the `open-engine-data` vault layout and operates as an Obsidian knowledge vault:
+This directory mirrors the [open-engine-data](https://github.com/Jhawk414/open-engine-data) vault layout and operates as an Obsidian knowledge vault:
 
 ```
 docs/references/
