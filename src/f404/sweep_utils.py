@@ -11,7 +11,8 @@ import logging
 
 import numpy as np
 import openmdao.api as om
-import pandas as pd
+
+from f404.deck import Deck
 
 from f404.engine_model import (
     OD_BALANCE_BOUNDS,
@@ -440,7 +441,7 @@ class SweepRunner:
 
         Returns
         -------
-        pandas.DataFrame
+        Deck
             One row per sweep point, failed ones included: ``INPUT_COLUMNS``,
             then ``DECK_COLUMNS`` (blank where the point failed), then
             ``FAILURE_COLUMN``.
@@ -530,8 +531,8 @@ class SweepRunner:
             prev_pt = pt_cond
 
         input_cols = PLA_INPUT_COLUMNS if self._pla_column else INPUT_COLUMNS
-        deck = pd.DataFrame(results,
-                            columns=input_cols + list(DECK_COLUMNS) + [FAILURE_COLUMN])
+        deck = Deck.from_rows(results,
+                              columns=input_cols + list(DECK_COLUMNS) + [FAILURE_COLUMN])
         log.info("Sweep complete: %d / %d points converged",
-                 deck['converged'].sum(), len(deck))
+                 int(np.sum(deck['converged'])), len(deck))
         return deck
