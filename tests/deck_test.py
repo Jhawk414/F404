@@ -1,4 +1,5 @@
 """Tests for the lightweight Deck container (ADR-0009, #86)."""
+import subprocess
 import sys
 from pathlib import Path
 
@@ -86,3 +87,53 @@ def test_to_dataframe_raises_clear_error_without_pandas(monkeypatch):
     deck = _sample_deck()
     with pytest.raises(ImportError, match=r'f404\[pandas\]'):
         deck.to_dataframe()
+
+
+def test_all_failed_rows_preserve_float64_columns():
+    deck = Deck.from_rows(
+        [
+            {'mode': 'dry', 'converged': False, 'Fn': None, 'W': None, 'failure': 'AnalysisError'},
+            {'mode': 'dry', 'converged': False, 'Fn': None, 'W': None, 'failure': 'target'},
+        ],
+        columns=['mode', 'converged', 'Fn', 'W', 'failure'],
+        float_columns=('Fn', 'W'),
+    )
+    for col in ('Fn', 'W'):
+        assert isinstance(deck[col], np.ndarray)
+        assert deck[col].dtype == np.float64
+        assert np.isnan(deck[col]).all()
+
+
+def test_deck_columns_slices_and_assign_are_immutable():
+    deck = _sample_deck()
+    with pytest.raises(ValueError):
+        deck['Fn'][0] = -9.0
+    with pytest.raises(ValueError):
+        deck[:1]['Fn'][0] = -9.0
+    with pytest.raises(ValueError):
+        deck.assign(tag='x')['Fn'][0] = -9.0
+    assert deck['Fn'][0] == 11000.0
+    assert isinstance(deck['mode'], tuple)
+
+
+@pytest.mark.parametrize('body', [
+    'a,b\n1,2,3\n',
+    'a,b\n1\n',
+])
+def test_read_csv_rejects_ragged_rows(tmp_path, body):
+    path = tmp_path / 'ragged.csv'
+    path.write_text(body, encoding='utf-8')
+    with pytest.raises(ValueError, match='expected 2'):
+        Deck.read_csv(path)
+
+
+def test_runtime_modules_import_without_pandas():
+    subprocess.run(
+        [
+            sys.executable, '-c',
+            "import sys; sys.modules['pandas'] = None; "
+            "import f404, f404.cli, f404.compare_decks, "
+            "f404.sweep_full_envelope, f404.sweep_utils",
+        ],
+        check=True,
+    )
