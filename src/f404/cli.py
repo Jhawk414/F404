@@ -357,7 +357,7 @@ def _run_compare_command(args, parser):
         parser.error(str(exc))
     print(format_report(table, points, len(base), len(new),
                         changed_only=args.changed_only, key=match_key(base)))
-    invalid = table.loc[table['kind'] == 'invalid', 'column'].tolist()
+    invalid = [r['column'] for r in table if r['kind'] == 'invalid']
     if invalid:
         print(f"f404 compare: non-finite values in {invalid}", file=sys.stderr)
         return 1
