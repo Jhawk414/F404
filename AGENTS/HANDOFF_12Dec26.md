@@ -282,8 +282,9 @@ PDF searches when available.
   They are warm-start/convergence problems, not slow convergers.
 - In the committed pre-`#77` decks, dry low-power failures grew with Mach as
   BPR reached `1.0` (`#77` widened OD `BPR` to `4.0`). Wet cold-corner
-  failures mostly follow dry MIL failures. One cold M0.95 point reaches the
-  200 lbm/s OD airflow ceiling (`#38`).
+  failures mostly follow dry MIL failures. One cold M0.95 point reached the
+  prior 200 lbm/s OD airflow ceiling (raised to 350 lbm/s in PR #90, `#38`;
+  deck regeneration tracked in `#91`).
 - At `fn_target = 3,500 lbf`, `sweep(..., pla=[87, 59, 31])` and
   `run_point(..., mode='dry', throttle=2500)` reach `20,000 ft / M0.6 / idle`
   (`W = 22.67 lbm/s`), whereas a direct single-point `run_point(..., pla=31)`

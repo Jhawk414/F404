@@ -452,7 +452,9 @@ def test_scale_w_bounds_scales_proportionally_and_fails_fast_on_degenerate_range
     assert default_scaled['W'] == OD_BALANCE_BOUNDS['W']
 
     small = _scale_w_bounds(OD_BALANCE_BOUNDS, 3500.0)
-    assert small['W'] == pytest.approx((25.0 * 3500.0 / 11000.0, 200.0 * 3500.0 / 11000.0))
+    assert small['W'] == pytest.approx(
+        (25.0 * 3500.0 / 11000.0, 350.0 * 3500.0 / 11000.0)
+    )
 
     with pytest.raises(ValueError, match='invalid scaled W bounds'):
         _scale_w_bounds(OD_BALANCE_BOUNDS, 1e-320)

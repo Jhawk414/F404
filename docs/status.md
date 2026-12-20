@@ -41,9 +41,12 @@ the `failure` column:
   does, because the A8 law holds the wet gas generator at the dry-mil operating
   point. The one exception is 2500 ft, static, dTs −20 R, T7 3007.68 R, where dry
   mil converges.
-- **Airflow ceiling.** One cold-day point at M 0.95 hits the 200 lbm/s OD airflow
-  bound. Six did before #37 sized the engine 0.4% smaller
-  ([#38](https://github.com/Jhawk414/F404/issues/38)).
+- **Airflow ceiling.** In the committed pre-`#77`/pre-PR #90 decks, one
+  cold-day point at M 0.95 hit the prior 200 lbm/s OD airflow bound (six did
+  before #37 sized the engine 0.4% smaller). PR #90 raised
+  `OD_BALANCE_BOUNDS['W']` to `350 lbm/s` ([#38](https://github.com/Jhawk414/F404/issues/38));
+  regenerating the committed decks and counts is tracked in
+  [#91](https://github.com/Jhawk414/F404/issues/91).
 
 ## Change from the pre-#37 decks
 

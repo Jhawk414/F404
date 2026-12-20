@@ -305,3 +305,13 @@ def test_pla_sweep_spans_wet_and_dry_in_one_pass(engine, tmp_path):
     pla_max = run_point(engine, alt=0, mach=0, dts=0, pla=130.0)
     assert pla_max['Fn'] == pytest.approx(df.loc[df['PLA'] == 130.0, 'Fn'].iloc[0], rel=1e-5)
     assert pla_max['PLA'] == 130.0 and pla_max['mode'] == 'wet'
+
+
+@pytest.mark.slow
+def test_cold_high_subsonic_point_clears_od_airflow_ceiling(engine):
+    # Regression for #38: previously failed with bound:balance.W against the
+    # 200 lbm/s OD ceiling on cold high-subsonic days.
+    row = run_point(engine, mode='dry', alt=0, mach=0.95, dts=-50, throttle=3100)
+    assert row['converged'] is True
+    assert row['failure'] is None
+    assert row['W'] > 200.0

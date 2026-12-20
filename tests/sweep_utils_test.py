@@ -255,7 +255,7 @@ def test_clean_state_is_not_flagged_as_bound_saturated():
 
 
 @pytest.mark.parametrize('state_var, value', [
-    ('balance.W', 199.5),        # inlet flow pinned at the 200 lbm/s ceiling
+    ('balance.W', 349.5),        # inlet flow pinned at the 350 lbm/s ceiling
     ('balance.W', 25.5),         # ...or at the 25 lbm/s floor
     ('balance.BPR', 3.99),       # bypass ratio clipped at 4.0
     ('balance.FAR_core', 0.0599),
@@ -318,13 +318,15 @@ def test_runner_uses_injected_bounds_over_module_globals():
 
 
 def test_bound_tolerance_is_a_fraction_of_the_bound_width():
-    # W spans 25-200 lbm/s, so the 1% band is 1.75 lbm/s wide: 197.0 is a
-    # legitimate high-flow solution, 198.5 is saturated.
+    # W spans 25-350 lbm/s, so the 1% band is 3.25 lbm/s wide on both ends:
+    # 28.5-346.0 is clean; 28.0 (floor) and 347.5 (ceiling) are saturated.
     width = OD_BALANCE_BOUNDS['W'][1] - OD_BALANCE_BOUNDS['W'][0]
-    assert width * BOUND_TOL_FRAC == pytest.approx(1.75)
+    assert width * BOUND_TOL_FRAC == pytest.approx(3.25)
 
-    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 197.0}))._state_at_bounds() is None
-    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 198.5}))._state_at_bounds() == 'balance.W'
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 28.5}))._state_at_bounds() is None
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 28.0}))._state_at_bounds() == 'balance.W'
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 346.0}))._state_at_bounds() is None
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 347.5}))._state_at_bounds() == 'balance.W'
 
 
 # ── SweepRunner._target_met ───────────────────────────────────────────────────
