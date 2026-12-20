@@ -17,7 +17,9 @@ DESIGN_BALANCE_BOUNDS = {
 }
 
 OD_BALANCE_BOUNDS = {
-    'W':        (25.,   200.),
+    # Raised from 200 to 350 lbm/s (#38) so cold high-subsonic points (e.g.
+    # M0.95, SLS, dTs -50 R at ~230.6 lbm/s) clear the 1% saturation margin.
+    'W':        (25.,   350.),
     'BPR':      (0.05,  4.0),
     'FAR_core': (1e-4,  0.06),
     # Lower bound 0 is the dry solution, not saturation; a wet point pinned
