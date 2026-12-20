@@ -38,7 +38,7 @@ Constraints:
 
 3. **Scale initial `W` guesses against their calibration reference (`_W_GUESS_REF_FN = 11000.`).**
    - `_seed_w(base_guess, fn_target, bounds, *, interior_margin=False)` scales `120.0` (`DESIGN`) and `100.0` (`OD`) by `fn_target / _W_GUESS_REF_FN` (decoupled from `DRY_DSN_FN` so changing the default thrust target does not break scaling). DESIGN clamps with `interior_margin=True` (`2 * BOUND_TOL_FRAC * (hi - lo)`) so an extreme thrust target's initial seed never registers as bound saturation on an iteration-0 failure; OD clamps to hard bounds `(lo, hi)` so raising `OD_BALANCE_BOUNDS['W'][1]` in `#38` cannot push a small engine's lower seed above its sized airflow.
-   - Keep shipped F404 balance bounds (`25–200 lbm/s` for `W`, `BPR` `0.25–0.80`, `hpt_PR` `1.001–3.0`, `lpt_PR` `1.001–3.5`) unchanged in `#57`; wider cycle bounds and thrust-scaled/configurable OD `W` bounds are tracked in [#77](https://github.com/Jhawk414/F404/issues/77) alongside [#38](https://github.com/Jhawk414/F404/issues/38).
+   - Keep shipped F404 balance bounds (`25–200 lbm/s` for `W`, `BPR` `0.25–0.80`, `hpt_PR` `1.001–3.0`, `lpt_PR` `1.001–3.5`) unchanged in `#57`; wider cycle bounds and thrust-scaled/configurable OD `W` bounds are tracked in [#77](https://github.com/Jhawk414/F404/issues/77) alongside [#38](https://github.com/Jhawk414/F404/issues/38). *(Superseded for OD `W` upper bound — raised to `350 lbm/s` in [#38](https://github.com/Jhawk414/F404/issues/38) / [PR #90](https://github.com/Jhawk414/F404/pull/90).)*
 
 ## Options Considered
 

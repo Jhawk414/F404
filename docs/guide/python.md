@@ -90,7 +90,7 @@ an `Engine`:
 - `eng.schedules`: the `PlaSchedule` used by `pla=` calls.
 - `eng.od_bounds` and `eng.od_unchecked_lower`: immutable mapping of the
   engine's active off-design `BalanceComp` bounds (with `W` scaled by
-  `fn_target / 11000`, `25–200 lbm/s` at the default sizing) and the set of
+  `fn_target / 11000`, `25–350 lbm/s` at the default sizing) and the set of
   states whose lower bound is not treated as saturation (`{'FAR_ab'}`).
 - `eng.anchor`: the OD output vector at SLS max AB that every OD call
   starts from. `eng.restore_anchor()` puts it back, along with the OD
