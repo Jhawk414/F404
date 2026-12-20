@@ -1,6 +1,6 @@
 # ADR-0005: A public Python API — `DesignInputs`, `design`, `run_point`, `sweep`
 
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR-0009](0009-deck-container-and-optional-pandas.md): `sweep()` returns `Deck` instead of `pandas.DataFrame`)
 **Date:** 2026-11-15
 **Deciders:** @Jhawk414
 **Issues:** [#47](https://github.com/Jhawk414/F404/issues/47), and
