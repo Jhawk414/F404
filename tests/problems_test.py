@@ -517,8 +517,11 @@ def test_scaled_w_bounds_support_small_and_large_engines():
     assert small.od_bounds['W'][0] < 10.0
     idle = run_point(small, mode='dry', alt=20000, mach=0.6, dts=0, throttle=2500)
     assert idle['converged'] and idle['W'] < 25.0
-    pla_df = sweep(small, alt=[0, 10000, 20000], mach=[0, 0.6], dts=0, pla=[87, 59, 31])
-    pla_idle = pla_df[(pla_df.alt == 20000) & (pla_df.MN == 0.6) & (pla_df.PLA == 31)].iloc[0]
+    pla_deck = sweep(small, alt=[0, 10000, 20000], mach=[0, 0.6], dts=0, pla=[87, 59, 31])
+    pla_idle = [
+        r for r in pla_deck
+        if r['alt'] == 20000 and r['MN'] == 0.6 and r['PLA'] == 31
+    ][0]
     assert pla_idle['converged'] and pla_idle['W'] < 25.0
 
     large = design(DesignInputs(fn_target=25000.0))

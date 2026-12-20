@@ -1,6 +1,6 @@
 # ADR-0006: Power Lever Angle (PLA) definition and provisional schedule
 
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR-0009](0009-deck-container-and-optional-pandas.md): `sweep()` returns `Deck` instead of `pandas.DataFrame`)
 **Date:** 2026-11-28
 **Deciders:** @Jhawk414
 **Issues:** [#30](https://github.com/Jhawk414/F404/issues/30). Unblocks dry $A_8$ scheduling ([#8](https://github.com/Jhawk414/F404/issues/8)), idle and dry part-power calibration ([#25](https://github.com/Jhawk414/F404/issues/25)), and gradient-assisted calibration ([#48](https://github.com/Jhawk414/F404/issues/48)). Builds on [ADR-0002](0002-single-od-topology.md) and [ADR-0005](0005-public-python-api.md).

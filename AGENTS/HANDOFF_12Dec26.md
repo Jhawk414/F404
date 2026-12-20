@@ -306,7 +306,8 @@ PDF searches when available.
   There is no CLI wet-throttle floor beyond positivity: the physical floor is
   the solved augmentor inlet temperature, and a missed target is a failed row.
 - Decks are full float64 CSVs: `INPUT_COLUMNS` + `DECK_COLUMNS` + `failure`,
-  one row per request. Failed outputs are blank. Filter `df[df.converged]`.
+  one row per request. Failed outputs are blank. Filter `deck.converged()`
+  (or `deck.to_dataframe()` with `f404[pandas]`, ADR-0009).
   `f404 compare --changed-only` is the normal numeric regression proof;
   SHA-256 equality also proves identical row order/failures/formatting.
 - Decks older than 18 Oct were rounded; regenerate for precision comparisons.

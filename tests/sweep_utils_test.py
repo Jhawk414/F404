@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import math
+
 import numpy as np
 import openmdao.api as om
 import pytest
@@ -485,9 +487,9 @@ def test_a_failed_point_is_recorded_and_does_not_abandon_the_sweep(engine, monke
     assert len(deck) == 2
     assert list(deck['converged']) == [False, True]
     assert list(deck['T4_cmd']) == [800., 3100.]
-    row = deck.iloc[0]
+    row = deck[0]
     assert (row['alt'], row['dTs'], row['T4_cmd']) == (0., 0., 800.)
-    assert row[list(DECK_COLUMNS)].isna().all()
+    assert all(math.isnan(row[c]) for c in DECK_COLUMNS)
     assert row[FAILURE_COLUMN]
     # It fails fast: the sweep caps OD Newton, not the model's default 50.
     assert newton.options['maxiter'] == SWEEP_MAXITER

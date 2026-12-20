@@ -25,10 +25,11 @@ import time
 import warnings
 from pathlib import Path
 
-import pandas as pd
+import numpy as np
 from openmdao.utils.om_warnings import SolverWarning
 
 from f404.config import DesignInputs, PlaSchedule, axis
+from f404.deck import Deck
 from f404.problems import MAX_Tt7, MIL_Tt4, design
 from f404.sweep_utils import build_snake_sweep, STATIC_MN, SweepRunner
 
@@ -66,15 +67,15 @@ def _pla_bridge_threshold(schedules, inputs):
     wet_slope = (inputs.max_Tt7 - schedules.min_ab_Tt7) / (schedules.max_ab_pla - schedules.min_ab_pla)
     return {**BRIDGE_THRESHOLD, 'power': BRIDGE_THRESHOLD['power'] / max(dry_slope, wet_slope)}
 
-def write_deck_csv(df, path):
-    """Write a cycle-deck DataFrame to CSV at full float64 precision.
+def write_deck_csv(deck, path):
+    """Write a cycle-deck ``Deck`` to CSV at full float64 precision.
 
     The single writer for every deck (dry, wet, combined). Every float is
     written as its shortest round-trip repr, so a re-read deck is bit-identical
     to the solve. Deck-to-deck comparisons (spikes, PR proof) then measure the
     model rather than the rounding.
     """
-    df.to_csv(path, index=False, float_format=None)
+    deck.to_csv(path)
 
 
 def configure_runtime():
@@ -117,7 +118,7 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
 
     Returns
     -------
-    pandas.DataFrame
+    Deck
         One row per point, failed ones included: ``INPUT_COLUMNS`` (or
         ``PLA_INPUT_COLUMNS`` for PLA), then ``DECK_COLUMNS`` (blank where the
         point failed), then ``failure``.
@@ -169,11 +170,11 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
         bounds=engine.od_bounds, unchecked_lower=engine.od_unchecked_lower,
         **runner_kw,
     )
-    df = runner.run_sweep(points, bridge_threshold=threshold,
-                          max_bridge_steps=MAX_BRIDGE_STEPS, start=home)
+    deck = runner.run_sweep(points, bridge_threshold=threshold,
+                            max_bridge_steps=MAX_BRIDGE_STEPS, start=home)
     if out_dir is not None:
-        write_deck_csv(df, Path(out_dir) / deck_name)
-    return df
+        write_deck_csv(deck, Path(out_dir) / deck_name)
+    return deck
 
 
 def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None, verbose=False):
@@ -196,10 +197,10 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None, ver
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
-    df = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
-               throttle=None if throttle is None else [throttle],
-               pla=None if pla is None else [pla], verbose=verbose)
-    return df.to_dict('records')[0]
+    deck = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
+                 throttle=None if throttle is None else [throttle],
+                 pla=None if pla is None else [pla], verbose=verbose)
+    return deck[0]
 
 
 def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
@@ -212,7 +213,7 @@ def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
     With ``pla`` set (mutually exclusive with ``mode``), runs one unified PLA
     sweep and writes ``cycle_deck_pla.csv``. Otherwise ``mode`` is ``'dry'``,
     ``'wet'`` or ``'both'``; ``'both'`` also writes ``cycle_deck_full_envelope.csv``.
-    Returns ``{name: DataFrame}`` for the sweeps that ran.
+    Returns ``{name: Deck}`` for the sweeps that ran.
     """
     if pla is not None:
         if mode is not None:
@@ -228,12 +229,12 @@ def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
     st_total = time.time()
     engine = design(inputs, schedules=schedules, verbose=True)
     if pla is not None:
-        df = sweep(engine, mach=machs, alt=alts, dts=dTs_vals,
-                   pla=pla, out_dir=out_dir, verbose=True)
+        deck = sweep(engine, mach=machs, alt=alts, dts=dTs_vals,
+                     pla=pla, out_dir=out_dir, verbose=True)
         print(f"\nSweep complete in {time.time() - st_total:.1f}s")
-        print(f"  PLA: {df['converged'].sum()} / {len(df)} converged "
+        print(f"  PLA: {int(np.sum(deck['converged']))} / {len(deck)} converged "
               f"→ {out_dir / 'cycle_deck_pla.csv'}")
-        return {'pla': df}
+        return {'pla': deck}
 
     results = {}
     for m, powers in (('dry', dry_powers), ('wet', wet_powers)):
@@ -242,15 +243,15 @@ def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
                                throttle=powers, out_dir=out_dir, verbose=True)
 
     if mode == 'both':
-        df_all = pd.concat([results['dry'], results['wet']], ignore_index=True)
-        write_deck_csv(df_all, out_dir / 'cycle_deck_full_envelope.csv')
+        deck_all = Deck.concat([results['dry'], results['wet']])
+        write_deck_csv(deck_all, out_dir / 'cycle_deck_full_envelope.csv')
 
     print(f"\nSweep complete in {time.time() - st_total:.1f}s")
-    for m, df in results.items():
-        print(f"  {m.capitalize()}: {df['converged'].sum()} / {len(df)} converged "
+    for m, deck in results.items():
+        print(f"  {m.capitalize()}: {int(np.sum(deck['converged']))} / {len(deck)} converged "
               f"→ {out_dir / f'cycle_deck_{m}.csv'}")
     if mode == 'both':
-        print(f"  Combined: {len(df_all)} rows "
+        print(f"  Combined: {len(deck_all)} rows "
               f"→ {out_dir / 'cycle_deck_full_envelope.csv'}")
     return results
 

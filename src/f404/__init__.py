@@ -10,6 +10,7 @@ The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)
 from importlib.metadata import PackageNotFoundError, version
 
 from f404.config import DesignInputs, PlaSchedule
+from f404.deck import Deck
 from f404.problems import (
     DesignConvergenceError,
     Engine,
@@ -26,6 +27,6 @@ except PackageNotFoundError:
     __version__ = '0.0.0.dev0'
 
 __all__ = [
-    'DesignConvergenceError', 'DesignInputs', 'Engine',
+    'Deck', 'DesignConvergenceError', 'DesignInputs', 'Engine',
     'InfeasibleDesignError', 'PlaSchedule', 'design', 'run_point', 'sweep',
 ]
