@@ -18,9 +18,6 @@ dependencies = [
     # numpy arrives transitively via openmdao, but f404 imports it
     # directly, so it is declared rather than relied on.
     "numpy",
-    # f404 only: SweepRunner collects results into a DataFrame and
-    # write_deck_csv serialises the cycle deck from it.
-    "pandas",
     # f404 only: the f404 command's --help is rendered as rounded
     # panels. Falls back to plain text when output isn't a terminal.
     "rich",
@@ -39,7 +36,8 @@ test = [
     # Parallelizes the full CI run; see f404_test_workflow.yml.
     "pytest-xdist>=3.2.1",
 ]
-all = ["f404[test]"]
+pandas = ["pandas"]
+all = ["f404[test,pandas]"]
 
 [project.scripts]
 f404 = "f404.cli:main"
