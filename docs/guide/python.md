@@ -150,9 +150,10 @@ maps each output to its OD model path and units.
 
 ## `sweep(engine, *, mode=None, mach, alt, dts, throttle=None, pla=None, out_dir=None, verbose=False)`
 
-Sweeps over a grid and returns a `pandas.DataFrame`, one row per point with
+Sweeps over a grid and returns a `Deck` (`f404.Deck`), one row per point with
 failed points included, in the same columns as the committed decks (plus `PLA`
-for PLA sweeps).
+for PLA sweeps). Call `deck.converged()` to filter converged rows, or
+`deck.to_dataframe()` when `f404[pandas]` is installed.
 
 - Each axis takes a number, a list, or a `'min,max,step'` range string, with
   the same rules as the YAML run file: Mach and altitude ascending; dts
