@@ -31,8 +31,10 @@ A spike script verified stdlib `csv` + Python `float()` / `repr(float)` against 
 
 1. **Replace `pandas.DataFrame` with a lightweight `Deck` container (Option A).**
    - Add `src/f404/deck.py` exposing `Deck` and export it from `f404.__init__`.
-   - Back each column by a typed sequence: `np.ndarray` (`float64` or `bool`) for numeric and boolean columns, or a `list` for string/object columns.
-   - Provide `columns`, `len()`, `col in deck`, column access (`deck[col]`), row access (`deck[i]` returning a `dict`), slicing and boolean-mask indexing (`deck[slice]`, `deck[mask]`), `converged()`, `to_dicts()`, `iter(deck)`, `Deck.from_rows(rows, columns)`, `Deck.concat(decks)`, `to_csv(path)`, `Deck.read_csv(path)`, and lazy `to_dataframe()`.
+   - Back each column by an immutable typed sequence: a read-only `np.ndarray` (`float64` or `bool`) for numeric and boolean columns, or a `tuple` for string/object columns. Slices and `assign()` preserve immutability without aliasing parent arrays.
+   - Provide `columns`, `len()`, `col in deck`, column access (`deck[col]`), row access (`deck[i]` returning a `dict`), slicing and boolean-mask indexing (`deck[slice]`, `deck[mask]`), `converged()`, `to_dicts()`, `iter(deck)`, `assign()`, `drop()`, `is_numeric()`, `Deck.from_rows(rows, columns, float_columns=...)`, `Deck.from_columns(columns_dict)`, `Deck.concat(decks)`, `to_csv(path)`, `Deck.read_csv(path)`, and lazy `to_dataframe()`.
+   - `SweepRunner.run_sweep()` passes `float_columns=` so all-failed sweeps keep `float64` `NaN` arrays rather than falling back to `None` tuples.
+   - `Deck.read_csv()` rejects ragged rows whose field count does not match the header width.
    - `sweep()` returns `Deck`; `run_sweeps()` returns `dict[str, Deck]`; `run_point()` continues to return a plain `dict`.
    - `compare_decks()` returns `(Deck, dict)` with the existing six summary columns (`column`, `kind`, `min`, `max`, `max_abs`, `worst`).
 

@@ -24,8 +24,9 @@ Max AB Fn runs from 17,700 to 18,792 lbf, with a minimum of 16,899 lbf at M 0.4.
 
 [`deck/cycle_deck_dry.csv`](../deck/cycle_deck_dry.csv) and
 [`deck/cycle_deck_wet.csv`](../deck/cycle_deck_wet.csv) hold one row per requested
-point at full float64 precision. A failed row has blank outputs (`NaN` in pandas),
-so the counts above are `df.groupby(['mode', 'MN']).converged.sum()`. The columns
+point at full float64 precision. A failed row has blank outputs (`NaN` in `Deck`,
+with `deck.to_dataframe()` if `f404[pandas]` is installed). The counts above are
+grouped by `('mode', 'MN')` over `deck.converged()` (or `df.groupby(['mode', 'MN']).converged.sum()` in pandas). The columns
 are `INPUT_COLUMNS` and `DECK_COLUMNS` (both in `sweep_utils.py`), then `failure`.
 
 ## Where the failures are

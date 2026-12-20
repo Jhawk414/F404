@@ -45,7 +45,7 @@ from f404 import DesignInputs, Engine, design, run_point, sweep
 
 eng = design(DesignInputs(fn_target=11_000, hpc_PR=7.0))   # Engine, at SLS max AB
 row = run_point(eng, mode='dry', alt=5000, mach=0.8, dts=-30, throttle=2700)  # dict
-deck = sweep(eng, mode='wet', mach=[0.001, 0.4], alt=0, dts=0)                  # DataFrame
+deck = sweep(eng, mode='wet', mach=[0.001, 0.4], alt=0, dts=0)                  # Deck (ADR-0009)
 ```
 
 1. **`DesignInputs`** (`config.py`): a flat, frozen Pydantic model. It is
@@ -67,7 +67,7 @@ deck = sweep(eng, mode='wet', mach=[0.001, 0.4], alt=0, dts=0)                  
    one deck row. A failed point is a row with `converged` False, not an
    exception. A converged point leaves `engine.prob` solved there.
 5. **`sweep(engine, *, mode, mach, alt, dts, throttle=None, out_dir=None,
-   verbose=False) -> DataFrame`** restores the anchor and sweeps one mode.
+   verbose=False) -> DataFrame`** *(returns `Deck` since [ADR-0009](0009-deck-container-and-optional-pandas.md))* restores the anchor and sweeps one mode.
    Axes are validated by `config.axis()`, as for the CLI and YAML. The default
    throttle runs down from the engine's own `mil_Tt4` or `max_Tt7` in four
    200 R steps. The sweep's first point is bridged from the anchor condition
