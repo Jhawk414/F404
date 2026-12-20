@@ -440,18 +440,18 @@ def test_a_short_dry_sweep_converges_and_returns_a_deck_frame(engine):
     assert deck['converged'].all(), "a nominal SLS sweep should fully converge"
     assert list(deck['dTs']) == [0., 10., 20.]
     assert list(deck['T4_cmd']) == [3100.] * 3
-    assert (deck['mode'] == 'dry').all() and (deck['T7_cmd'] == 0.).all()
-    assert deck[FAILURE_COLUMN].isna().all()
+    assert all(m == 'dry' for m in deck['mode']) and (deck['T7_cmd'] == 0.).all()
+    assert all(v is None for v in deck[FAILURE_COLUMN])
     # Every row carries the full schema, and the guards passed on each.
     assert list(deck.columns) == (INPUT_COLUMNS + list(extract_od_results(prob, mp.od_pt))
                                   + [FAILURE_COLUMN])
-    assert (deck['T4'] - 3100.).abs().max() <= _TARGET_TOL_DEGR
+    assert np.max(np.abs(deck['T4'] - 3100.)) <= _TARGET_TOL_DEGR
     # design() leaves OD at max AB; a dry sweep puts the AB out.
-    assert deck['Wf_ab'].abs().max() < 1e-9
-    assert (deck['T7'] - deck['Tt6']).abs().max() < 1e-3   # Newton tolerance, R
+    assert np.max(np.abs(deck['Wf_ab'])) < 1e-9
+    assert np.max(np.abs(deck['T7'] - deck['Tt6'])) < 1e-3   # Newton tolerance, R
     # A hotter day thins the air, so the sized engine swallows less of it.
-    assert deck['W'].is_monotonic_decreasing
-    assert deck['Fn'].is_monotonic_decreasing
+    assert np.all(np.diff(deck['W']) <= 0)
+    assert np.all(np.diff(deck['Fn']) <= 0)
 
 
 @pytest.mark.slow
