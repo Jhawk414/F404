@@ -17,8 +17,9 @@ DESIGN_BALANCE_BOUNDS = {
 }
 
 OD_BALANCE_BOUNDS = {
-    # Raised from 200 to 350 lbm/s (#38) so cold high-subsonic points (e.g.
-    # M0.95, SLS, dTs -50 R at ~230.6 lbm/s) clear the 1% saturation margin.
+    # 350 lbm/s leaves >50% headroom above the cold M0.95 peak (~230.4 dry,
+    # ~230.6 wet lbm/s; #38). saturated_balances() sizes its 1% band from the
+    # full width, giving guards at 25-28.25 and 346.75-350 lbm/s.
     'W':        (25.,   350.),
     'BPR':      (0.05,  4.0),
     'FAR_core': (1e-4,  0.06),

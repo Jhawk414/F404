@@ -318,11 +318,13 @@ def test_runner_uses_injected_bounds_over_module_globals():
 
 
 def test_bound_tolerance_is_a_fraction_of_the_bound_width():
-    # W spans 25-350 lbm/s, so the 1% band is 3.25 lbm/s wide: 346.0 is a
-    # legitimate high-flow solution, 347.5 is saturated.
+    # W spans 25-350 lbm/s, so the 1% band is 3.25 lbm/s wide on both ends:
+    # 28.5-346.0 is clean; 28.0 (floor) and 347.5 (ceiling) are saturated.
     width = OD_BALANCE_BOUNDS['W'][1] - OD_BALANCE_BOUNDS['W'][0]
     assert width * BOUND_TOL_FRAC == pytest.approx(3.25)
 
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 28.5}))._state_at_bounds() is None
+    assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 28.0}))._state_at_bounds() == 'balance.W'
     assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 346.0}))._state_at_bounds() is None
     assert runner(dict(CLEAN_STATE, **{f'{OD}.balance.W': 347.5}))._state_at_bounds() == 'balance.W'
 
