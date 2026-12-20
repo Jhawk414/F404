@@ -4,10 +4,11 @@ It is the yardstick for spikes and PR proof, so the matching rule, the
 convergence lists and the %/absolute switch are pinned here: a wrong join
 silently compares different operating points.
 """
-import pandas as pd
+import numpy as np
 import pytest
 
 from f404.compare_decks import compare_decks, format_report, read_deck
+from f404.deck import Deck
 
 P1 = ('dry', 0, 0, 0.001, 3100, 0)
 P2 = ('dry', 2500, 20, 0.001, 2900, 0)
@@ -21,11 +22,13 @@ def deck(**cols):
             'Fn': [11000., 9000.], 'T4': [3100.0000001, 2899.9999998],
             'FAR_ab': [0., 0.], 'failure': [None, None]}
     base.update(cols)
-    return pd.DataFrame(base)
+    return Deck.from_columns(base)
 
 
 def row(table, column):
-    return table.set_index('column').loc[column]
+    matches = [r for r in table if r['column'] == column]
+    assert len(matches) == 1
+    return matches[0]
 
 
 def test_identical_decks_differ_by_zero_everywhere():
@@ -73,14 +76,14 @@ def test_convergence_changes_are_listed_and_kept_out_of_the_values():
     assert points['converged only in base'] == back['converged only in new'] == [P2]
     assert neither['failed in both'] == [P2]
     # The failed row's blanks are a convergence change, not invalid values.
-    assert 'invalid' not in table['kind'].tolist()
+    assert 'invalid' not in list(table['kind'])
     report = format_report(table, neither, 2, 2)
     assert 'converged in both 1' in report and 'failed in both: 1' in report
 
 
 def test_a_full_envelope_deck_compares_both_modes_at_once():
     wet = deck(mode=['wet', 'wet'], T4_cmd=[3100., 3100.], T7_cmd=[3598.35, 3398.35])
-    both = pd.concat([deck(), wet], ignore_index=True)
+    both = Deck.concat([deck(), wet])
 
     table, points = compare_decks(both, both.assign(Fn=both['Fn'] * 1.01))
 
@@ -90,7 +93,7 @@ def test_a_full_envelope_deck_compares_both_modes_at_once():
 
 def test_a_deck_from_before_the_input_columns_matches_on_its_solved_temperatures():
     # Pre-#27 decks: converged rows only, keyed by the solved T4 (dry) / T7 (wet).
-    legacy = deck().drop(columns=['converged', 'T4_cmd', 'T7_cmd', 'failure'])
+    legacy = deck().drop(['converged', 'T4_cmd', 'T7_cmd', 'failure'])
     legacy_wet = legacy.assign(mode='wet', T4=[3100.0001, 3099.9999],
                                T7=[3598.3512, 3398.3488])
     new_wet = deck(mode=['wet', 'wet'], T4_cmd=[3100., 3100.],
@@ -114,7 +117,7 @@ def test_a_fractional_throttle_grid_keeps_its_points_distinct():
 def test_a_legacy_deck_matches_fractional_commands_on_its_solved_temperatures():
     frac = dict(alt=[0., 0.], dTs=[0., 0.], T4_cmd=[3099.5, 3100.5])
     legacy = deck(alt=[0., 0.], dTs=[0., 0.], T4=[3099.4999, 3100.500058]).drop(
-        columns=['converged', 'T4_cmd', 'T7_cmd', 'failure']).assign(T7=[1500., 1500.])
+        ['converged', 'T4_cmd', 'T7_cmd', 'failure']).assign(T7=[1500., 1500.])
 
     _, points = compare_decks(legacy, deck(**frac))
 
@@ -122,7 +125,7 @@ def test_a_legacy_deck_matches_fractional_commands_on_its_solved_temperatures():
 
 
 def test_a_legacy_deck_against_commands_closer_than_the_tolerance_is_an_error():
-    legacy = deck().drop(columns=['converged', 'T4_cmd', 'T7_cmd', 'failure']).assign(
+    legacy = deck().drop(['converged', 'T4_cmd', 'T7_cmd', 'failure']).assign(
         T7=[1500., 1400.])
     close = deck(alt=[0., 0.], dTs=[0., 0.], T4_cmd=[3100., 3100.3])
 
@@ -132,7 +135,7 @@ def test_a_legacy_deck_against_commands_closer_than_the_tolerance_is_an_error():
 
 def test_a_deck_without_a_mode_column_gets_it_from_the_augmentor_fuel():
     # Decks from before PR #34 had no mode column.
-    oldest = deck().drop(columns=['mode', 'converged', 'T4_cmd', 'T7_cmd', 'failure'])
+    oldest = deck().drop(['mode', 'converged', 'T4_cmd', 'T7_cmd', 'failure'])
     wet = deck(mode=['wet', 'wet'], T4_cmd=[3100., 3100.], T7_cmd=[3598.35, 3398.35])
     oldest_wet = oldest.assign(T4=[3100.0001, 3099.9999], T7=[3598.3512, 3398.3488],
                                FAR_ab=[0.03, 0.02])
@@ -148,7 +151,7 @@ def test_columns_filter_and_inputs_are_not_compared_by_default():
     chosen, _ = compare_decks(deck(), deck(), columns=['Fn'])
 
     assert set(every['column']) == {'Fn', 'T4', 'FAR_ab'}
-    assert chosen['column'].tolist() == ['Fn']
+    assert list(chosen['column']) == ['Fn']
 
 
 @pytest.mark.parametrize('columns, side', [(['FN'], 'BASE'), (['Fn', 'nope'], 'BASE')])
@@ -166,11 +169,11 @@ def test_requesting_an_input_column_is_an_error_not_an_empty_table(column):
 
 def test_a_requested_column_missing_from_new_is_an_error():
     with pytest.raises(ValueError, match=r"NEW deck has no numeric column \['Fn'\]"):
-        compare_decks(deck(), deck().drop(columns='Fn'), columns=['Fn'])
+        compare_decks(deck(), deck().drop('Fn'), columns=['Fn'])
 
 
 def test_report_lists_unmatched_points_and_can_hide_unchanged_columns():
-    table, points = compare_decks(deck(), deck(Fn=[11110., 9000.]).iloc[:1])
+    table, points = compare_decks(deck(), deck(Fn=[11110., 9000.])[:1])
 
     text = format_report(table, points, 2, 1, changed_only=True)
 
@@ -205,9 +208,10 @@ def test_row_order_does_not_change_the_result():
     new = deck(Fn=[11110., 9000.])
 
     forward, _ = compare_decks(deck(), new)
-    reversed_, _ = compare_decks(deck(), new.iloc[::-1])
+    reversed_, _ = compare_decks(deck(), new[::-1])
 
-    pd.testing.assert_frame_equal(forward, reversed_)
+    assert forward.columns == reversed_.columns
+    assert forward.to_dicts() == reversed_.to_dicts()
 
 
 def test_two_rows_on_one_key_are_rejected():
@@ -222,19 +226,19 @@ def test_a_change_where_the_base_is_zero_is_reported_beside_the_percent_row():
     # used to drop out of the % row, and --changed-only hid the column.
     table, _ = compare_decks(deck(ab_dPqP=[0., 0.054]), deck(ab_dPqP=[0.02, 0.054]))
 
-    rows = table[table['column'] == 'ab_dPqP'].set_index('kind')
-    assert rows.loc['%', 'max_abs'] == 0
-    assert rows.loc['abs', 'max_abs'] == pytest.approx(0.02)
-    assert rows.loc['abs', 'worst'] == P1
+    rows = {r['kind']: r for r in table if r['column'] == 'ab_dPqP'}
+    assert rows['%']['max_abs'] == 0
+    assert rows['abs']['max_abs'] == pytest.approx(0.02)
+    assert rows['abs']['worst'] == P1
 
 
 def test_a_blank_result_is_reported_not_read_as_unchanged():
     table, _ = compare_decks(deck(), deck(Fn=[11000., float('nan')]))
 
-    rows = table[table['column'] == 'Fn'].set_index('kind')
-    assert rows.loc['%', 'max_abs'] == 0          # the finite point
-    assert rows.loc['invalid', 'max_abs'] == 1
-    assert rows.loc['invalid', 'worst'] == P2
+    rows = {r['kind']: r for r in table if r['column'] == 'Fn'}
+    assert rows['%']['max_abs'] == 0          # the finite point
+    assert rows['invalid']['max_abs'] == 1
+    assert rows['invalid']['worst'] == P2
     report = format_report(table, compare_decks(deck(), deck())[1], 2, 2,
                            changed_only=True)
     assert '| Fn (invalid) |' in report
@@ -244,10 +248,10 @@ def test_pla_decks_key_on_pla_including_detent_and_recalibrated_schedules():
     # 87 deg (MIL) and 90 deg (AB gate detent) share ('dry', 3100, 0) commands
     # and stay distinct via PLA; recalibrating T4_cmd at 60 deg still matches
     # the row and reports the T4_cmd shift as a compared column.
-    base = pd.concat([
+    base = Deck.concat([
         deck(alt=[0., 0.], dTs=[0., 0.], T4_cmd=[3100., 3100.], PLA=[87.0, 90.0]),
-        deck(alt=[0., 0.], dTs=[0., 0.], T4_cmd=[2810.7, 2500.], PLA=[60.0, 31.0]).iloc[:1],
-    ], ignore_index=True)
+        deck(alt=[0., 0.], dTs=[0., 0.], T4_cmd=[2810.7, 2500.], PLA=[60.0, 31.0])[:1],
+    ])
     new = base.assign(T4_cmd=[3100., 3100., 2850.0], Fn=[11000., 11000., 8500.])
     table, points = compare_decks(base, new)
     assert not any(points.values())

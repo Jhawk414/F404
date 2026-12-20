@@ -9,7 +9,7 @@ import importlib.metadata
 from types import SimpleNamespace
 
 import openmdao.api as om
-import pandas as pd
+from f404.deck import Deck
 import pytest
 import yaml
 
@@ -462,12 +462,12 @@ def test_usage_errors_stay_plain_argparse_text(capsys):
 # ── compare ───────────────────────────────────────────────────────────────────
 
 def test_compare_prints_the_markdown_report(tmp_path, capsys):
-    base = pd.DataFrame({'mode': ['dry'], 'converged': [True], 'alt': [0.],
-                         'dTs': [0.], 'MN': [0.001], 'T4_cmd': [3100.], 'T7_cmd': [0.],
-                         'Fn': [11000.]})
+    base = Deck.from_columns({'mode': ['dry'], 'converged': [True], 'alt': [0.],
+                              'dTs': [0.], 'MN': [0.001], 'T4_cmd': [3100.], 'T7_cmd': [0.],
+                              'Fn': [11000.]})
     new = base.assign(Fn=[11011.])
-    base.to_csv(tmp_path / 'a.csv', index=False)
-    new.to_csv(tmp_path / 'b.csv', index=False)
+    base.to_csv(tmp_path / 'a.csv')
+    new.to_csv(tmp_path / 'b.csv')
 
     status = cli.main(['compare', str(tmp_path / 'a.csv'), str(tmp_path / 'b.csv'),
                        '--changed-only'])
@@ -484,11 +484,11 @@ def test_compare_rejects_a_missing_deck(capsys, tmp_path):
 
 
 def test_compare_exits_1_when_a_deck_has_a_blank_value(tmp_path, capsys):
-    base = pd.DataFrame({'mode': ['dry'], 'converged': [True], 'alt': [0.],
-                         'dTs': [0.], 'MN': [0.001], 'T4_cmd': [3100.], 'T7_cmd': [0.],
-                         'Fn': [11000.]})
-    base.to_csv(tmp_path / 'a.csv', index=False)
-    base.assign(Fn=[None]).to_csv(tmp_path / 'b.csv', index=False)
+    base = Deck.from_columns({'mode': ['dry'], 'converged': [True], 'alt': [0.],
+                              'dTs': [0.], 'MN': [0.001], 'T4_cmd': [3100.], 'T7_cmd': [0.],
+                              'Fn': [11000.]})
+    base.to_csv(tmp_path / 'a.csv')
+    base.assign(Fn=[None]).to_csv(tmp_path / 'b.csv')
 
     status = cli.main(['compare', str(tmp_path / 'a.csv'), str(tmp_path / 'b.csv')])
 
@@ -652,13 +652,14 @@ def test_yaml_sweep_and_cli_sweep_produce_identical_decks(engine, monkeypatch, t
     assert cli.main(['sweep', '--mode', 'dry', '--mach', '0', '--alt', '0',
                      '--dts', '0', '--throttle', '3100', '--out', str(cli_out)]) == 0
 
-    expected = pd.read_csv(cli_out / 'cycle_deck_dry.csv', float_precision='round_trip')
-    actual = pd.read_csv(yaml_out / 'cycle_deck_dry.csv', float_precision='round_trip')
+    expected = Deck.read_csv(cli_out / 'cycle_deck_dry.csv')
+    actual = Deck.read_csv(yaml_out / 'cycle_deck_dry.csv')
     assert len(expected) == 1
-    assert expected['alt'].iloc[0] == 0 and expected['dTs'].iloc[0] == 0
-    assert expected['MN'].iloc[0] == 0.001   # Mach 0 is flown as static
-    assert expected['T4'].iloc[0] == pytest.approx(3100.0, abs=0.01)
-    pd.testing.assert_frame_equal(actual, expected)
+    assert expected['alt'][0] == 0 and expected['dTs'][0] == 0
+    assert expected['MN'][0] == 0.001   # Mach 0 is flown as static
+    assert expected['T4'][0] == pytest.approx(3100.0, abs=0.01)
+    assert actual.columns == expected.columns
+    assert actual.to_dicts() == expected.to_dicts()
 
 
 @pytest.mark.parametrize('first,second', [('dry', 'wet'), ('wet', 'dry')])
@@ -748,7 +749,7 @@ def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_pa
                 rows.append({'mode': mode, 'converged': True, 'alt': pt['alt'],
                              'dTs': pt['dTs'], 'MN': pt['MN'],
                              'T4_cmd': tt4, 'T7_cmd': tt7, 'Fn': 11000.})
-            return pd.DataFrame(rows)
+            return Deck.from_rows(rows)
 
     monkeypatch.setattr(sfe, 'SweepRunner', FakeRunner)
     monkeypatch.setattr(sfe, 'configure_runtime', lambda: None)
