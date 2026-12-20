@@ -531,8 +531,12 @@ class SweepRunner:
             prev_pt = pt_cond
 
         input_cols = PLA_INPUT_COLUMNS if self._pla_column else INPUT_COLUMNS
-        deck = Deck.from_rows(results,
-                              columns=input_cols + list(DECK_COLUMNS) + [FAILURE_COLUMN])
+        float_cols = set(DECK_COLUMNS) | {'alt', 'dTs', 'MN', 'T4_cmd', 'T7_cmd', 'PLA'}
+        deck = Deck.from_rows(
+            results,
+            columns=input_cols + list(DECK_COLUMNS) + [FAILURE_COLUMN],
+            float_columns=float_cols,
+        )
         log.info("Sweep complete: %d / %d points converged",
                  int(np.sum(deck['converged'])), len(deck))
         return deck

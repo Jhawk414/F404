@@ -11,13 +11,18 @@ from pathlib import Path
 import numpy as np
 
 
-def _pack_column(values):
-    """Store a column as a bool/float64 ndarray when uniform, else a list."""
+def _pack_column(values, *, force_float=False):
+    """Store a column as a bool/float64 ndarray when uniform, else a tuple."""
+    if force_float:
+        return np.array(
+            [math.nan if v is None else float(v) for v in values],
+            dtype=np.float64,
+        )
     if not values:
         return np.array([], dtype=np.float64)
     non_null = [v for v in values if v is not None]
     if not non_null:
-        return list(values)
+        return tuple(values)
     if all(isinstance(v, (bool, np.bool_)) for v in values):
         return np.asarray(values, dtype=bool)
     if all(isinstance(v, (int, float, np.integer, np.floating))
@@ -26,7 +31,7 @@ def _pack_column(values):
             [math.nan if v is None else float(v) for v in values],
             dtype=np.float64,
         )
-    return list(values)
+    return tuple(values)
 
 
 def _parse_csv_column(raw):
@@ -35,13 +40,13 @@ def _parse_csv_column(raw):
         return np.array([], dtype=np.float64)
     non_empty = [c for c in raw if c != '']
     if not non_empty:
-        return [None] * len(raw)
+        return tuple(None for _ in raw)
     if len(non_empty) == len(raw) and all(c in ('True', 'False') for c in raw):
         return np.array([c == 'True' for c in raw], dtype=bool)
     try:
         vals = [math.nan if c == '' else float(c) for c in raw]
     except ValueError:
-        return [None if c == '' else c for c in raw]
+        return tuple(None if c == '' else c for c in raw)
     return np.array(vals, dtype=np.float64)
 
 
@@ -71,8 +76,19 @@ def _cell_value(col, idx):
     return val
 
 
+def _freeze_column(col):
+    """Return an immutable column representation (read-only ndarray or tuple)."""
+    if isinstance(col, np.ndarray):
+        if col.flags.writeable:
+            arr = np.array(col, copy=True)
+            arr.setflags(write=False)
+            return arr
+        return col
+    return tuple(col)
+
+
 class Deck:
-    """Column-oriented table backing ``sweep()`` and ``compare_decks()``."""
+    """Immutable column-oriented table backing ``sweep()`` and ``compare_decks()``."""
 
     def __init__(self, columns, data):
         cols = tuple(columns)
@@ -85,7 +101,7 @@ class Deck:
         if len(lengths) != 1:
             raise ValueError("all Deck columns must have the same length")
         self._columns = cols
-        self._data = {c: data[c] for c in cols}
+        self._data = {c: _freeze_column(data[c]) for c in cols}
         self._nrows = next(iter(lengths))
 
     @property
@@ -138,7 +154,7 @@ class Deck:
         data = {}
         for c in self._columns:
             col = self._data[c]
-            data[c] = col[indices] if isinstance(col, np.ndarray) else [col[int(i)] for i in indices]
+            data[c] = col[indices] if isinstance(col, np.ndarray) else tuple(col[int(i)] for i in indices)
         return Deck(self._columns, data)
 
     def converged(self):
@@ -179,14 +195,22 @@ class Deck:
         return isinstance(col, np.ndarray) and np.issubdtype(col.dtype, np.number)
 
     @classmethod
-    def from_rows(cls, rows, columns=None):
-        """Build a Deck from an iterable of row dicts."""
+    def from_rows(cls, rows, columns=None, *, float_columns=()):
+        """Build a Deck from an iterable of row dicts.
+
+        Columns listed in ``float_columns`` are always packed as ``float64``
+        arrays (with ``None`` stored as ``NaN``), even when every row is blank.
+        """
         rows = list(rows)
         if columns is None:
             cols = list(dict.fromkeys(k for r in rows for k in r))
         else:
             cols = list(columns)
-        data = {c: _pack_column([r.get(c) for r in rows]) for c in cols}
+        float_cols = frozenset(float_columns)
+        data = {
+            c: _pack_column([r.get(c) for r in rows], force_float=(c in float_cols))
+            for c in cols
+        }
         return cls(cols, data)
 
     @classmethod
@@ -239,8 +263,14 @@ class Deck:
             if header is None:
                 return cls((), {})
             rows = list(reader)
+        width = len(header)
+        for idx, row in enumerate(rows, start=2):
+            if len(row) != width:
+                raise ValueError(
+                    f"CSV row {idx} has {len(row)} fields, expected {width}"
+                )
         data = {
-            col: _parse_csv_column([row[j] if j < len(row) else '' for row in rows])
+            col: _parse_csv_column([row[j] for row in rows])
             for j, col in enumerate(header)
         }
         return cls(header, data)
