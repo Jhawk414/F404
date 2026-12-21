@@ -132,7 +132,7 @@ def extract_columns(prob: om.Problem, pt: str, columns: Mapping[str, ColumnSpec]
     row: dict[str, float] = {}
     for name, spec in columns.items():
         if callable(spec):
-            row[name] = float(spec(prob, pt))
+            row[name] = _scalar(spec(prob, pt))
         else:
             path, units = spec
             row[name] = _scalar(prob.get_val(f'{pt}.{path}', units=units))

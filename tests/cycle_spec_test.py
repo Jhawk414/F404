@@ -514,6 +514,14 @@ def test_f404_design_columns_extract_cleanly(engine):
     )
 
 
+def test_extract_columns_accepts_length_one_array_from_callable():
+    from f404.cycle_spec import extract_columns
+
+    row = extract_columns(None, 'OD', {'Fn': lambda _prob, _pt: np.array([1234.5])})
+    assert isinstance(row['Fn'], float)
+    assert row['Fn'] == 1234.5
+
+
 # ── Slow multi-topology integration proofs ────────────────────────────────────
 
 
