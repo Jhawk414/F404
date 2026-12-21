@@ -174,8 +174,8 @@ def _apply_design_inputs(prob, inputs, design_bounds=DESIGN_BALANCE_BOUNDS):
     for field, (path, units) in DESIGN_INPUT_PATHS.items():
         prob.set_val(path, getattr(inputs, field), units=units)
 
-    prob['DESIGN.fc.balance.Pt']    = 5.3
-    prob['DESIGN.fc.balance.Tt']    = 450.
+    prob['DESIGN.fc.balance.Pt']    = 14.7  # SLS initial guess (matches _apply_od_inputs)
+    prob['DESIGN.fc.balance.Tt']    = 519.
     prob['DESIGN.balance.W']        = _seed_w(
         _DSN_W_GUESS, inputs.fn_target, design_bounds['W'], interior_margin=True
     )
