@@ -9,7 +9,6 @@ The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)
 """
 from importlib.metadata import PackageNotFoundError, version
 
-from f404 import studio
 from f404.config import DesignInputs, PlaSchedule
 from f404.cycle_spec import (
     CORE_DECK_COLUMNS,
@@ -33,6 +32,14 @@ except PackageNotFoundError:
     # Running directly from a source checkout (via pytest pythonpath) without
     # an installed distribution.
     __version__ = '0.0.0.dev0'
+
+
+def __getattr__(name):
+    if name == 'studio':
+        import importlib
+        return importlib.import_module('f404.studio')
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck', 'DesignConvergenceError',

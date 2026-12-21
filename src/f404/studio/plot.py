@@ -17,12 +17,15 @@ def _require_matplotlib():
 
 def plot(deck, x, y, *, by=None, ax=None, save_path=None,
          title=None, xlabel=None, ylabel=None):
-    """Line plot of ``y`` vs ``x`` over converged rows of ``deck``."""
+    """Line plot of ``y`` vs ``x`` over converged rows of ``deck``.
+
+    When creating a figure internally, callers running batch plots should call
+    ``plt.close(ax.figure)`` when done.
+    """
     plt = _require_matplotlib()
     conv = deck.converged()
-    created_fig = None
     if ax is None:
-        created_fig, ax = plt.subplots(figsize=(7, 4.5))
+        _, ax = plt.subplots(figsize=(7, 4.5))
 
     x_vals = np.asarray(conv[x], dtype=np.float64)
     y_vals = np.asarray(conv[y], dtype=np.float64)
@@ -54,7 +57,11 @@ def plot(deck, x, y, *, by=None, ax=None, save_path=None,
 
 def carpet_plot(deck, x_var, y_var, z_metric, *, point='DESIGN', ax=None,
                 save_path=None, title=None, xlabel=None, ylabel=None, zlabel=None):
-    """Filled contour plot of ``z_metric`` over a 2D grid of ``(x_var, y_var)``."""
+    """Filled contour plot of ``z_metric`` over a 2D grid of ``(x_var, y_var)``.
+
+    When creating a figure internally, callers running batch plots should call
+    ``plt.close(ax.figure)`` when done.
+    """
     plt = _require_matplotlib()
     conv = deck.converged()
     if point is not None and 'point' in conv:

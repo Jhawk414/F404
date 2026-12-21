@@ -9,10 +9,10 @@ import pickle
 
 import yaml
 
-from f404.cycle_spec import CycleSpec, validate_cycle_spec
+from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
 from f404.engine_model import _scalar
-from f404.problems import F404_CYCLE
+from f404.problems import F404_CYCLE, _validate_cycle_args
 from f404.studio.session import ProblemSession
 from f404.sweep_utils import DIAGNOSTIC_COLUMNS, FAILURE_COLUMN
 
@@ -41,14 +41,16 @@ def specific_thrust(prob, pt):
 
 
 def thermal_efficiency(prob, pt, lhv=18400.0):
-    """Overall jet thermal efficiency at point ``pt``.
+    """Overall jet thermal efficiency at point ``pt`` for the F404 (``mixed_nozz``).
 
-    Computes nozzle kinetic-energy rate gain over fuel chemical power:
+    Computes nozzle exit kinetic-energy rate minus inlet ram kinetic-energy
+    rate over fuel chemical power:
 
-    ``eta_th = (0.5 * W9 * (V9^2 - V0^2)) / (gc * J * Wf * LHV)``
+    ``eta_th = (0.5 * (W9 * V9^2 - W0 * V0^2)) / (gc * J * Wf * LHV)``
 
     At static conditions (``V0 ~= 0``) this stays well-defined, unlike
-    propulsive power ``Fn * V0``.
+    propulsive power ``Fn * V0``. Uses the F404's ``mixed_nozz`` station name;
+    other topologies should supply their own derived callable.
     """
     wf = _scalar(prob.get_val(f'{pt}.burner.Wfuel', units='lbm/s'))
     try:
@@ -59,19 +61,17 @@ def thermal_efficiency(prob, pt, lhv=18400.0):
         return float('nan')
 
     v0 = _scalar(prob.get_val(f'{pt}.fc.Fl_O:stat:V', units='ft/s'))
-    nozz = 'mixed_nozz'
+    w0 = _scalar(prob.get_val(f'{pt}.inlet.Fl_O:stat:W', units='lbm/s'))
     try:
-        v9 = _scalar(prob.get_val(f'{pt}.{nozz}.Fl_O:stat:V', units='ft/s'))
-        w9 = _scalar(prob.get_val(f'{pt}.{nozz}.Fl_O:stat:W', units='lbm/s'))
+        v9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:V', units='ft/s'))
+        w9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:W', units='lbm/s'))
     except KeyError:
         return float('nan')
-    ke_rate = 0.5 * w9 * (v9 * v9 - v0 * v0) / (_GC_LBM_FT * _J_FT_LBF)
+    ke_rate = 0.5 * (w9 * v9 * v9 - w0 * v0 * v0) / (_GC_LBM_FT * _J_FT_LBF)
     return float(ke_rate / (wf * lhv))
 
 
 def _init_worker(base_inputs, schedules, cycle):
-    for var in _WORKER_THREAD_ENV:
-        os.environ[var] = '1'
     global _WORKER_SESSION
     _WORKER_SESSION = ProblemSession(base_inputs, schedules=schedules, cycle=cycle)
 
@@ -169,20 +169,11 @@ class DesignStudy:
     def __init__(self, base=None, *, vary=None, cases=None, od_points=None,
                  cycle: CycleSpec = F404_CYCLE, schedules=None,
                  derived=None, diagnostics=False):
-        validate_cycle_spec(cycle)
         if vary is not None and cases is not None:
             raise ValueError("pass at most one of vary or cases")
 
         self.cycle = cycle
-        raw_base = cycle.inputs_model() if base is None else base
-        self.base = cycle.inputs_model.model_validate(raw_base)
-        if cycle.schedules_model is None:
-            if schedules is not None:
-                raise ValueError(f"cycle {cycle.name!r} does not accept schedules")
-            self.schedules = None
-        else:
-            raw_sched = cycle.schedules_model() if schedules is None else schedules
-            self.schedules = cycle.schedules_model.model_validate(raw_sched)
+        self.base, self.schedules = _validate_cycle_args(cycle, base, schedules)
 
         self.od_points = tuple(_validate_od_point(p) for p in (od_points or ()))
         self.derived = dict(derived or {})
@@ -278,15 +269,28 @@ class DesignStudy:
                     derived=drv, diagnostics=diag,
                 ))
         else:
-            ctx = multiprocessing.get_context('spawn')
-            with ProcessPoolExecutor(
-                max_workers=workers,
-                mp_context=ctx,
-                initializer=_init_worker,
-                initargs=(self.base, self.schedules, self.cycle),
-            ) as pool:
-                for case_rows in pool.map(_run_worker_case, payloads):
-                    all_rows.extend(case_rows)
+            # Set single-threaded BLAS/OpenMP in the parent environment before
+            # spawning children so they inherit the caps before NumPy/OpenMDAO
+            # load inside each worker process.
+            prev_env = {var: os.environ.get(var) for var in _WORKER_THREAD_ENV}
+            try:
+                for var in _WORKER_THREAD_ENV:
+                    os.environ[var] = '1'
+                ctx = multiprocessing.get_context('spawn')
+                with ProcessPoolExecutor(
+                    max_workers=workers,
+                    mp_context=ctx,
+                    initializer=_init_worker,
+                    initargs=(self.base, self.schedules, self.cycle),
+                ) as pool:
+                    for case_rows in pool.map(_run_worker_case, payloads):
+                        all_rows.extend(case_rows)
+            finally:
+                for var, old in prev_env.items():
+                    if old is None:
+                        os.environ.pop(var, None)
+                    else:
+                        os.environ[var] = old
 
         in_cols = [f'in_{k}' for k in self._varied_keys]
         out_cols = list(dict.fromkeys([
