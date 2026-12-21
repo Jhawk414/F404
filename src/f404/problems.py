@@ -485,9 +485,20 @@ class Engine:
         return self.cycle.home(self.inputs, mode, self.schedules)
 
 
+def _subsystem_outputs(prob, name):
+    """A subsystem's full output vector as a mutable view."""
+    return prob.model._get_subsystem(name)._outputs.asarray()
+
+
+def _subsystem_ps_resids(prob, name):
+    """A subsystem's static-pressure solvers (which cache ``_ps_guess_cache``)."""
+    sub = prob.model._get_subsystem(name)
+    return list(sub.system_iter(recurse=True, typ=PsResid))
+
+
 def _od_outputs(prob):
     """The OD point's full output vector: every implicit Newton state, as a view."""
-    return prob.model._get_subsystem(prob.model.od_pt)._outputs.asarray()
+    return _subsystem_outputs(prob, prob.model.od_pt)
 
 
 def _ps_resids(prob):
@@ -497,8 +508,7 @@ def _ps_resids(prob):
     when a new guess differs from it, so that cache steers the next solve
     from outside the model's vectors (#59).
     """
-    od = prob.model._get_subsystem(prob.model.od_pt)
-    return list(od.system_iter(recurse=True, typ=PsResid))
+    return _subsystem_ps_resids(prob, prob.model.od_pt)
 
 
 def _validate_cycle_args(cycle, inputs, schedules):
@@ -549,9 +559,49 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         print("=" * 60)
         print("Running DESIGN (dry mil) + OD at SLS mil...")
         print("=" * 60)
+    if prob.model._get_subsystem('DESIGN')._outputs is None:
+        prob.final_setup()
+    dsn_init = _subsystem_outputs(prob, 'DESIGN').copy()
+    od_init = _subsystem_outputs(prob, od).copy()
+    dsn_ps_init = tuple(np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, 'DESIGN'))
+    od_ps_init = tuple(np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, od))
     try:
         prob.run_model()
-    except (om.AnalysisError, RuntimeError) as exc:
+    except om.AnalysisError as first_exc:
+        # Retry with Armijo backtracking (matching prepare_anchor and SweepRunner)
+        # when an undamped initial Newton step overshoots into NaN/non-convergence.
+        dsn_ls = getattr(prob.model._get_subsystem('DESIGN').nonlinear_solver, 'linesearch', None)
+        od_ls = getattr(prob.model._get_subsystem(od).nonlinear_solver, 'linesearch', None)
+        msg = str(first_exc)
+        if (
+            ('inf' in msg or 'NaN' in msg)
+            and dsn_ls is not None
+            and 'maxiter' in dsn_ls.options
+            and dsn_ls.options['maxiter'] == 0
+        ):
+            _subsystem_outputs(prob, 'DESIGN')[:] = dsn_init
+            _subsystem_outputs(prob, od)[:] = od_init
+            for comp, cache in zip(_subsystem_ps_resids(prob, 'DESIGN'), dsn_ps_init):
+                comp._ps_guess_cache = np.copy(cache)
+            for comp, cache in zip(_subsystem_ps_resids(prob, od), od_ps_init):
+                comp._ps_guess_cache = np.copy(cache)
+            dsn_ls.options['maxiter'] = 5
+            od_ls_prev = od_ls.options['maxiter'] if (od_ls is not None and 'maxiter' in od_ls.options) else None
+            if od_ls_prev is not None:
+                od_ls.options['maxiter'] = 5
+            try:
+                prob.run_model()
+            except (om.AnalysisError, RuntimeError) as exc:
+                _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
+                raise
+            finally:
+                dsn_ls.options['maxiter'] = 0
+                if od_ls_prev is not None:
+                    od_ls.options['maxiter'] = od_ls_prev
+        else:
+            _check_design_feasibility(prob, inputs, cause=first_exc, design_bounds=design_bounds)
+            raise
+    except RuntimeError as exc:
         _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
         raise
     _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
