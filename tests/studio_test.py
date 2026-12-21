@@ -1,0 +1,447 @@
+"""Tests for ``f404.studio`` (ADR-0011, #46)."""
+import importlib.util
+from pathlib import Path
+from types import MappingProxyType
+
+import numpy as np
+import openmdao.api as om
+import pycycle.api as pyc
+import pytest
+import yaml
+from pydantic import PositiveFloat
+
+from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, studio
+from f404.config import Efficiency, PressureRatio, StrictModel
+from f404.engine_model import _scalar
+from f404.studio.sensitivities import _guarded_elasticity, _pla_derivatives_wrt_targets
+from f404.sweep_utils import DIAGNOSTIC_COLUMNS, STATIC_MN, SweepRunner
+
+
+def _load_turbojet_cycle():
+    path = Path(__file__).resolve().parents[1] / 'example_cycles' / 'simple_turbojet.py'
+    spec = importlib.util.spec_from_file_location('_studio_example_tj', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Turbojet
+
+
+def _make_turbojet_spec():
+    Turbojet = _load_turbojet_cycle()
+
+    class TJInputs(StrictModel):
+        fn_target: PositiveFloat = 11800.0
+        t4_target: PositiveFloat = 2370.0
+        comp_PR: PressureRatio = 13.5
+        comp_eff: Efficiency = 0.83
+        turb_eff: Efficiency = 0.86
+        Nmech: PositiveFloat = 8070.0
+
+    class SingleODTJ(pyc.MPCycle):
+        od_pt = 'OD'
+
+        def setup(self):
+            self.pyc_add_pnt('DESIGN', Turbojet())
+            self.set_input_defaults('DESIGN.Nmech', 8070.0, units='rpm')
+            self.set_input_defaults('DESIGN.inlet.MN', 0.60)
+            self.set_input_defaults('DESIGN.comp.MN', 0.020)
+            self.set_input_defaults('DESIGN.burner.MN', 0.020)
+            self.set_input_defaults('DESIGN.turb.MN', 0.4)
+            self.pyc_add_cycle_param('burner.dPqP', 0.03)
+            self.pyc_add_cycle_param('nozz.Cv', 0.99)
+            self.pyc_add_pnt(self.od_pt, Turbojet(design=False))
+            self.pyc_use_default_des_od_conns()
+            self.pyc_connect_des_od('nozz.Throat:stat:area', 'balance.rhs:W')
+            super().setup()
+
+    class TJSpec:
+        name = 'simple_turbojet'
+        inputs_model = TJInputs
+        schedules_model = None
+        modes = ('dry',)
+        supports_pla = False
+        design_input_paths = MappingProxyType({
+            'fn_target': ('DESIGN.balance.Fn_target', 'lbf'),
+            't4_target': ('DESIGN.balance.T4_target', 'degR'),
+            'comp_PR': ('DESIGN.comp.PR', None),
+            'comp_eff': ('DESIGN.comp.eff', None),
+            'turb_eff': ('DESIGN.turb.eff', None),
+            'Nmech': ('DESIGN.Nmech', 'rpm'),
+        })
+        od_columns = MappingProxyType({
+            'Fn': ('perf.Fn', 'lbf'),
+            'Fg': ('perf.Fg', 'lbf'),
+            'TSFC': ('perf.TSFC', None),
+            'W': ('balance.W', 'lbm/s'),
+            'OPR': ('perf.OPR', None),
+            'T4': ('burner.Fl_O:tot:T', 'degR'),
+        })
+        design_columns = od_columns
+        od_unchecked_lower = frozenset()
+
+        def design_bounds(self, inputs):
+            return {}
+
+        def od_bounds(self, inputs):
+            return {'Nmech': (500.0, None)}
+
+        def build_model(self, inputs, design_bounds, od_bounds):
+            return SingleODTJ()
+
+        def apply_design_inputs(self, prob, inputs, design_bounds):
+            prob.set_val('DESIGN.fc.alt', 0.0, units='ft')
+            prob.set_val('DESIGN.fc.MN', STATIC_MN)
+            for field, (path, units) in self.design_input_paths.items():
+                prob.set_val(path, getattr(inputs, field), units=units)
+            prob['DESIGN.balance.FAR'] = 0.0175506829934
+            prob['DESIGN.balance.W'] = 168.453135137
+            prob['DESIGN.balance.turb_PR'] = 4.46138725662
+            prob['DESIGN.fc.balance.Pt'] = 14.6955113159
+            prob['DESIGN.fc.balance.Tt'] = 518.665288153
+
+        def apply_od_inputs(self, prob, od_pt, inputs, od_bounds):
+            prob.set_val(f'{od_pt}.fc.alt', 0.0, units='ft')
+            prob.set_val(f'{od_pt}.fc.dTs', 0.0, units='degR')
+            prob.set_val(f'{od_pt}.fc.MN', STATIC_MN)
+            prob.set_val(f'{od_pt}.balance.Fn_target', inputs.fn_target, units='lbf')
+            prob[f'{od_pt}.balance.W'] = 166.073
+            prob[f'{od_pt}.balance.FAR'] = 0.01680
+            prob[f'{od_pt}.balance.Nmech'] = 8197.38
+            prob[f'{od_pt}.fc.balance.Pt'] = 14.6955
+            prob[f'{od_pt}.fc.balance.Tt'] = 518.665
+            prob[f'{od_pt}.turb.PR'] = 4.4614
+
+        def prepare_anchor(self, prob, od_pt, inputs, *, verbose=False):
+            return None
+
+        def home(self, inputs, mode, schedules=None):
+            return {'MN': STATIC_MN, 'alt': 0.0, 'dTs': 0.0, 'power': float(inputs.fn_target)}
+
+        def default_throttle(self, inputs, mode):
+            return [float(inputs.fn_target)]
+
+        def bridge_threshold(self, inputs, mode, schedules=None):
+            return {'alt': 5000.0, 'dTs': 30.0, 'power': 1500.0, 'MN': 0.25}
+
+        def input_columns(self, mode):
+            return ['mode', 'converged', 'alt', 'dTs', 'MN', 'Fn_cmd']
+
+        def power_axis_meta(self, mode):
+            return ('Fn', 'lbf')
+
+        def resolve_command(self, power, inputs, mode, schedules=None):
+            fn = float(power)
+            return ODCommand(
+                mode='dry',
+                writes=(('balance.Fn_target', fn, 'lbf'),),
+                targets=(('perf.Fn', fn, 'lbf', 10.0),),
+                row_fields={'Fn_cmd': fn},
+            )
+
+    return TJSpec()
+
+
+# ── Fast unit tests ───────────────────────────────────────────────────────────
+
+
+def test_design_study_validation_errors():
+    with pytest.raises(ValueError, match='at most one of vary or cases'):
+        studio.DesignStudy(vary={'hpc_PR': [6.0]}, cases=[{'hpc_PR': 6.0}])
+    with pytest.raises(ValueError, match='unknown study override key'):
+        studio.DesignStudy(vary={'not_a_real_field': [1.0]})
+    with pytest.raises(ValueError, match="exactly one of 'pla' or 'throttle'"):
+        studio.DesignStudy(od_points=[{'alt': 0, 'mach': 0, 'dts': 0}])
+    with pytest.raises(ValueError, match="cannot combine 'mode' with 'pla'"):
+        studio.DesignStudy(od_points=[{'alt': 0, 'mach': 0, 'dts': 0, 'mode': 'dry', 'pla': 87}])
+    with pytest.raises(ValueError, match='must be non-empty'):
+        studio.DesignStudy(cases=[])
+
+
+def test_design_study_rejects_unpicklable_derived_for_parallel():
+    study = studio.DesignStudy(
+        vary={'hpc_PR': [6.5]},
+        derived={'bad': lambda prob, pt: 1.0},
+    )
+    with pytest.raises(TypeError, match='picklable'):
+        study.run(workers=2)
+
+
+def test_guarded_elasticity_and_pla_chain_rule():
+    assert np.isnan(_guarded_elasticity(1.0, 10.0, 0.0))
+    assert np.isnan(_guarded_elasticity(1.0, 0.0, 10.0))
+    assert np.isnan(_guarded_elasticity(np.nan, 10.0, 10.0))
+    assert _guarded_elasticity(2.0, 3.0, 6.0) == pytest.approx(1.0)
+
+    sched = PlaSchedule()
+    assert _pla_derivatives_wrt_targets(sched, 31.0) == pytest.approx((0.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 87.0) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 90.0) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 92.5) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 130.0) == pytest.approx((1.0, 1.0))
+
+
+def test_sweep_runner_diagnostics_opt_in_captures_before_rollback():
+    class FakeRes:
+        def get_norm(self):
+            return 42.5
+
+    class FakeLS:
+        def __init__(self):
+            self.options = {'maxiter': 0}
+
+    class FakeNewton:
+        def __init__(self):
+            self.options = {'maxiter': 50}
+            self.linesearch = FakeLS()
+            self._iter_count = 7
+
+    class FakeOutputs:
+        def __init__(self):
+            self.vec = np.zeros(1)
+
+        def asarray(self):
+            return self.vec
+
+    class FakeSub:
+        def __init__(self):
+            self.nonlinear_solver = FakeNewton()
+            self._residuals = FakeRes()
+            self._outputs = FakeOutputs()
+
+    class FakeProb:
+        def __init__(self):
+            self.sub = FakeSub()
+            self.vals = {}
+            self.model = type('M', (), {'od_pt': 'OD', '_get_subsystem': lambda _s, _p: self.sub})()
+
+        def set_val(self, k, v, units=None):
+            self.vals[k] = v
+
+        def get_val(self, k, units=None):
+            return np.array([self.vals[k]])
+
+        def run_model(self):
+            raise om.AnalysisError('failed')
+
+    runner = SweepRunner(
+        FakeProb(), od_pt='OD',
+        command=lambda p: ODCommand(
+            mode='dry', writes=(('balance.Fn_target', p, 'lbf'),),
+            targets=(('perf.Fn', p, 'lbf', 10.0),),
+            row_fields={'Fn_cmd': p},
+        ),
+        bounds={},
+        od_columns={'Fn': ('perf.Fn', 'lbf'), 'Fg': ('perf.Fg', 'lbf'),
+                    'TSFC': ('perf.TSFC', None), 'W': ('balance.W', 'lbm/s'),
+                    'OPR': ('perf.OPR', None)},
+        input_columns=['mode', 'converged', 'alt', 'dTs', 'MN', 'Fn_cmd'],
+        verbose=False,
+        diagnostics=True,
+    )
+    dk = runner.run_sweep([{'MN': STATIC_MN, 'alt': 0.0, 'dTs': 0.0, 'power': 10000.0}])
+    for col in DIAGNOSTIC_COLUMNS:
+        assert col in dk
+    assert dk['newton_iters'][0] == 7
+    assert dk['final_residual'][0] == pytest.approx(42.5)
+    assert dk['bridge_failed'][0] == False  # noqa: E712
+
+
+def test_save_study_writes_csv_and_resolved_yaml(tmp_path):
+    study = studio.DesignStudy(vary={'hpc_PR': [6.0, 6.5]})
+    dk = Deck.from_rows(
+        [
+            {'case': 0, 'point': 'DESIGN', 'mode': 'design', 'converged': True,
+             'in_hpc_PR': 6.0, 'TSFC': 0.63, 'OPR': 24.6, 'failure': None},
+            {'case': 1, 'point': 'DESIGN', 'mode': 'design', 'converged': True,
+             'in_hpc_PR': 6.5, 'TSFC': 0.62, 'OPR': 26.65, 'failure': None},
+        ],
+    )
+    csv_path, yml_path = studio.save_study(study, dk, tmp_path / 'out')
+    reloaded = Deck.read_csv(csv_path)
+    assert len(reloaded) == 2
+    assert list(reloaded['in_hpc_PR']) == [6.0, 6.5]
+    meta = yaml.safe_load(yml_path.read_text(encoding='utf-8'))
+    assert meta['cycle'] == 'f404'
+    assert meta['cases'] == [{'hpc_PR': 6.0}, {'hpc_PR': 6.5}]
+
+
+def test_derived_metrics_on_solved_engine(engine):
+    st = studio.specific_thrust(engine.prob, 'DESIGN')
+    eta = studio.thermal_efficiency(engine.prob, 'DESIGN')
+    fn = _scalar(engine.prob.get_val('DESIGN.perf.Fn', units='lbf'))
+    w = _scalar(engine.prob.get_val('DESIGN.inlet.Fl_O:stat:W', units='lbm/s'))
+    assert st == pytest.approx(fn / w)
+    assert 0.1 < eta < 0.7
+
+
+def test_plot_and_carpet_plot_with_agg_backend(tmp_path):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    rows = []
+    idx = 0
+    for fpr in (3.5, 4.1, 4.7):
+        for hpr in (5.5, 6.5, 7.5):
+            rows.append({
+                'case': idx, 'point': 'DESIGN', 'mode': 'design', 'converged': True,
+                'in_fan_PR': fpr, 'in_hpc_PR': hpr, 'OPR': fpr * hpr,
+                'TSFC': 0.7 - 0.003 * fpr * hpr, 'failure': None,
+            })
+            idx += 1
+    dk = Deck.from_rows(rows)
+    ax1 = studio.plot(dk, x='OPR', y='TSFC', save_path=tmp_path / 'line.png')
+    ax2 = studio.carpet_plot(
+        dk, 'in_fan_PR', 'in_hpc_PR', 'TSFC', save_path=tmp_path / 'carpet.png',
+    )
+    assert (tmp_path / 'line.png').is_file()
+    assert (tmp_path / 'carpet.png').is_file()
+    plt.close(ax1.figure)
+    plt.close(ax2.figure)
+
+
+def test_plot_missing_matplotlib_raises_helpful_error(monkeypatch):
+    import sys
+
+    plot_mod = sys.modules['f404.studio.plot']
+
+    def _boom():
+        raise ImportError('matplotlib is an optional dependency; install it with `pip install "f404[plot]"`')
+
+    monkeypatch.setattr(plot_mod, '_require_matplotlib', _boom)
+    dk = Deck.from_rows([{'converged': True, 'x': 1.0, 'y': 2.0}])
+    with pytest.raises(ImportError, match=r'f404\[plot\]'):
+        studio.plot(dk, 'x', 'y')
+
+
+# ── Slow integration tests ────────────────────────────────────────────────────
+
+
+@pytest.mark.slow
+def test_design_study_worker_parity_and_in_prefix():
+    study = studio.DesignStudy(
+        base=DesignInputs(),
+        vary={'hpc_PR': [5.5, 6.5, 7.5]},
+        od_points=[
+            {'name': 'cruise', 'mode': 'dry', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 2900.0},
+        ],
+        derived={'spec_fn': studio.specific_thrust, 'eta_th': studio.thermal_efficiency},
+        diagnostics=True,
+    )
+    dk1 = study.run(workers=1)
+    dk4 = study.run(workers=4)
+
+    assert dk1.columns == dk4.columns
+    assert 'in_hpc_PR' in dk1 and 'hpc_PR' in dk1
+    assert len(dk1) == 6  # 3 cases x (DESIGN + cruise)
+    assert bool(np.all(dk1['converged']))
+    assert np.all(np.isfinite(dk1['spec_fn']))
+    assert np.all(np.isfinite(dk1['eta_th']))
+    for col in dk1.columns:
+        c1, c4 = dk1[col], dk4[col]
+        if isinstance(c1, np.ndarray) and np.issubdtype(c1.dtype, np.floating):
+            np.testing.assert_array_equal(c1, c4)
+        else:
+            assert list(c1) == list(c4)
+
+
+@pytest.mark.slow
+def test_design_study_infeasible_case_and_pla_validation_failure():
+    study = studio.DesignStudy(
+        cases=[
+            {'hpc_PR': 6.5},
+            {'hpc_PR': 6.5, 'idle_Tt4': 3200.0},   # above default mil_Tt4=3100 -> PLA validation fails
+            {'hpc_PR': 6.5, 'max_Tt7': 1000.0},   # below Tt6 -> MaxTt7TooLowError (sizing fails)
+        ],
+        od_points=[{'name': 'mil', 'alt': 0.0, 'mach': STATIC_MN, 'dts': 0.0, 'pla': 87.0}],
+    )
+    dk = study.run(workers=1)
+    # Case 0: DESIGN ok + mil ok; Case 1: DESIGN ok + mil failed (PLA); Case 2: DESIGN failed only
+    assert len(dk) == 5
+    case2 = dk[dk['case'] == 2]
+    assert len(case2) == 1
+    assert case2['point'][0] == 'DESIGN'
+    assert case2['converged'][0] == False  # noqa: E712
+    assert 'MaxTt7TooLowError' in case2['failure'][0]
+
+    case1_mil = dk[(dk['case'] == 1) & np.array([p == 'mil' for p in dk['point']])]
+    assert len(case1_mil) == 1
+    assert case1_mil['converged'][0] == False  # noqa: E712
+    assert 'ValueError' in case1_mil['failure'][0]
+
+
+@pytest.mark.slow
+def test_sensitivities_match_finite_differences_design_dry_and_wet():
+    eng = design()
+    points = [
+        'DESIGN',
+        {'name': 'dry_5k', 'mode': 'dry', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 2900.0},
+        {'name': 'wet_5k', 'mode': 'wet', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 3400.0},
+        {'name': 'pla_max_ab', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'pla': 130.0},
+    ]
+    wrt = ['hpc_PR', 'mil_Tt4', 'max_Tt7', 'bld3_cool3_frac_W']
+    of = ['Fn', 'TSFC', 'OPR', 'FAR_ab']
+    sens = studio.sensitivities(eng, wrt, of, points=points)
+    assert len(sens) == len(points) * len(wrt) * len(of)
+    assert bool(np.all(sens['converged']))
+
+    # Dry FAR_ab is 0 -> elasticity must be NaN rather than inf/div-by-zero.
+    dry_far_ab = sens[
+        np.array([p == 'dry_5k' and o == 'FAR_ab' for p, o in zip(sens['point'], sens['output'])])
+    ]
+    assert np.all(np.isnan(dry_far_ab['elasticity']))
+
+    # Fixed-throttle wet point does not depend on DesignInputs.max_Tt7.
+    wet_fixed_max = sens[np.array([
+        p == 'wet_5k' and x == 'max_Tt7' and o == 'Fn'
+        for p, x, o in zip(sens['point'], sens['input'], sens['output'])
+    ])][0]
+    assert wet_fixed_max['dydx'] == 0.0
+
+    # Verify analytic totals vs central FD on smooth variables at DESIGN, fixed-throttle wet, and fixed-PLA max AB.
+    base_in = DesignInputs()
+    checks = [
+        ('DESIGN', 'hpc_PR', 'TSFC'),
+        ('DESIGN', 'hpc_PR', 'OPR'),
+        ('DESIGN', 'bld3_cool3_frac_W', 'TSFC'),
+        ('wet_5k', 'mil_Tt4', 'Fn'),
+        ('pla_max_ab', 'max_Tt7', 'Fn'),
+        ('pla_max_ab', 'max_Tt7', 'TSFC'),
+    ]
+    for pt_label, x_name, y_name in checks:
+        row = sens[np.array([
+            p == pt_label and x == x_name and o == y_name
+            for p, x, o in zip(sens['point'], sens['input'], sens['output'])
+        ])][0]
+        x0 = getattr(base_in, x_name)
+        h = max(abs(x0), 1.0) * 1e-4
+        ep = design(base_in.model_copy(update={x_name: x0 + h}))
+        em = design(base_in.model_copy(update={x_name: x0 - h}))
+        if pt_label == 'DESIGN':
+            yp = _scalar(ep.prob['DESIGN.fan.PR'] * ep.prob['DESIGN.hpc.PR']) if y_name == 'OPR' else _scalar(ep.prob.get_val(f'DESIGN.perf.{y_name}'))
+            ym = _scalar(em.prob['DESIGN.fan.PR'] * em.prob['DESIGN.hpc.PR']) if y_name == 'OPR' else _scalar(em.prob.get_val(f'DESIGN.perf.{y_name}'))
+        elif pt_label == 'pla_max_ab':
+            from f404 import run_point
+            rp = run_point(ep, alt=5000.0, mach=0.8, dts=0.0, pla=130.0)
+            rm = run_point(em, alt=5000.0, mach=0.8, dts=0.0, pla=130.0)
+            yp, ym = rp[y_name], rm[y_name]
+        else:
+            from f404 import run_point
+            rp = run_point(ep, mode='wet', alt=5000.0, mach=0.8, dts=0.0, throttle=3400.0)
+            rm = run_point(em, mode='wet', alt=5000.0, mach=0.8, dts=0.0, throttle=3400.0)
+            yp, ym = rp[y_name], rm[y_name]
+        fd = (yp - ym) / (2.0 * h)
+        assert row['dydx'] == pytest.approx(fd, rel=1e-2, abs=1e-6), (pt_label, x_name, y_name, row['dydx'], fd)
+
+
+@pytest.mark.slow
+def test_design_study_runs_on_second_topology():
+    tj_spec = _make_turbojet_spec()
+    study = studio.DesignStudy(
+        vary={'comp_PR': [12.5, 13.5]},
+        cycle=tj_spec,
+        od_points=[{'name': 'part', 'alt': 0.0, 'mach': STATIC_MN, 'dts': 0.0, 'throttle': 10000.0}],
+    )
+    dk = study.run(workers=1)
+    assert len(dk) == 4
+    assert bool(np.all(dk['converged']))
+    assert 'in_comp_PR' in dk and 'OPR' in dk
