@@ -62,18 +62,19 @@ def _guarded_elasticity(dydx, x, y):
     return float(dydx * x / y)
 
 
-def _pla_derivatives_wrt_targets(schedules, pla):
-    """Linear chain-rule terms (dTt4_cmd/d_mil_Tt4, dTt7_cmd/d_max_Tt7) at fixed PLA."""
-    if pla <= schedules.mil_pla:
-        frac = (pla - schedules.idle_pla) / (schedules.mil_pla - schedules.idle_pla)
-        return frac, 0.0
-    if pla < schedules.min_ab_pla:
-        return 1.0, 0.0
-    frac = (pla - schedules.min_ab_pla) / (schedules.max_ab_pla - schedules.min_ab_pla)
-    return 1.0, frac
+def _pla_derivatives_wrt_targets(schedules, pla, inputs):
+    """Derive ``(dTt4_cmd/dmil_Tt4, dTt7_cmd/dmax_Tt7)`` directly from ``resolve()``."""
+    delta = 1.0
+    base_cmd = schedules.resolve(pla, inputs)
+    t4_cmd = schedules.resolve(pla, inputs.model_copy(update={'mil_Tt4': inputs.mil_Tt4 + delta}))
+    t7_cmd = schedules.resolve(pla, inputs.model_copy(update={'max_Tt7': inputs.max_Tt7 + delta}))
+    return (
+        float((t4_cmd.Tt4_cmd - base_cmd.Tt4_cmd) / delta),
+        float((t7_cmd.Tt7_cmd - base_cmd.Tt7_cmd) / delta),
+    )
 
 
-def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, schedules):
+def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, inputs, schedules):
     """Return ``[(abs_path, scale), ...]`` contributing to total derivative wrt ``in_name``."""
     is_design = point_spec == 'DESIGN'
     is_f404 = isinstance(cycle, F404CycleSpec)
@@ -82,7 +83,7 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, schedules):
         paths = [('DESIGN.balance.rhs:FAR_core', 1.0)]
         if not is_design:
             if 'pla' in point_spec and point_spec['pla'] is not None:
-                dt4, _ = _pla_derivatives_wrt_targets(schedules, float(point_spec['pla']))
+                dt4, _ = _pla_derivatives_wrt_targets(schedules, float(point_spec['pla']), inputs)
                 if dt4 != 0.0:
                     paths.append((f'{od_pt}.balance.rhs:FAR_core', dt4))
             elif point_spec.get('mode') == 'wet':
@@ -93,7 +94,7 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, schedules):
         if is_design:
             return []
         if 'pla' in point_spec and point_spec['pla'] is not None:
-            _, dt7 = _pla_derivatives_wrt_targets(schedules, float(point_spec['pla']))
+            _, dt7 = _pla_derivatives_wrt_targets(schedules, float(point_spec['pla']), inputs)
             return [(f'{od_pt}.aug_ctrl.Tt7_cmd', dt7)] if dt7 != 0.0 else []
         # At fixed-throttle OD points, throttle= holds Tt7_cmd directly;
         # changing DesignInputs.max_Tt7 does not move the solved point.
@@ -109,8 +110,8 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, schedules):
     return None  # schedule field or unknown; caller uses central FD
 
 
-def _fd_column(base_engine, in_name, output_specs, point_spec, pt_label, fd_step):
-    """Central finite-difference column for one input at one point."""
+def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step):
+    """Central finite-difference column for one input at one point, reusing ``session``."""
     cycle = base_engine.cycle
     in_fields = set(cycle.inputs_model.model_fields)
     sch_fields = (
@@ -134,8 +135,7 @@ def _fd_column(base_engine, in_name, output_specs, point_spec, pt_label, fd_step
             upd_sch = base_engine.schedules
             raw = {in_name: x_val}
 
-        sess = ProblemSession(upd_in, schedules=upd_sch, cycle=cycle)
-        eng = sess.solve_engine(upd_in, upd_sch, raw_overrides=raw)
+        eng = session.solve_engine(upd_in, upd_sch, raw_overrides=raw)
         if point_spec == 'DESIGN':
             pt_name = 'DESIGN'
         else:
@@ -179,6 +179,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     conv_flags = []
 
     od_pt = engine.prob.model.od_pt
+    fd_session = None
     for idx, pt_spec in enumerate(points):
         if pt_spec == 'DESIGN':
             pt_label = 'DESIGN'
@@ -213,6 +214,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
         # Determine analytic paths needed for compute_totals().
         of_paths = []
         opr_idx = []
+        const_zero_idx = []
         fd_out_idx = []
         for i, (out_name, (kind, spec)) in enumerate(zip(outputs, out_specs)):
             if kind == 'path':
@@ -220,6 +222,9 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
             elif out_name == 'OPR' and isinstance(cycle, F404CycleSpec):
                 opr_idx.append(i)
                 of_paths.extend([f'{pt_name}.fan.PR', f'{pt_name}.hpc.PR'])
+            elif (pt_name == 'DESIGN' and isinstance(cycle, F404CycleSpec)
+                  and out_name in ('FAR_ab', 'Wf_ab')):
+                const_zero_idx.append(i)
             else:
                 fd_out_idx.append(i)
         of_paths = list(dict.fromkeys(of_paths))
@@ -228,7 +233,9 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
         all_wrt_paths = []
         fd_in_idx = []
         for j, in_name in enumerate(inputs):
-            paths = _analytic_wrt_paths(cycle, pt_spec, od_pt, in_name, engine.schedules)
+            paths = _analytic_wrt_paths(
+                cycle, pt_spec, od_pt, in_name, engine.inputs, engine.schedules,
+            )
             if paths is None:
                 fd_in_idx.append(j)
             else:
@@ -258,15 +265,26 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
                         J_pt[i, j] = val
 
         # Fill FD entries for schedule inputs or non-OPR callable outputs.
+        if fd_in_idx or fd_out_idx:
+            if fd_session is None:
+                fd_session = ProblemSession(
+                    engine.inputs, schedules=engine.schedules, cycle=cycle,
+                )
         for j in fd_in_idx:
-            J_pt[:, j] = _fd_column(engine, inputs[j], out_specs, pt_spec, pt_label, fd_step)
+            J_pt[:, j] = _fd_column(
+                fd_session, engine, inputs[j], out_specs, pt_spec, fd_step,
+            )
         for j in range(len(inputs)):
             if j in fd_in_idx or not fd_out_idx:
                 continue
-            col = _fd_column(engine, inputs[j], [out_specs[i] for i in fd_out_idx],
-                             pt_spec, pt_label, fd_step)
+            col = _fd_column(
+                fd_session, engine, inputs[j], [out_specs[i] for i in fd_out_idx],
+                pt_spec, fd_step,
+            )
             for k, i in enumerate(fd_out_idx):
                 J_pt[i, j] = col[k]
+        for i in const_zero_idx:
+            J_pt[i, :] = 0.0
 
         J_rows.append(J_pt)
 
