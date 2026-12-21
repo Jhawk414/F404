@@ -76,7 +76,7 @@ def configure_runtime():
 
 
 def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
-          throttle=None, pla=None, out_dir=None, verbose=False):
+          throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
     """Sweep a sized engine over flight conditions and throttle or PLA.
 
     Parameters
@@ -162,6 +162,7 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     runner = SweepRunner(
         prob, od_pt=prob.model.od_pt, verbose=verbose,
         bounds=engine.od_bounds, unchecked_lower=engine.od_unchecked_lower,
+        diagnostics=diagnostics,
         **runner_kw,
     )
     deck = runner.run_sweep(points, bridge_threshold=threshold,
@@ -171,7 +172,8 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     return deck
 
 
-def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None, verbose=False):
+def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
+              verbose=False, diagnostics=False):
     """Solve one OD condition of a sized engine and return its deck row.
 
     The point is reached from the engine's anchor state through bridge
@@ -193,7 +195,8 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None, ver
         raise ValueError("pass exactly one of throttle or pla")
     deck = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
                  throttle=None if throttle is None else [throttle],
-                 pla=None if pla is None else [pla], verbose=verbose)
+                 pla=None if pla is None else [pla], verbose=verbose,
+                 diagnostics=diagnostics)
     return deck[0]
 
 
