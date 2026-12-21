@@ -172,11 +172,12 @@ def test_guarded_elasticity_and_pla_chain_rule():
     assert _guarded_elasticity(2.0, 3.0, 6.0) == pytest.approx(1.0)
 
     sched = PlaSchedule()
-    assert _pla_derivatives_wrt_targets(sched, 31.0) == pytest.approx((0.0, 0.0))
-    assert _pla_derivatives_wrt_targets(sched, 87.0) == pytest.approx((1.0, 0.0))
-    assert _pla_derivatives_wrt_targets(sched, 90.0) == pytest.approx((1.0, 0.0))
-    assert _pla_derivatives_wrt_targets(sched, 92.5) == pytest.approx((1.0, 0.0))
-    assert _pla_derivatives_wrt_targets(sched, 130.0) == pytest.approx((1.0, 1.0))
+    inputs = DesignInputs()
+    assert _pla_derivatives_wrt_targets(sched, 31.0, inputs) == pytest.approx((0.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 87.0, inputs) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 90.0, inputs) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 92.5, inputs) == pytest.approx((1.0, 0.0))
+    assert _pla_derivatives_wrt_targets(sched, 130.0, inputs) == pytest.approx((1.0, 1.0))
 
 
 def test_sweep_runner_diagnostics_opt_in_captures_before_rollback():
@@ -431,6 +432,40 @@ def test_sensitivities_match_finite_differences_design_dry_and_wet():
             yp, ym = rp[y_name], rm[y_name]
         fd = (yp - ym) / (2.0 * h)
         assert row['dydx'] == pytest.approx(fd, rel=1e-2, abs=1e-6), (pt_label, x_name, y_name, row['dydx'], fd)
+
+
+@pytest.mark.slow
+def test_design_study_raw_override_does_not_leak():
+    study = studio.DesignStudy(
+        cases=[
+            {'DESIGN.burner.dPqP': 0.08},
+            {},
+        ],
+    )
+    dk1 = study.run(workers=1)
+    dk2 = study.run(workers=2)
+    fresh = studio.DesignStudy(cases=[{}]).run(workers=1)
+
+    assert dk1['TSFC'][0] != pytest.approx(dk1['TSFC'][1], rel=1e-3)
+    assert dk1['TSFC'][1] == pytest.approx(fresh['TSFC'][0], rel=0, abs=0)
+    for col in ('TSFC', 'W', 'BPR', 'OPR'):
+        np.testing.assert_array_equal(dk1[col], dk2[col])
+
+
+@pytest.mark.slow
+def test_design_study_fresh_problem_failure_diagnostics():
+    study = studio.DesignStudy(
+        cases=[{'fn_target': 11000.0, 'max_Tt7': 1000.0},
+               {'fn_target': 25000.0, 'mil_Tt4': 2800.0, 'max_Tt7': 1000.0}],
+        diagnostics=True,
+    )
+    dk = study.run(workers=1)
+    assert dk['converged'][0] == False  # noqa: E712
+    assert dk['converged'][1] == False  # noqa: E712
+    assert 'MaxTt7TooLowError' in dk['failure'][0]
+    assert 'MaxTt7TooLowError' in dk['failure'][1]
+    assert dk['final_residual'][1] != dk['newton_iters'][1]
+    assert np.isfinite(dk['final_residual'][1])
 
 
 @pytest.mark.slow
