@@ -7,7 +7,7 @@ import numpy as np
 
 from f404.deck import Deck
 from f404.engine_model import _scalar
-from f404.problems import F404CycleSpec
+from f404.problems import F404CycleSpec, _zero_col
 from f404.studio.session import ProblemSession, _od_point_label
 from f404.sweep_full_envelope import run_point
 
@@ -222,8 +222,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
             elif out_name == 'OPR' and isinstance(cycle, F404CycleSpec):
                 opr_idx.append(i)
                 of_paths.extend([f'{pt_name}.fan.PR', f'{pt_name}.hpc.PR'])
-            elif (pt_name == 'DESIGN' and isinstance(cycle, F404CycleSpec)
-                  and out_name in ('FAR_ab', 'Wf_ab')):
+            elif spec is _zero_col:
                 const_zero_idx.append(i)
             else:
                 fd_out_idx.append(i)

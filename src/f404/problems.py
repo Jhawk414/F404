@@ -516,6 +516,18 @@ def _validate_cycle_args(cycle, inputs, schedules):
     return validated_inputs, validated_schedules
 
 
+def _apply_raw_overrides(prob, raw_overrides):
+    """Apply raw OpenMDAO-path overrides ``{path: val | (val, units)}``."""
+    if not raw_overrides:
+        return
+    for path, value in raw_overrides.items():
+        if isinstance(value, tuple) and len(value) == 2:
+            val, units = value
+            prob.set_val(path, val, units=units)
+        else:
+            prob.set_val(path, value)
+
+
 def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=None):
     """Build, setup, and populate a fresh ``om.Problem`` for ``cycle``."""
     prob = om.Problem(reports=False)
@@ -524,13 +536,7 @@ def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=Non
     od = mp.od_pt
     cycle.apply_design_inputs(prob, inputs, design_bounds)
     cycle.apply_od_inputs(prob, od, inputs, od_bounds)
-    if raw_overrides:
-        for path, value in raw_overrides.items():
-            if isinstance(value, tuple) and len(value) == 2:
-                val, units = value
-                prob.set_val(path, val, units=units)
-            else:
-                prob.set_val(path, value)
+    _apply_raw_overrides(prob, raw_overrides)
     return prob, od
 
 

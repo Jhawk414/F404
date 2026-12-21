@@ -14,6 +14,7 @@ from f404.problems import (
     F404_CYCLE,
     DesignConvergenceError,
     InfeasibleDesignError,
+    _apply_raw_overrides,
     _build_problem,
     _solve_configured_problem,
     _validate_cycle_args,
@@ -28,17 +29,6 @@ def _subsystem_outputs(prob, name):
 
 def _subsystem_ps_resids(prob, name):
     return list(prob.model._get_subsystem(name).system_iter(recurse=True, typ=PsResid))
-
-
-def _apply_raw_overrides(prob, raw_overrides):
-    if not raw_overrides:
-        return
-    for path, value in raw_overrides.items():
-        if isinstance(value, tuple) and len(value) == 2:
-            val, units = value
-            prob.set_val(path, val, units=units)
-        else:
-            prob.set_val(path, value)
 
 
 def _capture_design_diagnostics(prob, design_bounds):
