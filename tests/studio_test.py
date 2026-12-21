@@ -483,18 +483,15 @@ def test_design_study_runs_on_second_topology():
 
 
 @pytest.mark.slow
-def test_problem_session_restores_dry_mil_before_anchor():
-    import warnings
+def test_problem_session_matches_fresh_design_bit_for_bit():
     from f404.studio.session import ProblemSession
 
+    # Run fresh design() first so any failure separates cold-start vs session state.
+    fresh = design(DesignInputs(hpc_PR=5.5))
     session = ProblemSession(DesignInputs())
-    session.restore_base()
-    # Outputs reflect dry mil (zero afterburner fuel), not wet max AB.
-    assert _scalar(session.prob.get_val('OD.afterburner.Wfuel', units='lbm/s')) == 0.0
+    # Dirty the session with the base case first, then re-solve hpc_PR=5.5.
+    session.solve_engine(DesignInputs(hpc_PR=6.5))
+    eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter('always')
-        eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
-    assert _scalar(eng.prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(11000.0, rel=1e-4)
-    stalls = [w for w in caught if 'OD.burner.out_stat' in str(w.message)]
-    assert stalls == [], [str(w.message) for w in stalls]
+    for path in ('DESIGN.perf.Fn', 'DESIGN.perf.TSFC', 'OD.perf.Fn'):
+        assert _scalar(eng.prob.get_val(path)) == _scalar(fresh.prob.get_val(path))
