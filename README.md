@@ -111,7 +111,7 @@ uv run --locked --extra all pytest tests                  # full suite, ~1 min (
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in the latest [`AGENTS/HANDOFF_*.md`](AGENTS/). Next up is calibration
+in [`HANDOFF.md`](HANDOFF.md). Next up is calibration
 ([#48](https://github.com/Jhawk414/F404/issues/48)). For parametric sizing and
 sensitivity studies, see the [Studio guide](docs/guide/studio.md).
 

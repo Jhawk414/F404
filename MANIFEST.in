@@ -1,4 +1,4 @@
-prune AGENTS
+exclude HANDOFF.md
 prune deck
 prune docs
 prune example_cycles

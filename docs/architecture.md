@@ -29,7 +29,7 @@ F404/
 ├── tests/                      # pytest suite, one <module>_test.py per module
 ├── deck/                       # cycle-deck CSVs, column nomenclature.md; example/ holds sample resolved run configs
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
-├── AGENTS/                     # session handoff notes
+├── HANDOFF.md                  # session handoff notes
 ├── run.yml                     # default sweep configuration
 ├── pycycle/, example_cycles/   # vendored upstream pyCycle
 └── pyproject.toml              # packaging and test configuration
