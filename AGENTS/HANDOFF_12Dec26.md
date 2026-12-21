@@ -18,7 +18,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **412 tests (376 fast, 36 slow)**, covering
+- The full local suite collects **414 tests (376 fast, 38 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities, and validation. Fast PR CI runs serially and excludes tests
