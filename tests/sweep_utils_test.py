@@ -207,7 +207,7 @@ def test_bridge_points_empty_when_no_steps_requested():
 def _results_state(**overrides):
     # Every column the deck reads, at a distinct value, then the overrides.
     state = {f'{OD}.{spec[0]}': float(i)
-             for i, spec in enumerate(DECK_COLUMNS.values()) if spec}
+             for i, spec in enumerate(DECK_COLUMNS.values()) if not callable(spec)}
     state.update({
         f'{OD}.fan.PR': 4.1, f'{OD}.hpc.PR': 6.5,
         f'{OD}.burner.Wfuel': 2.42, f'{OD}.afterburner.Wfuel': 4.1,

@@ -130,6 +130,29 @@ PLA_INPUT_COLUMNS = ['mode', 'converged', 'alt', 'dTs', 'MN', 'PLA', 'T4_cmd', '
 # point and stall margin (#8), turbine exit temperatures (T5 is the F404's
 # T5.6 control temperature), and the nozzle inlet and exit states a
 # method-of-characteristics nozzle tool needs.
+def _f404_opr(prob, pt):
+    return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
+
+
+def _f404_command(mode, tt4, tt7, *, pla=None):
+    """Build the F404 ``ODCommand`` for a resolved ``(mode, tt4, tt7)`` point."""
+    targets = [('burner.Fl_O:tot:T', float(tt4), 'degR', _TARGET_TOL_DEGR)]
+    if mode == 'wet':
+        targets.append(('afterburner.Fl_O:tot:T', float(tt7), 'degR', _TARGET_TOL_DEGR))
+    row_fields = {'T4_cmd': float(tt4), 'T7_cmd': float(tt7)}
+    if pla is not None:
+        row_fields['PLA'] = float(pla)
+    return ODCommand(
+        mode=mode,
+        writes=(
+            ('balance.rhs:FAR_core', float(tt4), 'degR'),
+            ('aug_ctrl.Tt7_cmd', float(tt7), 'degR'),
+        ),
+        targets=tuple(targets),
+        row_fields=row_fields,
+    )
+
+
 DECK_COLUMNS = {
     'Fn':       ('perf.Fn', 'lbf'),
     'Fg':       ('perf.Fg', 'lbf'),
@@ -138,7 +161,7 @@ DECK_COLUMNS = {
     'BPR':      ('balance.BPR', None),
     'FAR_core': ('balance.FAR_core', None),
     'FAR_ab':   ('balance.FAR_ab', None),
-    'OPR':      None,  # fan PR x HPC PR, derived below
+    'OPR':      _f404_opr,  # fan PR x HPC PR
     'fan_PR':   ('fan.PR', None),
     'hpc_PR':   ('hpc.PR', None),
     'hpt_PR':   ('hpt.PR', None),
@@ -203,7 +226,7 @@ def extract_od_results(prob, pt, columns=None):
     pt : str
         Point name (e.g. 'OD').
     columns : mapping, optional
-        Column spec mapping ``{name: (rel_path, units) | callable | None}``.
+        Column spec mapping ``{name: (rel_path, units) | callable}``.
         Defaults to ``DECK_COLUMNS``.
 
     Returns
@@ -211,12 +234,7 @@ def extract_od_results(prob, pt, columns=None):
     dict
         Performance results, in ``columns`` order.
     """
-    cols = DECK_COLUMNS if columns is None else columns
-    normalized = {
-        name: ((lambda p, pt_: _scalar(p[f'{pt_}.fan.PR'] * p[f'{pt_}.hpc.PR'])) if spec is None else spec)
-        for name, spec in cols.items()
-    }
-    return extract_columns(prob, pt, normalized)
+    return extract_columns(prob, pt, DECK_COLUMNS if columns is None else columns)
 
 
 def _normalize_command(result):
@@ -224,18 +242,7 @@ def _normalize_command(result):
     if isinstance(result, ODCommand):
         return result
     mode, tt4, tt7 = result
-    targets = [('burner.Fl_O:tot:T', tt4, 'degR', _TARGET_TOL_DEGR)]
-    if mode == 'wet':
-        targets.append(('afterburner.Fl_O:tot:T', tt7, 'degR', _TARGET_TOL_DEGR))
-    return ODCommand(
-        mode=mode,
-        writes=(
-            ('balance.rhs:FAR_core', tt4, 'degR'),
-            ('aug_ctrl.Tt7_cmd', tt7, 'degR'),
-        ),
-        targets=tuple(targets),
-        row_fields={'T4_cmd': tt4, 'T7_cmd': tt7},
-    )
+    return _f404_command(mode, tt4, tt7)
 
 
 class SweepRunner:

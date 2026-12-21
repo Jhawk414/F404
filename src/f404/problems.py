@@ -40,7 +40,7 @@ from f404.sweep_utils import (
     INPUT_COLUMNS,
     PLA_INPUT_COLUMNS,
     STATIC_MN,
-    _TARGET_TOL_DEGR,
+    _f404_command,
 )
 
 MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calibrated to it
@@ -53,19 +53,8 @@ DSN_MN  = STATIC_MN   # Mach — the sweeps' static Mach, so DESIGN and OD agree
 _F404_BRIDGE_THRESHOLD = {'alt': 2000, 'dTs': 30, 'power': 100, 'MN': 0.25}
 
 
-def _f404_opr(prob, pt):
-    return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
-
-
 def _zero_col(_prob, _pt):
     return 0.0
-
-
-def _build_f404_od_columns():
-    cols = {}
-    for name, spec in DECK_COLUMNS.items():
-        cols[name] = _f404_opr if spec is None else spec
-    return MappingProxyType(cols)
 
 
 def _build_f404_design_columns(od_cols):
@@ -77,7 +66,8 @@ def _build_f404_design_columns(od_cols):
     return MappingProxyType(cols)
 
 
-def _f404_default_throttle(top):
+def default_throttle(top):
+    """Four levels down from ``top`` (mil Tt4 or max-AB Tt7), 200 R apart."""
     return [top - 200. * k for k in range(4)]
 
 # Tight clipping tolerance for converged non-W DESIGN balances: catches states
@@ -351,7 +341,7 @@ def _check_max_Tt7_is_wet(prob, od, max_Tt7):
         )
 
 
-_F404_OD_COLUMNS = _build_f404_od_columns()
+_F404_OD_COLUMNS = MappingProxyType(DECK_COLUMNS)
 _F404_DESIGN_COLUMNS = _build_f404_design_columns(_F404_OD_COLUMNS)
 
 
@@ -420,7 +410,7 @@ class F404CycleSpec:
 
     def default_throttle(self, inputs, mode):
         top = inputs.mil_Tt4 if mode == 'dry' else inputs.max_Tt7
-        return _f404_default_throttle(top)
+        return default_throttle(top)
 
     def bridge_threshold(self, inputs, mode, schedules=None):
         if mode == 'pla':
@@ -440,26 +430,10 @@ class F404CycleSpec:
     def resolve_command(self, power, inputs, mode, schedules=None):
         if mode == 'pla':
             cmd_mode, tt4, tt7 = schedules.resolve(power, inputs)
-        elif mode == 'wet':
-            cmd_mode, tt4, tt7 = 'wet', float(inputs.mil_Tt4), float(power)
-        else:
-            cmd_mode, tt4, tt7 = 'dry', float(power), 0.0
-
-        targets = [('burner.Fl_O:tot:T', tt4, 'degR', _TARGET_TOL_DEGR)]
-        if cmd_mode == 'wet':
-            targets.append(('afterburner.Fl_O:tot:T', tt7, 'degR', _TARGET_TOL_DEGR))
-        row_fields = {'T4_cmd': tt4, 'T7_cmd': tt7}
-        if mode == 'pla':
-            row_fields['PLA'] = float(power)
-        return ODCommand(
-            mode=cmd_mode,
-            writes=(
-                ('balance.rhs:FAR_core', tt4, 'degR'),
-                ('aug_ctrl.Tt7_cmd', tt7, 'degR'),
-            ),
-            targets=tuple(targets),
-            row_fields=row_fields,
-        )
+            return _f404_command(cmd_mode, tt4, tt7, pla=power)
+        if mode == 'wet':
+            return _f404_command('wet', inputs.mil_Tt4, power)
+        return _f404_command('dry', power, 0.0)
 
 
 F404_CYCLE = F404CycleSpec()
@@ -603,14 +577,14 @@ def _solve(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE):
         _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
         raise
     _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
-    if verbose and cycle is F404_CYCLE:
+    if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
     if on_mil is not None:
         on_mil(prob, od)
 
     cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
-    if verbose and cycle is F404_CYCLE:
+    if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, od)
     return Engine(
         prob, inputs, _od_outputs(prob).copy(),
