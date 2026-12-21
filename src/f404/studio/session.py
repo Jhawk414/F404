@@ -55,10 +55,11 @@ class ProblemSession:
 
     When a case changes balance bounds (for example ``fn_target`` scaling
     ``W`` bounds on F404), ``solve_engine()`` builds a fresh ``om.Problem`` so
-    ``BalanceComp`` bounds stay exact. Otherwise it restores the base DESIGN
-    and OD output vectors, all ``PsResid._ps_guess_cache`` attributes, and any
-    previously overridden raw OpenMDAO paths before re-solving, keeping every
-    case bit-for-bit independent of call history.
+    ``BalanceComp`` bounds stay exact. Otherwise it restores the pristine
+    post-``final_setup()`` DESIGN and OD output vectors, all
+    ``PsResid._ps_guess_cache`` attributes, and any previously overridden raw
+    OpenMDAO paths before re-solving, keeping every case bit-for-bit identical
+    to a fresh ``design()`` call while skipping ``prob.setup()``.
     """
 
     def __init__(self, base_inputs=None, *, schedules=None, cycle: CycleSpec = F404_CYCLE):
@@ -80,23 +81,19 @@ class ProblemSession:
         self._base_od_maxiter = (
             prob.model._get_subsystem(self.od_pt).nonlinear_solver.options['maxiter']
         )
-        # Snapshot DESIGN and OD right after the initial dry-mil solve, before
-        # prepare_anchor() moves OD to wet max AB. Restoring wet max-AB thermo
-        # states into a dry-mil re-solve (Tt7_cmd = 0) can stall OD.burner.out_stat.
-        def _capture_base(p, od_name):
-            self._design_snap = _subsystem_outputs(p, 'DESIGN').copy()
-            self._od_snap = _subsystem_outputs(p, od_name).copy()
-            self._design_ps_snap = tuple(
-                np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(p, 'DESIGN')
-            )
-            self._od_ps_snap = tuple(
-                np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(p, od_name)
-            )
-
-        _solve_configured_problem(
-            prob, od, cycle, self.base_inputs, self.base_schedules,
-            self._base_design_bounds, self._base_od_bounds,
-            on_mil=_capture_base,
+        # Snapshot DESIGN and OD right after prob.final_setup(), before any
+        # solve. Restoring solved thermo outputs alongside cold-start balance
+        # guesses from apply_design_inputs() leaves DESIGN in a hybrid state
+        # that can diverge on iteration 1; a post-final_setup() snapshot matches
+        # a fresh design() call bit-for-bit while skipping prob.setup().
+        prob.final_setup()
+        self._design_snap = _subsystem_outputs(prob, 'DESIGN').copy()
+        self._od_snap = _subsystem_outputs(prob, od).copy()
+        self._design_ps_snap = tuple(
+            np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, 'DESIGN')
+        )
+        self._od_ps_snap = tuple(
+            np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, od)
         )
         # Base values of any raw OpenMDAO paths modified on self.prob, restored
         # on every restore_base() so overrides never leak into later cases.

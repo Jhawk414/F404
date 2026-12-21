@@ -483,18 +483,21 @@ def test_design_study_runs_on_second_topology():
 
 
 @pytest.mark.slow
-def test_problem_session_restores_dry_mil_before_anchor():
-    import warnings
+def test_problem_session_matches_fresh_design_bit_for_bit():
     from f404.studio.session import ProblemSession
 
     session = ProblemSession(DesignInputs())
-    session.restore_base()
-    # Outputs reflect dry mil (zero afterburner fuel), not wet max AB.
-    assert _scalar(session.prob.get_val('OD.afterburner.Wfuel', units='lbm/s')) == 0.0
+    # Dirty the session with the base case first, then re-solve hpc_PR=5.5.
+    session.solve_engine(DesignInputs(hpc_PR=6.5))
+    eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
+    fresh = design(DesignInputs(hpc_PR=5.5))
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter('always')
-        eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
-    assert _scalar(eng.prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(11000.0, rel=1e-4)
-    stalls = [w for w in caught if 'OD.burner.out_stat' in str(w.message)]
-    assert stalls == [], [str(w.message) for w in stalls]
+    for path in ('DESIGN.perf.Fn', 'DESIGN.perf.TSFC', 'OD.perf.Fn'):
+        assert _scalar(eng.prob.get_val(path)) == pytest.approx(
+            _scalar(fresh.prob.get_val(path)), rel=0, abs=0,
+        )
+
+    session.restore_base()
+    # Restored outputs match the pristine post-final_setup() snapshot.
+    od_out = session.prob.model._get_subsystem('OD')._outputs.asarray()
+    np.testing.assert_array_equal(od_out, session._od_snap)
