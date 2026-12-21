@@ -55,7 +55,7 @@ def _with_inputs(deck, other):
     is rounded to 1 R if ``other`` has no commands either. Decks from before
     PR #34 have no ``mode``; it is read off FAR_ab.
     """
-    if 'T4_cmd' in deck:
+    if 'T4_cmd' in deck or any(c.endswith('_cmd') for c in deck.columns):
         return deck
     out = deck
     if 'mode' not in out:

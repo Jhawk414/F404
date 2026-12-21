@@ -30,7 +30,7 @@ from openmdao.utils.om_warnings import SolverWarning
 
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
-from f404.problems import MAX_Tt7, MIL_Tt4, design
+from f404.problems import F404_CYCLE, MAX_Tt7, MIL_Tt4, design
 from f404.sweep_utils import build_snake_sweep, STATIC_MN, SweepRunner
 
 # ── Default sweep grid (shared by both modes) ────────────────────────────────
@@ -123,14 +123,14 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
         ``PLA_INPUT_COLUMNS`` for PLA), then ``DECK_COLUMNS`` (blank where the
         point failed), then ``failure``.
     """
-    cycle = engine.cycle
     if pla is not None:
-        if not cycle.supports_pla:
-            raise ValueError(f"cycle {cycle.name!r} does not support PLA sweeps")
         if throttle is not None:
             raise ValueError("throttle and pla are mutually exclusive")
         if mode is not None:
             raise ValueError("mode cannot be combined with pla; pla selects dry/wet automatically")
+        cycle = engine.cycle
+        if not cycle.supports_pla:
+            raise ValueError(f"cycle {cycle.name!r} does not support PLA sweeps")
         pla_vals = axis(pla, 'pla')
         for angle in pla_vals:
             cycle.resolve_command(angle, engine.inputs, 'pla', engine.schedules)
@@ -141,6 +141,7 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
         label, deck_name = 'PLA', 'cycle_deck_pla.csv'
         pla_column = True
     else:
+        cycle = F404_CYCLE if engine is None else engine.cycle
         if mode is None and len(cycle.modes) == 1:
             mode = cycle.modes[0]
         if mode not in cycle.modes:
