@@ -10,8 +10,15 @@ The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)
 from importlib.metadata import PackageNotFoundError, version
 
 from f404.config import DesignInputs, PlaSchedule
+from f404.cycle_spec import (
+    CORE_DECK_COLUMNS,
+    CycleSpec,
+    ODCommand,
+    validate_cycle_spec,
+)
 from f404.deck import Deck
 from f404.problems import (
+    F404_CYCLE,
     DesignConvergenceError,
     Engine,
     InfeasibleDesignError,
@@ -27,6 +34,8 @@ except PackageNotFoundError:
     __version__ = '0.0.0.dev0'
 
 __all__ = [
-    'Deck', 'DesignConvergenceError', 'DesignInputs', 'Engine',
-    'InfeasibleDesignError', 'PlaSchedule', 'design', 'run_point', 'sweep',
+    'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck', 'DesignConvergenceError',
+    'DesignInputs', 'Engine', 'F404_CYCLE', 'InfeasibleDesignError',
+    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'sweep',
+    'validate_cycle_spec',
 ]

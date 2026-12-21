@@ -20,6 +20,11 @@ from pycycle.thermo.static_ps_resid import PsResid
 from f404.config import (  # noqa: F401 (targets re-exported)
     DRY_DSN_FN, MAX_Tt7, MIL_Tt4, DesignInputs, PlaSchedule,
 )
+from f404.cycle_spec import (
+    CycleSpec,
+    ODCommand,
+    validate_cycle_spec,
+)
 from f404.engine_model import (
     BOUND_TOL_FRAC,
     DESIGN_BALANCE_BOUNDS,
@@ -30,13 +35,50 @@ from f404.engine_model import (
 )
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.printer import page_viewer
-from f404.sweep_utils import STATIC_MN
+from f404.sweep_utils import (
+    DECK_COLUMNS,
+    INPUT_COLUMNS,
+    PLA_INPUT_COLUMNS,
+    STATIC_MN,
+    _TARGET_TOL_DEGR,
+)
 
 MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calibrated to it
 
 # ── Design-point conditions and component performance ─────────────────────────
 DSN_ALT = 0.0   # ft  — sea level static
 DSN_MN  = STATIC_MN   # Mach — the sweeps' static Mach, so DESIGN and OD agree (#37)
+
+# MN 0.25 bridges only the jump back to static at each new power level.
+_F404_BRIDGE_THRESHOLD = {'alt': 2000, 'dTs': 30, 'power': 100, 'MN': 0.25}
+
+
+def _f404_opr(prob, pt):
+    return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
+
+
+def _zero_col(_prob, _pt):
+    return 0.0
+
+
+def _build_f404_od_columns():
+    cols = {}
+    for name, spec in DECK_COLUMNS.items():
+        cols[name] = _f404_opr if spec is None else spec
+    return MappingProxyType(cols)
+
+
+def _build_f404_design_columns(od_cols):
+    cols = dict(od_cols)
+    cols['LP_Nmech'] = ('LP_Nmech', 'rpm')
+    cols['HP_Nmech'] = ('HP_Nmech', 'rpm')
+    cols['FAR_ab'] = _zero_col
+    cols['Wf_ab'] = _zero_col
+    return MappingProxyType(cols)
+
+
+def _f404_default_throttle(top):
+    return [top - 200. * k for k in range(4)]
 
 # Tight clipping tolerance for converged non-W DESIGN balances: catches states
 # pinned flat against a hard wall (within Newton atol) without rejecting valid
@@ -237,12 +279,15 @@ def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_
     """
     design_ok = cause is None or _design_converged(prob)
     if design_ok:
-        non_w = {k: v for k, v in design_bounds.items() if k != 'W'}
-        hits = (
-            saturated_balances(prob, 'DESIGN', {'W': design_bounds['W']},
-                               tol_frac=BOUND_TOL_FRAC)
-            + saturated_balances(prob, 'DESIGN', non_w, tol_frac=_DESIGN_CLIP_TOL)
-        )
+        if 'W' in design_bounds:
+            non_w = {k: v for k, v in design_bounds.items() if k != 'W'}
+            hits = (
+                saturated_balances(prob, 'DESIGN', {'W': design_bounds['W']},
+                                   tol_frac=BOUND_TOL_FRAC)
+                + saturated_balances(prob, 'DESIGN', non_w, tol_frac=_DESIGN_CLIP_TOL)
+            )
+        else:
+            hits = saturated_balances(prob, 'DESIGN', design_bounds, tol_frac=_DESIGN_CLIP_TOL)
     else:
         hits = saturated_balances(prob, 'DESIGN', design_bounds, tol_frac=BOUND_TOL_FRAC)
 
@@ -256,7 +301,8 @@ def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_
 
     err_cause = None if design_ok else cause
     saturated = tuple(f'balance.{name}' for name, _, _, _ in hits)
-    if len(hits) == 1 and hits[0][0] == 'W' and _design_cycle_closed(prob):
+    if (len(hits) == 1 and hits[0][0] == 'W' and hasattr(inputs, 'fn_target')
+            and _design_cycle_closed(prob)):
         _, w, side, _ = hits[0]
         fn = _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf'))
         if math.isfinite(fn) and fn > 0.0 and w > 0.0:
@@ -305,6 +351,120 @@ def _check_max_Tt7_is_wet(prob, od, max_Tt7):
         )
 
 
+_F404_OD_COLUMNS = _build_f404_od_columns()
+_F404_DESIGN_COLUMNS = _build_f404_design_columns(_F404_OD_COLUMNS)
+
+
+class F404CycleSpec:
+    """Default ``CycleSpec`` for the GE F404 mixed-flow afterburning turbofan."""
+
+    name = 'f404'
+    inputs_model = DesignInputs
+    schedules_model = PlaSchedule
+    modes = ('dry', 'wet')
+    supports_pla = True
+    design_input_paths = MappingProxyType(dict(DESIGN_INPUT_PATHS))
+    od_columns = _F404_OD_COLUMNS
+    design_columns = _F404_DESIGN_COLUMNS
+    od_unchecked_lower = OD_UNCHECKED_LOWER
+
+    def design_bounds(self, inputs):
+        return _scale_w_bounds(DESIGN_BALANCE_BOUNDS, inputs.fn_target)
+
+    def od_bounds(self, inputs):
+        return _scale_w_bounds(OD_BALANCE_BOUNDS, inputs.fn_target)
+
+    def build_model(self, inputs, design_bounds, od_bounds):
+        return MPMixedFlowTurbofan(
+            design_bounds=design_bounds, od_bounds=od_bounds,
+        )
+
+    def apply_design_inputs(self, prob, inputs, design_bounds):
+        _apply_design_inputs(prob, inputs, design_bounds)
+
+    def apply_od_inputs(self, prob, od_pt, inputs, od_bounds):
+        _apply_od_inputs(prob, od_pt, inputs, od_bounds)
+        prob.set_val(od_pt + '.aug_ctrl.Tt7_cmd', 0., units='degR')   # dry
+
+    def prepare_anchor(self, prob, od_pt, inputs, *, verbose=False):
+        _check_max_Tt7_is_wet(prob, od_pt, inputs.max_Tt7)
+
+        dry_outputs = _od_outputs(prob).copy()
+        dry_ps = tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob))
+
+        # Go wet, warm-started from dry mil.
+        prob.set_val(od_pt + '.aug_ctrl.Tt7_cmd', inputs.max_Tt7, units='degR')
+        if verbose:
+            print("=" * 60)
+            print("Running OD at SLS max AB...")
+            print("=" * 60)
+        try:
+            prob.run_model()
+        except om.AnalysisError:
+            _od_outputs(prob)[:] = dry_outputs
+            for comp, cache in zip(_ps_resids(prob), dry_ps):
+                comp._ps_guess_cache = np.copy(cache)
+            od_ls = prob.model._get_subsystem(od_pt).nonlinear_solver.linesearch
+            od_ls.options['maxiter'] = 5
+            try:
+                prob.run_model()
+            finally:
+                od_ls.options['maxiter'] = 0
+
+    def home(self, inputs, mode, schedules=None):
+        if mode == 'pla':
+            power = schedules.max_ab_pla
+        else:
+            power = inputs.mil_Tt4 if mode == 'dry' else inputs.max_Tt7
+        return {'MN': DSN_MN, 'alt': DSN_ALT, 'dTs': 0., 'power': power}
+
+    def default_throttle(self, inputs, mode):
+        top = inputs.mil_Tt4 if mode == 'dry' else inputs.max_Tt7
+        return _f404_default_throttle(top)
+
+    def bridge_threshold(self, inputs, mode, schedules=None):
+        if mode == 'pla':
+            dry_slope = (inputs.mil_Tt4 - schedules.idle_Tt4) / (schedules.mil_pla - schedules.idle_pla)
+            wet_slope = (inputs.max_Tt7 - schedules.min_ab_Tt7) / (schedules.max_ab_pla - schedules.min_ab_pla)
+            return {**_F404_BRIDGE_THRESHOLD, 'power': _F404_BRIDGE_THRESHOLD['power'] / max(dry_slope, wet_slope)}
+        return dict(_F404_BRIDGE_THRESHOLD)
+
+    def input_columns(self, mode):
+        return list(PLA_INPUT_COLUMNS if mode == 'pla' else INPUT_COLUMNS)
+
+    def power_axis_meta(self, mode):
+        if mode == 'pla':
+            return ('PLA', 'deg')
+        return ('Tt7', 'R') if mode == 'wet' else ('Tt4', 'R')
+
+    def resolve_command(self, power, inputs, mode, schedules=None):
+        if mode == 'pla':
+            cmd_mode, tt4, tt7 = schedules.resolve(power, inputs)
+        elif mode == 'wet':
+            cmd_mode, tt4, tt7 = 'wet', float(inputs.mil_Tt4), float(power)
+        else:
+            cmd_mode, tt4, tt7 = 'dry', float(power), 0.0
+
+        targets = [('burner.Fl_O:tot:T', tt4, 'degR', _TARGET_TOL_DEGR)]
+        if cmd_mode == 'wet':
+            targets.append(('afterburner.Fl_O:tot:T', tt7, 'degR', _TARGET_TOL_DEGR))
+        row_fields = {'T4_cmd': tt4, 'T7_cmd': tt7}
+        if mode == 'pla':
+            row_fields['PLA'] = float(power)
+        return ODCommand(
+            mode=cmd_mode,
+            writes=(
+                ('balance.rhs:FAR_core', tt4, 'degR'),
+                ('aug_ctrl.Tt7_cmd', tt7, 'degR'),
+            ),
+            targets=tuple(targets),
+            row_fields=row_fields,
+        )
+
+
+F404_CYCLE = F404CycleSpec()
+
+
 @dataclass(frozen=True, eq=False)
 class Engine:
     """A sized engine, as ``design()`` returns it.
@@ -320,10 +480,10 @@ class Engine:
     stale.
     """
     prob: om.Problem
-    inputs: DesignInputs
+    inputs: object
     anchor: np.ndarray
     ps_guesses: tuple = field(repr=False)
-    schedules: PlaSchedule
+    schedules: object
     od_bounds: Mapping[str, tuple[Optional[float], Optional[float]]] = field(
         default_factory=lambda: MappingProxyType(dict(OD_BALANCE_BOUNDS)),
         repr=False,
@@ -332,6 +492,7 @@ class Engine:
         default_factory=lambda: OD_UNCHECKED_LOWER,
         repr=False,
     )
+    cycle: CycleSpec = field(default_factory=lambda: F404_CYCLE, repr=False)
 
     def restore_anchor(self):
         """Put the OD point back to SLS max AB, where ``design()`` left it.
@@ -346,12 +507,8 @@ class Engine:
 
     def home(self, mode):
         """The anchor's flight condition, as a sweep point at ``mode``'s top
-        power: ``mil_Tt4`` dry, ``max_Tt7`` wet, or ``max_ab_pla`` for PLA."""
-        if mode == 'pla':
-            power = self.schedules.max_ab_pla
-        else:
-            power = self.inputs.mil_Tt4 if mode == 'dry' else self.inputs.max_Tt7
-        return {'MN': DSN_MN, 'alt': DSN_ALT, 'dTs': 0., 'power': power}
+        power (delegated to ``self.cycle.home``)."""
+        return self.cycle.home(self.inputs, mode, self.schedules)
 
 
 def _od_outputs(prob):
@@ -370,59 +527,69 @@ def _ps_resids(prob):
     return list(od.system_iter(recurse=True, typ=PsResid))
 
 
-def design(inputs=DesignInputs(), *, schedules=PlaSchedule(), verbose=False):
-    """Size the engine and solve OD at SLS dry mil, then SLS max AB.
+def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
+    """Size the engine and solve OD at its anchor condition.
 
     Parameters
     ----------
-    inputs : DesignInputs or mapping
-        Design inputs; a mapping is validated as ``DesignInputs`` first.
-        The defaults are the calibrated F404.
-    schedules : PlaSchedule or mapping
-        Off-design PLA schedule attached to the returned ``Engine``.
+    inputs : DesignInputs or cycle.inputs_model or mapping, optional
+        Design inputs; a mapping is validated with ``cycle.inputs_model``.
+        Defaults to ``cycle.inputs_model()`` (the calibrated F404 for the
+        default cycle).
+    schedules : PlaSchedule or cycle.schedules_model or mapping, optional
+        Off-design schedule attached to the returned ``Engine``. Required to
+        be ``None`` when ``cycle.schedules_model`` is ``None``.
+    cycle : CycleSpec, optional
+        Cycle topology specification (defaults to ``F404_CYCLE``).
     verbose : bool
         Print Newton iterations and the DESIGN/OD result tables.
 
     Returns
     -------
     Engine
-        Left at SLS max AB.
+        Left at the cycle's OD anchor state.
 
     Raises
     ------
     pydantic.ValidationError
         ``inputs`` or ``schedules`` is invalid or has an unknown field.
     InfeasibleDesignError
-        DESIGN saturated a balance bound, or ``inputs.max_Tt7`` is at or below
-        the SLS-mil augmentor inlet temperature (~1500 R, raised as
-        ``MaxTt7TooLowError``).
+        DESIGN saturated a balance bound, or a post-DESIGN anchor check failed
+        (for F404, ``MaxTt7TooLowError`` when ``inputs.max_Tt7`` is at or below
+        the SLS-mil augmentor inlet temperature).
     DesignConvergenceError
         DESIGN did not converge without saturating any balance bound (a
         subclass of ``openmdao.api.AnalysisError``).
     openmdao.api.AnalysisError
         OD did not converge after a feasible DESIGN solve.
     """
-    validated_inputs = DesignInputs.model_validate(inputs)
-    validated_schedules = PlaSchedule.model_validate(schedules)
-    return _solve(validated_inputs, verbose, validated_schedules)
+    validate_cycle_spec(cycle)
+    raw_inputs = cycle.inputs_model() if inputs is None else inputs
+    validated_inputs = cycle.inputs_model.model_validate(raw_inputs)
+    if cycle.schedules_model is None:
+        if schedules is not None:
+            raise ValueError(f"cycle {cycle.name!r} does not accept schedules")
+        validated_schedules = None
+    else:
+        raw_schedules = cycle.schedules_model() if schedules is None else schedules
+        validated_schedules = cycle.schedules_model.model_validate(raw_schedules)
+    return _solve(validated_inputs, verbose, validated_schedules, cycle=cycle)
 
 
-def _solve(inputs, verbose, schedules, on_mil=None):
-    """``design()``, plus ``on_mil(prob, od_pt)`` called once OD has converged
-    at SLS mil, to read that point before max AB overwrites it (``verify``)."""
-    design_bounds = _scale_w_bounds(DESIGN_BALANCE_BOUNDS, inputs.fn_target)
-    od_bounds = _scale_w_bounds(OD_BALANCE_BOUNDS, inputs.fn_target)
+def _solve(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE):
+    """``design()``, plus ``on_mil(prob, od_pt)`` called once DESIGN and the
+    initial OD point have converged, before ``cycle.prepare_anchor()`` runs
+    (used by ``f404 verify``)."""
+    design_bounds = cycle.design_bounds(inputs)
+    od_bounds = cycle.od_bounds(inputs)
 
     prob = om.Problem(reports=False)
-    prob.model = mp = MPMixedFlowTurbofan(
-        design_bounds=design_bounds, od_bounds=od_bounds,
-    )
+    prob.model = mp = cycle.build_model(inputs, design_bounds, od_bounds)
     prob.setup()
 
     od = mp.od_pt
-    _apply_design_inputs(prob, inputs, design_bounds)
-    _apply_od_inputs(prob, od, inputs, od_bounds)
-    prob.set_val(od + '.aug_ctrl.Tt7_cmd', 0., units='degR')   # dry
+    cycle.apply_design_inputs(prob, inputs, design_bounds)
+    cycle.apply_od_inputs(prob, od, inputs, od_bounds)
 
     prob.set_solver_print(level=-1)
     if verbose:
@@ -436,39 +603,18 @@ def _solve(inputs, verbose, schedules, on_mil=None):
         _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
         raise
     _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
-    if verbose:
+    if verbose and cycle is F404_CYCLE:
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
     if on_mil is not None:
         on_mil(prob, od)
 
-    _check_max_Tt7_is_wet(prob, od, inputs.max_Tt7)
-
-    dry_outputs = _od_outputs(prob).copy()
-    dry_ps = tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob))
-
-    # Go wet, warm-started from dry mil.
-    prob.set_val(od + '.aug_ctrl.Tt7_cmd', inputs.max_Tt7, units='degR')
-    if verbose:
-        print("=" * 60)
-        print("Running OD at SLS max AB...")
-        print("=" * 60)
-    try:
-        prob.run_model()
-    except om.AnalysisError:
-        _od_outputs(prob)[:] = dry_outputs
-        for comp, cache in zip(_ps_resids(prob), dry_ps):
-            comp._ps_guess_cache = np.copy(cache)
-        od_ls = prob.model._get_subsystem(od).nonlinear_solver.linesearch
-        od_ls.options['maxiter'] = 5
-        try:
-            prob.run_model()
-        finally:
-            od_ls.options['maxiter'] = 0
-    if verbose:
+    cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
+    if verbose and cycle is F404_CYCLE:
         page_viewer(prob, od)
     return Engine(
         prob, inputs, _od_outputs(prob).copy(),
         tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
-        schedules, MappingProxyType(dict(od_bounds)), OD_UNCHECKED_LOWER,
+        schedules, MappingProxyType(dict(od_bounds)), cycle.od_unchecked_lower,
+        cycle,
     )
