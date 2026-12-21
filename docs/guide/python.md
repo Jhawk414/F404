@@ -18,7 +18,7 @@ row['Fn'], row['TSFC'], row['converged']
 
 dry = sweep(eng, mode='dry', mach=[0.001, 0.4, 0.8], alt=[0, 5000], dts=0)
 full = sweep(eng, mach=[0.001, 0.4], alt=0, dts=0, pla=[130, 92.5, 87, 31])
-dry[dry.converged].to_csv('my_deck.csv', index=False)
+dry.converged().to_csv('my_deck.csv')
 ```
 
 ## `DesignInputs`
@@ -79,15 +79,19 @@ out-of-range PLA values, and returns `PowerCommand(mode, Tt4_cmd, Tt7_cmd)`.
 Angles below `idle_pla` (including ground idle `18.1°`) are intentionally
 rejected until `#25`/`#8` calibrate idle with dry `A8` opening.
 
-## `design(inputs=DesignInputs(), *, schedules=PlaSchedule(), verbose=False)`
+## `design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False)`
 
-Sizes the engine, solves OD at SLS dry mil and then at SLS max AB, and returns
-an `Engine`:
+Sizes the engine, solves OD at the cycle's anchor condition (SLS dry mil and
+then SLS max AB for F404), and returns an `Engine`:
 
 - `eng.prob`: the solved `openmdao.api.Problem`; the OD point is
   `eng.prob.model.od_pt` (`'OD'`).
-- `eng.inputs`: the `DesignInputs` it was sized from.
-- `eng.schedules`: the `PlaSchedule` used by `pla=` calls.
+- `eng.inputs`: the validated `cycle.inputs_model` instance (`DesignInputs`
+  for F404).
+- `eng.schedules`: the validated `cycle.schedules_model` instance
+  (`PlaSchedule` for F404), or `None` when `cycle.schedules_model` is `None`.
+- `eng.cycle`: the `CycleSpec` used to build and drive the engine
+  (`F404_CYCLE` by default).
 - `eng.od_bounds` and `eng.od_unchecked_lower`: immutable mapping of the
   engine's active off-design `BalanceComp` bounds (with `W` scaled by
   `fn_target / 11000`, `25–350 lbm/s` at the default sizing) and the set of
@@ -161,8 +165,9 @@ for PLA sweeps). Call `deck.converged()` to filter converged rows, or
   descending. An out-of-order list raises `ValueError`; a range string is put in
   order for you.
 - `throttle` and `pla` are mutually exclusive. With `throttle` (or both
-  omitted), `mode` must be `'dry'` or `'wet'` and `throttle` defaults to four
-  levels 200 R apart down from the engine's `mil_Tt4` or `max_Tt7`.
+  omitted), `mode` must be `'dry'` or `'wet'` for F404 (single-mode cycles may
+  omit `mode`), and `throttle` defaults to `cycle.default_throttle()` (for
+  F404, four levels 200 R apart down from `mil_Tt4` or `max_Tt7`).
 - With `pla`, `mode` must be omitted: the sweep runs one continuous descending
   pass across wet and dry from the SLS max-AB anchor (`engine.home('pla')`).
 - `mach`, `alt` and `dts` default to the committed grid.
@@ -173,6 +178,23 @@ The sweep visits points in snake order (throttle, then Mach, altitude and
 dts), warm-starting each from the last and bridging large jumps, as the CLI
 does. It starts from the anchor, so two calls with the same arguments give the
 same deck, bit for bit.
+
+## Multiple cycle topologies (`CycleSpec`)
+
+`design()`, `run_point()`, `sweep()`, `Engine`, and `SweepRunner` are
+decoupled from `MPMixedFlowTurbofan` through the `CycleSpec` protocol
+([ADR-0010](https://github.com/Jhawk414/F404/blob/main/docs/adr/0010-multi-topology-cycle-spec.md)).
+The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `F404_CYCLE`,
+`ODCommand`, and `validate_cycle_spec()`.
+
+A `CycleSpec` supplies Pydantic `inputs_model` (and optional
+`schedules_model`), `modes`, `supports_pla`, `design_input_paths`,
+`od_columns` (including `CORE_DECK_COLUMNS = ('Fn', 'Fg', 'TSFC', 'W',
+'OPR')`), `design_columns`, `od_unchecked_lower`, and the solver/sweep hooks
+(`build_model`, `apply_design_inputs`, `apply_od_inputs`, `prepare_anchor`,
+`home`, `default_throttle`, `bridge_threshold`, `input_columns`,
+`power_axis_meta`, `resolve_command`). Pass `cycle=my_spec` to `design()`;
+`run_point()` and `sweep()` read `engine.cycle` automatically.
 
 ## Performance and parallel use
 

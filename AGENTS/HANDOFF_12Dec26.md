@@ -18,9 +18,10 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **376 tests (347 fast, 29 slow)**, covering
+- The full local suite collects **399 tests (367 fast, 32 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
-  nomenclature, and validation. Fast PR CI runs serially and excludes tests
+  nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
+  proofs, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
   coverage on `ubuntu-latest` py3.12 only) on `main`, manual dispatch, or the
@@ -46,8 +47,35 @@ Architecture records:
   `f404` package identity, PEP 621 `pyproject.toml` + `setuptools-scm`
   (`v*` tags), and keeping vendored `pycycle/` until upstream releases
   `OpenMDAO/pyCycle#117`.
+- [ADR-0009](../docs/adr/0009-deck-container-and-optional-pandas.md):
+  immutable columnar `Deck` container (`stdlib csv` + `numpy`) replacing
+  required `pandas` (`f404[pandas]` optional extra).
+- [ADR-0010](../docs/adr/0010-multi-topology-cycle-spec.md):
+  thin Python `CycleSpec` protocol, frozen `ODCommand` dataclass,
+  `CORE_DECK_COLUMNS`, and `F404_CYCLE` default decoupling `Engine`,
+  `design()`, `SweepRunner`, `sweep()`, `run_point()`, and `compare_decks()`
+  from `MPMixedFlowTurbofan`.
 
 ## Latest work
+
+- **#82** ([ADR-0010](../docs/adr/0010-multi-topology-cycle-spec.md)): Added
+  `src/f404/cycle_spec.py` (`CORE_DECK_COLUMNS`, `ODCommand`, `CycleSpec`,
+  `validate_cycle_spec()`, `extract_columns()`) and `F404_CYCLE` in
+  `problems.py`. Decoupled `Engine`, `design()`, `SweepRunner`, `sweep()`,
+  `run_point()`, and `compare_decks()` from `MPMixedFlowTurbofan`; guarded
+  linesearch-less `NewtonSolver`s; derived `float_columns` from `input_cols`;
+  added `F404_CYCLE.design_columns`; and proved the contract on vendored
+  `example_cycles/simple_turbojet.py` and
+  `example_cycles/high_bypass_turbofan.py` in `tests/cycle_spec_test.py`.
+  Also fixed NumPy 2.x `.item()` scalar assignments in vendored CEA
+  (`pycycle/thermo/cea/props_rhs.py:99`, `props_calcs.py:63,112`; latent
+  `np.complex` tracked in [#93](https://github.com/Jhawk414/F404/issues/93)).
+- **#86** (PR #89 + PR #92, [ADR-0009](../docs/adr/0009-deck-container-and-optional-pandas.md)):
+  Replaced required `pandas` with immutable columnar `f404.Deck` (`src/f404/deck.py`)
+  and moved `pandas` to optional `f404[pandas]` (`deck.to_dataframe()`).
+- **#38 (partial)** (PR #90): Raised `OD_BALANCE_BOUNDS['W']` from
+  `(25., 200.)` to `(25., 350.)` lbm/s to unblock cold high-subsonic points.
+  Regenerating committed decks is tracked in [#91](https://github.com/Jhawk414/F404/issues/91).
 
 - **Performance data spin-off:** Moved engine-specific F404 performance literature (`docs/unclassified_perf_data/`, 44 MB) to [Jhawk414/open-engine-data](https://github.com/Jhawk414/open-engine-data) ([`engines/f404/`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404)) and updated repo/ADR/reference links to point there. General aerothermal methods (`docs/references/`) remain in `F404`.
 - **#77** (design addendum in

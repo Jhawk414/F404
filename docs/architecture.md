@@ -15,7 +15,9 @@ F404/
 ├── src/f404/                   # F404 application code
 │   ├── engine_model.py         # MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule (A8)
 │   ├── mp_cycle.py             # MPMixedFlowTurbofan: DESIGN (dry mil) feeding one OD point; augmentor-loss constants
-│   ├── problems.py             # design() -> Engine: applies DesignInputs, scales W guesses, checks DESIGN feasibility, solves SLS mil and max AB
+│   ├── cycle_spec.py           # CycleSpec protocol, ODCommand, CORE_DECK_COLUMNS, validation, column extraction
+│   ├── deck.py                 # immutable columnar Deck container (stdlib csv + numpy; optional pandas bridge)
+│   ├── problems.py             # F404_CYCLE, design() -> Engine: applies inputs, checks DESIGN feasibility, prepares anchor
 │   ├── sweep_utils.py          # snake grid, bridge warm-starting, SweepRunner, result extraction
 │   ├── sweep_full_envelope.py  # sweep(), run_point(), run_sweeps() CLI driver, deck CSV writer
 │   ├── config.py               # Pydantic input models, YAML loading, range parsing
@@ -45,11 +47,14 @@ archived in
 ![F404 architecture and public API](f404_architecture.svg)
 
 `printer.py` prints the console tables for `verbose=True` and is left off the
-diagram. The package exports `DesignInputs`, `PlaSchedule`, `Engine`,
-`InfeasibleDesignError`, `DesignConvergenceError`, `design`, `run_point` and
-`sweep` ([ADR-0005](adr/0005-public-python-api.md),
+diagram. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
+`DesignConvergenceError`, `DesignInputs`, `Engine`, `F404_CYCLE`,
+`InfeasibleDesignError`, `ODCommand`, `PlaSchedule`, `design`, `run_point`,
+`sweep` and `validate_cycle_spec` ([ADR-0005](adr/0005-public-python-api.md),
 [ADR-0006](adr/0006-pla-definition.md),
-[ADR-0007](adr/0007-single-source-bounds-and-design-feasibility.md)).
+[ADR-0007](adr/0007-single-source-bounds-and-design-feasibility.md),
+[ADR-0009](adr/0009-deck-container-and-optional-pandas.md),
+[ADR-0010](adr/0010-multi-topology-cycle-spec.md)).
 
 ## DESIGN and OD
 
