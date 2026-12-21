@@ -9,6 +9,7 @@ The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)
 """
 from importlib.metadata import PackageNotFoundError, version
 
+from f404 import studio
 from f404.config import DesignInputs, PlaSchedule
 from f404.cycle_spec import (
     CORE_DECK_COLUMNS,
@@ -36,6 +37,6 @@ except PackageNotFoundError:
 __all__ = [
     'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck', 'DesignConvergenceError',
     'DesignInputs', 'Engine', 'F404_CYCLE', 'InfeasibleDesignError',
-    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'sweep',
+    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'studio', 'sweep',
     'validate_cycle_spec',
 ]
