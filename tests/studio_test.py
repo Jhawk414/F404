@@ -480,3 +480,21 @@ def test_design_study_runs_on_second_topology():
     assert len(dk) == 4
     assert bool(np.all(dk['converged']))
     assert 'in_comp_PR' in dk and 'OPR' in dk
+
+
+@pytest.mark.slow
+def test_problem_session_restores_dry_mil_before_anchor():
+    import warnings
+    from f404.studio.session import ProblemSession
+
+    session = ProblemSession(DesignInputs())
+    session.restore_base()
+    # Outputs reflect dry mil (zero afterburner fuel), not wet max AB.
+    assert _scalar(session.prob.get_val('OD.afterburner.Wfuel', units='lbm/s')) == 0.0
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
+    assert _scalar(eng.prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(11000.0, rel=1e-4)
+    stalls = [w for w in caught if 'OD.burner.out_stat' in str(w.message)]
+    assert stalls == [], [str(w.message) for w in stalls]
