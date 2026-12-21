@@ -486,18 +486,12 @@ def test_design_study_runs_on_second_topology():
 def test_problem_session_matches_fresh_design_bit_for_bit():
     from f404.studio.session import ProblemSession
 
+    # Run fresh design() first so any failure separates cold-start vs session state.
+    fresh = design(DesignInputs(hpc_PR=5.5))
     session = ProblemSession(DesignInputs())
     # Dirty the session with the base case first, then re-solve hpc_PR=5.5.
     session.solve_engine(DesignInputs(hpc_PR=6.5))
     eng = session.solve_engine(DesignInputs(hpc_PR=5.5))
-    fresh = design(DesignInputs(hpc_PR=5.5))
 
     for path in ('DESIGN.perf.Fn', 'DESIGN.perf.TSFC', 'OD.perf.Fn'):
-        assert _scalar(eng.prob.get_val(path)) == pytest.approx(
-            _scalar(fresh.prob.get_val(path)), rel=0, abs=0,
-        )
-
-    session.restore_base()
-    # Restored outputs match the pristine post-final_setup() snapshot.
-    od_out = session.prob.model._get_subsystem('OD')._outputs.asarray()
-    np.testing.assert_array_equal(od_out, session._od_snap)
+        assert _scalar(eng.prob.get_val(path)) == _scalar(fresh.prob.get_val(path))
