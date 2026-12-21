@@ -30,7 +30,7 @@ from openmdao.utils.om_warnings import SolverWarning
 
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
-from f404.problems import MAX_Tt7, MIL_Tt4, design
+from f404.problems import F404_CYCLE, MAX_Tt7, MIL_Tt4, default_throttle, design
 from f404.sweep_utils import build_snake_sweep, STATIC_MN, SweepRunner
 
 # ── Default sweep grid (shared by both modes) ────────────────────────────────
@@ -46,26 +46,11 @@ DEFAULT_DTS = [0., 10., 20., 30., 40., 50.,
 
 
 
-def default_throttle(top):
-    """Four levels down from ``top`` (mil Tt4 or max-AB Tt7), 200 R apart."""
-    return [top - 200. * k for k in range(4)]
-
-
 # The default engine's grids: Tt4 3100 -> 2500 R, Tt7 3607.68 -> 3007.68 R.
 DEFAULT_DRY_POWERS = default_throttle(MIL_Tt4)   # Tt4, degR
 DEFAULT_WET_POWERS = default_throttle(MAX_Tt7)   # Tt7, degR
 
-# MN 0.25 bridges only the jump back to static at each new power level.
-BRIDGE_THRESHOLD = {'alt': 2000, 'dTs': 30, 'power': 100, 'MN': 0.25}
 MAX_BRIDGE_STEPS = 5
-
-
-def _pla_bridge_threshold(schedules, inputs):
-    """Bridge threshold for PLA sweeps, keeping Tt4 and Tt7 jumps within
-    ``BRIDGE_THRESHOLD['power']`` (100 R) at the schedule's steepest slope."""
-    dry_slope = (inputs.mil_Tt4 - schedules.idle_Tt4) / (schedules.mil_pla - schedules.idle_pla)
-    wet_slope = (inputs.max_Tt7 - schedules.min_ab_Tt7) / (schedules.max_ab_pla - schedules.min_ab_pla)
-    return {**BRIDGE_THRESHOLD, 'power': BRIDGE_THRESHOLD['power'] / max(dry_slope, wet_slope)}
 
 def write_deck_csv(deck, path):
     """Write a cycle-deck ``Deck`` to CSV at full float64 precision.
@@ -97,19 +82,18 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     Parameters
     ----------
     engine : Engine
-        From ``design()``. Restored to its SLS max-AB anchor first, so earlier
+        From ``design()``. Restored to its anchor state first, so earlier
         calls don't steer the result. Afterwards ``engine.prob`` is solved at
         the last point only if that point converged.
-    mode : {'dry', 'wet'}, optional
-        Required when sweeping temperature ``throttle``; must be None when
-        sweeping ``pla`` (PLA selects dry/wet per point via ``engine.schedules``).
+    mode : str, optional
+        One of ``engine.cycle.modes`` when sweeping ``throttle`` (may be
+        omitted for single-mode cycles); must be None when sweeping ``pla``.
     mach, alt, dts, throttle, pla : list of float, float, or range string
         The axes, validated as for the CLI and YAML (``config.axis``):
         Mach ascending, alt ascending, dts hot then cold, throttle/pla descending.
-        ``throttle`` and ``pla`` are mutually exclusive. ``throttle`` is Tt4 dry
-        and Tt7 wet, degR; by default four levels 200 R apart down from the
-        engine's ``mil_Tt4`` or ``max_Tt7``. ``pla`` is GE engine-level PLA in
-        deg (ADR-0006), spanning dry and wet in one descending pass.
+        ``throttle`` and ``pla`` are mutually exclusive. ``throttle`` defaults
+        to ``engine.cycle.default_throttle(engine.inputs, mode)``. ``pla`` is
+        GE engine-level PLA in deg (ADR-0006) on cycles with ``supports_pla``.
     out_dir : path-like, optional
         Write ``cycle_deck_<mode>.csv`` (or ``cycle_deck_pla.csv`` for PLA)
         here; nothing is written if None.
@@ -119,45 +103,55 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     Returns
     -------
     Deck
-        One row per point, failed ones included: ``INPUT_COLUMNS`` (or
-        ``PLA_INPUT_COLUMNS`` for PLA), then ``DECK_COLUMNS`` (blank where the
-        point failed), then ``failure``.
+        One row per point, failed ones included:
+        ``engine.cycle.input_columns(mode)``, then ``engine.cycle.od_columns``
+        (blank where the point failed), then ``failure``.
     """
     if pla is not None:
         if throttle is not None:
             raise ValueError("throttle and pla are mutually exclusive")
         if mode is not None:
             raise ValueError("mode cannot be combined with pla; pla selects dry/wet automatically")
+        cycle = engine.cycle
+        if not cycle.supports_pla:
+            raise ValueError(f"cycle {cycle.name!r} does not support PLA sweeps")
         pla_vals = axis(pla, 'pla')
         for angle in pla_vals:
-            engine.schedules.resolve(angle, engine.inputs)
-        home = engine.home('pla')
+            cycle.resolve_command(angle, engine.inputs, 'pla', engine.schedules)
+        cycle_mode = 'pla'
+        home = engine.home(cycle_mode)
         points = build_snake_sweep(
             axis(alt, 'alt'), axis(dts, 'dts'), pla_vals, axis(mach, 'mach'))
         label, deck_name = 'PLA', 'cycle_deck_pla.csv'
-        threshold = _pla_bridge_threshold(engine.schedules, engine.inputs)
-        runner_kw = {
-            'command': lambda p: engine.schedules.resolve(p, engine.inputs),
-            'power_label': 'PLA', 'power_unit': 'deg', 'pla_column': True,
-        }
+        pla_column = True
     else:
-        if mode not in ('dry', 'wet'):
-            raise ValueError(f"mode must be 'dry' or 'wet', got {mode!r}")
+        cycle = F404_CYCLE if engine is None else engine.cycle
+        if mode is None and len(cycle.modes) == 1:
+            mode = cycle.modes[0]
+        if mode not in cycle.modes:
+            raise ValueError(f"mode must be one of {cycle.modes}, got {mode!r}")
+        cycle_mode = mode
         # The anchor's condition at this mode's top power. The default grids
         # start here, so their first point needs no bridge.
-        home = engine.home(mode)
+        home = engine.home(cycle_mode)
+        powers = cycle.default_throttle(engine.inputs, cycle_mode) if throttle is None else throttle
         points = build_snake_sweep(
             axis(alt, 'alt'), axis(dts, 'dts'),
-            axis(default_throttle(home['power']) if throttle is None else throttle,
-                 'throttle'),
+            axis(powers, 'throttle'),
             axis(mach, 'mach'))
-        label, deck_name = mode.capitalize(), f'cycle_deck_{mode}.csv'
-        threshold = BRIDGE_THRESHOLD
-        mil_tt4 = engine.inputs.mil_Tt4
-        runner_kw = {
-            'command': (lambda p: ('wet', mil_tt4, p)) if mode == 'wet' else (lambda p: ('dry', p, 0.)),
-            'power_label': 'Tt7' if mode == 'wet' else 'Tt4',
-        }
+        label, deck_name = cycle_mode.capitalize(), f'cycle_deck_{cycle_mode}.csv'
+        pla_column = False
+
+    power_label, power_unit = cycle.power_axis_meta(cycle_mode)
+    threshold = cycle.bridge_threshold(engine.inputs, cycle_mode, engine.schedules)
+    runner_kw = {
+        'command': lambda p: cycle.resolve_command(p, engine.inputs, cycle_mode, engine.schedules),
+        'power_label': power_label,
+        'power_unit': power_unit,
+        'pla_column': pla_column,
+        'od_columns': cycle.od_columns,
+        'input_columns': cycle.input_columns(cycle_mode),
+    }
 
     if verbose:
         print(f"\n{label} sweep matrix: {len(points)} points")
@@ -180,16 +174,16 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
 def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None, verbose=False):
     """Solve one OD condition of a sized engine and return its deck row.
 
-    The point is reached from the engine's SLS max-AB anchor through bridge
+    The point is reached from the engine's anchor state through bridge
     points, as a sweep reaches its first point, so the result doesn't depend
-    on earlier calls. Pass either ``throttle`` (with ``mode='dry'`` or
-    ``'wet'``) or ``pla`` (mode inferred from ``engine.schedules``); ``mach`` 0
-    is flown at 0.001.
+    on earlier calls. Pass either ``throttle`` (with ``mode`` from
+    ``engine.cycle.modes``, optional for single-mode cycles) or ``pla``
+    (mode inferred from ``engine.schedules``); ``mach`` 0 is flown at 0.001.
 
     Returns
     -------
     dict
-        ``INPUT_COLUMNS`` (or ``PLA_INPUT_COLUMNS``) + ``DECK_COLUMNS`` +
+        ``engine.cycle.input_columns(mode)`` + ``engine.cycle.od_columns`` +
         ``failure``. A point that fails is returned with ``converged`` False
         and NaN outputs, not raised. When it converged, ``engine.prob`` is left
         solved at it, so it can be read or differentiated; when it failed, it

@@ -39,9 +39,13 @@ The engine is sized once, at SLS dry mil (11,000 lbf, Tt4 3100 R). Max AB is Tt7
 
 ![F404 architecture and public API](docs/f404_architecture.svg)
 
-The CLI and Python calls share one path through `config`, `problems` and the sweep
-modules. See [`docs/architecture.md`](docs/architecture.md) for the repo layout and
-the life of an `Engine`.
+The CLI and Python calls share one path through `config`, `cycle_spec`,
+`problems` and the sweep modules. `sweep()` returns an immutable `Deck`
+([ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)), and
+`design()` accepts any topology implementing `CycleSpec`
+([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)). See
+[`docs/architecture.md`](docs/architecture.md) for the repo layout and the life
+of an `Engine`.
 
 ## Installation
 

@@ -26,8 +26,15 @@ POINT_LISTS = ['only in base', 'only in new', 'converged only in base',
 
 def match_key(deck):
     """Columns that identify a row in ``deck``: PLA decks match on PLA so
-    schedule recalibrations report T4_cmd/T7_cmd shifts as output changes."""
-    return _PLA_KEY if 'PLA' in deck else _KEY
+    schedule recalibrations report T4_cmd/T7_cmd shifts as output changes;
+    other decks match on their ``*_cmd`` columns (falling back to ``_KEY``
+    for legacy pre-#27 decks)."""
+    if 'PLA' in deck:
+        return _PLA_KEY
+    cmd_cols = [c for c in deck.columns if c.endswith('_cmd')]
+    if cmd_cols:
+        return ['mode', 'alt', 'dTs', 'MN', *cmd_cols]
+    return _KEY
 
 
 def read_deck(path):
@@ -47,7 +54,7 @@ def _with_inputs(deck, other):
     is rounded to 1 R if ``other`` has no commands either. Decks from before
     PR #34 have no ``mode``; it is read off FAR_ab.
     """
-    if 'T4_cmd' in deck:
+    if 'T4_cmd' in deck or any(c.endswith('_cmd') for c in deck.columns):
         return deck
     out = deck
     if 'mode' not in out:

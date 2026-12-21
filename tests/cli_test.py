@@ -745,10 +745,10 @@ def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_pa
         def run_sweep(self, points, **kwargs):
             rows = []
             for pt in points:
-                mode, tt4, tt7 = self._command(pt['power'])
-                rows.append({'mode': mode, 'converged': True, 'alt': pt['alt'],
+                cmd = self._command(pt['power'])
+                rows.append({'mode': cmd.mode, 'converged': True, 'alt': pt['alt'],
                              'dTs': pt['dTs'], 'MN': pt['MN'],
-                             'T4_cmd': tt4, 'T7_cmd': tt7, 'Fn': 11000.})
+                             **cmd.row_fields, 'Fn': 11000.})
             return Deck.from_rows(rows)
 
     monkeypatch.setattr(sfe, 'SweepRunner', FakeRunner)
