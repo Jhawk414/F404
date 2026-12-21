@@ -46,6 +46,7 @@ Two upcoming milestones need a single cycle-agnostic boundary:
    - Export `F404_CYCLE` (`F404CycleSpec`) from `f404` and use it as the default `cycle=` parameter in `design()` and the default `cycle` field on `Engine`.
    - Keep `DECK_COLUMNS`, `INPUT_COLUMNS`, `PLA_INPUT_COLUMNS`, `DESIGN_INPUT_PATHS`, `f404 verify`, and legacy 3-tuple command support in `SweepRunner` intact.
    - Allow omitting `mode` in `sweep()` / `run_point()` when `len(engine.cycle.modes) == 1`; F404 (`('dry', 'wet')`) still requires `mode='dry'` or `'wet'` when `pla` is not given.
+   - In `_check_design_feasibility()`, emit the specific-thrust range hint only when `'W'` is the sole saturated `DESIGN` balance, `inputs` defines `fn_target`, and `DESIGN.perf.Fn` exists; otherwise fall back to the generic saturated-balance message.
    - Generalize `compare_decks.match_key(deck)` to match non-F404 `*_cmd` columns (`['mode', 'alt', 'dTs', 'MN', *cmd_cols]`) while keeping F404 throttle, PLA, and pre-`#27` deck behavior unchanged.
    - Defer CLI `--cycle` and `run.yml` `cycle:` selection until a second first-party cycle ships inside the `f404` package.
 
