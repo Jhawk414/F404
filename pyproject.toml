@@ -37,7 +37,8 @@ test = [
     "pytest-xdist>=3.2.1",
 ]
 pandas = ["pandas"]
-all = ["f404[test,pandas]"]
+plot = ["matplotlib"]
+all = ["f404[test,pandas,plot]"]
 
 [project.scripts]
 f404 = "f404.cli:main"
@@ -53,6 +54,7 @@ packages = [
     # F404 application code (src/ layout) shares this distribution with the
     # vendored pycycle/ library, so one editable install covers the repo.
     "f404",
+    "f404.studio",
     "pycycle",
     "pycycle.elements",
     "pycycle.elements.test",

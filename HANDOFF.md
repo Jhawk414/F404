@@ -1,7 +1,7 @@
-# F404 handoff — 12 Dec 2026
+# F404 handoff — 20 Dec 2026
 
 Current state and next work only. Earlier session history is in
-`git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
+`git log --follow -- HANDOFF.md` and `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
 
 ## Current model and verification
 
@@ -15,13 +15,13 @@ Current state and next work only. Earlier session history is in
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
   levels: **792 points per mode**. Committed pre-`#77` decks converge
   **643/792** dry and **663/792** wet (`BPR` capped at `1.0`).
-  [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
+  [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **400 tests (368 fast, 32 slow)**, covering
+- The full local suite collects **414 tests (376 fast, 38 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
-  proofs, and validation. Fast PR CI runs serially and excludes tests
+  proofs, `f404.studio` studies/sensitivities, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
   coverage on `ubuntu-latest` py3.12 only) on `main`, manual dispatch, or the
@@ -29,36 +29,53 @@ Current state and next work only. Earlier session history is in
 
 Architecture records:
 
-- [ADR-0001](../docs/adr/0001-single-engine-sizing.md): one engine sized dry;
+- [ADR-0001](docs/adr/0001-single-engine-sizing.md): one engine sized dry;
   its old two-OD topology is superseded by ADR-0002.
-- [ADR-0002](../docs/adr/0002-single-od-topology.md): single OD, Kumar loss,
+- [ADR-0002](docs/adr/0002-single-od-topology.md): single OD, Kumar loss,
   explicit wet A8 law.
-- [ADR-0003](../docs/adr/0003-fail-fast-sweep.md): 20-iteration sweep cap and
+- [ADR-0003](docs/adr/0003-fail-fast-sweep.md): 20-iteration sweep cap and
   rollback of unsuccessful bridges. Model/cold-solve default remains 50.
-- [ADR-0004](../docs/adr/0004-verify-install-check.md): `f404 verify`, 1e-6
+- [ADR-0004](docs/adr/0004-verify-install-check.md): `f404 verify`, 1e-6
   relative tolerance on a fixed solve path.
-- [ADR-0005](../docs/adr/0005-public-python-api.md): the public Python API.
-- [ADR-0006](../docs/adr/0006-pla-definition.md): GE engine-level PLA
+- [ADR-0005](docs/adr/0005-public-python-api.md): the public Python API.
+- [ADR-0006](docs/adr/0006-pla-definition.md): GE engine-level PLA
   definition, provisional `PlaSchedule`, and unified PLA sweep axis.
-- [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md):
+- [ADR-0007](docs/adr/0007-single-source-bounds-and-design-feasibility.md):
   single-source balance bounds, `InfeasibleDesignError` /
   `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
-- [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md):
+- [ADR-0008](docs/adr/0008-package-identity-and-pycycle-vendoring.md):
   `f404` package identity, PEP 621 `pyproject.toml` + `setuptools-scm`
   (`v*` tags), and keeping vendored `pycycle/` until upstream releases
   `OpenMDAO/pyCycle#117`.
-- [ADR-0009](../docs/adr/0009-deck-container-and-optional-pandas.md):
+- [ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md):
   immutable columnar `Deck` container (`stdlib csv` + `numpy`) replacing
   required `pandas` (`f404[pandas]` optional extra).
-- [ADR-0010](../docs/adr/0010-multi-topology-cycle-spec.md):
+- [ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md):
   thin Python `CycleSpec` protocol, frozen `ODCommand` dataclass,
   `CORE_DECK_COLUMNS`, and `F404_CYCLE` default decoupling `Engine`,
   `design()`, `SweepRunner`, `sweep()`, `run_point()`, and `compare_decks()`
   from `MPMixedFlowTurbofan`.
+- [ADR-0011](docs/adr/0011-f404-studio.md):
+  `src/f404/studio/` package (`ProblemSession`, `DesignStudy`, `jacobian()`,
+  `sensitivities()`, lazy `matplotlib` plotting), resolving all six `#46`
+  gaps and preparing reusable infrastructure for calibration (`#48`).
 
 ## Latest work
 
-- **#82** ([ADR-0010](../docs/adr/0010-multi-topology-cycle-spec.md)): Added
+- **#46** ([ADR-0011](docs/adr/0011-f404-studio.md)): Added
+  `src/f404/studio/` (`session.py`, `study.py`, `sensitivities.py`, `plot.py`,
+  `__init__.py`) and exported `studio` from `f404`. Added optional
+  `f404[plot]` (`matplotlib`) to `pyproject.toml`, opt-in
+  `diagnostics=False` hook on `SweepRunner` / `sweep()` / `run_point()`,
+  `in_<field>` input prefixes, bit-for-bit `workers=1` vs. `workers=4` parity
+  via full `DESIGN`+`OD` output/`PsResid` snapshots, PLA support in
+  `od_points`, matrix-level `studio.jacobian()` underneath
+  `studio.sensitivities()`, built-in `specific_thrust` and
+  `thermal_efficiency` helpers, `docs/guide/studio.md`, and
+  `tests/studio_test.py`. Also folded in PR #94's optional comment-placement
+  nit in `src/f404/sweep_utils.py`.
+
+- **#82** ([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)): Added
   `src/f404/cycle_spec.py` (`CORE_DECK_COLUMNS`, `ODCommand`, `CycleSpec`,
   `validate_cycle_spec()`, `extract_columns()`) and `F404_CYCLE` in
   `problems.py`. Decoupled `Engine`, `design()`, `SweepRunner`, `sweep()`,
@@ -70,7 +87,7 @@ Architecture records:
   Also fixed NumPy 2.x `.item()` scalar assignments in vendored CEA
   (`pycycle/thermo/cea/props_rhs.py:99`, `props_calcs.py:63,112`; latent
   `np.complex` tracked in [#93](https://github.com/Jhawk414/F404/issues/93)).
-- **#86** (PR #89 + PR #92, [ADR-0009](../docs/adr/0009-deck-container-and-optional-pandas.md)):
+- **#86** (PR #89 + PR #92, [ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)):
   Replaced required `pandas` with immutable columnar `f404.Deck` (`src/f404/deck.py`)
   and moved `pandas` to optional `f404[pandas]` (`deck.to_dataframe()`).
 - **#38 (partial)** (PR #90): Raised `OD_BALANCE_BOUNDS['W']` from
@@ -79,7 +96,7 @@ Architecture records:
 
 - **Performance data spin-off:** Moved engine-specific F404 performance literature (`docs/unclassified_perf_data/`, 44 MB) to [Jhawk414/open-engine-data](https://github.com/Jhawk414/open-engine-data) ([`engines/f404/`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404)) and updated repo/ADR/reference links to point there. General aerothermal methods (`docs/references/`) remain in `F404`.
 - **#77** (design addendum in
-  [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
+  [ADR-0007](docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
   Widened non-`W` cycle bounds (`DESIGN_BALANCE_BOUNDS`: `BPR` `0.05–3.0`,
   `hpt_PR` `1.001–5.0`, `lpt_PR` `1.001–6.0`; `OD_BALANCE_BOUNDS`: `BPR`
   `0.05–4.0`), scaled `DESIGN` and `OD` `W` bounds by `fn_target / 11000`,
@@ -91,7 +108,7 @@ Architecture records:
   difference.
 - [PR #81](https://github.com/Jhawk414/F404/pull/81) (`v0.5.1`) closes
   [#80](https://github.com/Jhawk414/F404/issues/80) (design:
-  [ADR-0008](../docs/adr/0008-package-identity-and-pycycle-vendoring.md)).
+  [ADR-0008](docs/adr/0008-package-identity-and-pycycle-vendoring.md)).
   Migrated distribution metadata from `setup.py` (`om-pycycle`) to PEP 621
   `pyproject.toml` under `name = "f404"` with `setuptools-scm` reading
   `v[0-9]*` tags (plus `.git_archival.txt` for tagged archives), pruned
@@ -107,7 +124,7 @@ Architecture records:
   ([#78](https://github.com/Jhawk414/F404/issues/78), `backlog`).
 - [PR #76](https://github.com/Jhawk414/F404/pull/76) (`v0.5.0`) closes
   [#57](https://github.com/Jhawk414/F404/issues/57) (design:
-  [ADR-0007](../docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
+  [ADR-0007](docs/adr/0007-single-source-bounds-and-design-feasibility.md)).
   Unified DESIGN and OD `BalanceComp` bounds into `DESIGN_BALANCE_BOUNDS` and
   `OD_BALANCE_BOUNDS` in `engine_model.py` (deleting `sweep_utils._OD_BOUNDS`
   and its drift test), shared `_scalar()` and `saturated_balances()`, scaled
@@ -150,7 +167,7 @@ Architecture records:
   [#30](https://github.com/Jhawk414/F404/issues/30),
   [#64](https://github.com/Jhawk414/F404/issues/64),
   [#65](https://github.com/Jhawk414/F404/issues/65);
-  [ADR-0006](../docs/adr/0006-pla-definition.md)). Added frozen `PlaSchedule`
+  [ADR-0006](docs/adr/0006-pla-definition.md)). Added frozen `PlaSchedule`
   on GE engine-level PLA (`31°` flight idle to `87°` MIL to `92.5°` AB gate to
   `130°` max AB; provisional `idle_Tt4 = 2500 R`, `min_ab_Tt7 = 1900 R`),
   attached via `design(inputs, *, schedules=PlaSchedule())`. `run_point(...,
@@ -167,8 +184,8 @@ Architecture records:
 - **Public Python API** ([PR #58](https://github.com/Jhawk414/F404/pull/58);
   closes [#47](https://github.com/Jhawk414/F404/issues/47),
   [#17](https://github.com/Jhawk414/F404/issues/17);
-  [ADR-0005](../docs/adr/0005-public-python-api.md);
-  [`docs/guide/python.md`](../docs/guide/python.md)). Exported `DesignInputs`,
+  [ADR-0005](docs/adr/0005-public-python-api.md);
+  [`docs/guide/python.md`](docs/guide/python.md)). Exported `DesignInputs`,
   `Engine`, `design`, `run_point`, and `sweep`, with `problems.DESIGN_INPUT_PATHS`
   mapping each field to its model path and CLI commands routing through the same
   entry points. `run_point()` and `sweep()` restore the SLS max-AB anchor before
@@ -252,7 +269,7 @@ PDF searches when available.
   18.1°, N1 4089 rpm, N2 10933 rpm, PS3 36.2 psia, A8 75.7% open. T5 444°C
   has an unverified station label. Relevant to #25 and dry #8; see the report
   indexed in the performance-data README for provenance and uncertainties.
-- [`docs/references/README.md`](../docs/references/README.md) holds general
+- [`docs/references/README.md`](docs/references/README.md) holds general
   aerothermal methods separately from F404 validation data. Kumar (1980) is
   the augmentor-loss source; `[M-THY]` denotes analytic results.
 

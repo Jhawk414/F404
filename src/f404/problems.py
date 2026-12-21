@@ -501,6 +501,77 @@ def _ps_resids(prob):
     return list(od.system_iter(recurse=True, typ=PsResid))
 
 
+def _validate_cycle_args(cycle, inputs, schedules):
+    """Validate ``cycle``, ``inputs``, and ``schedules`` through the cycle's models."""
+    validate_cycle_spec(cycle)
+    raw_inputs = cycle.inputs_model() if inputs is None else inputs
+    validated_inputs = cycle.inputs_model.model_validate(raw_inputs)
+    if cycle.schedules_model is None:
+        if schedules is not None:
+            raise ValueError(f"cycle {cycle.name!r} does not accept schedules")
+        validated_schedules = None
+    else:
+        raw_schedules = cycle.schedules_model() if schedules is None else schedules
+        validated_schedules = cycle.schedules_model.model_validate(raw_schedules)
+    return validated_inputs, validated_schedules
+
+
+def _apply_raw_overrides(prob, raw_overrides):
+    """Apply raw OpenMDAO-path overrides ``{path: val | (val, units)}``."""
+    if not raw_overrides:
+        return
+    for path, value in raw_overrides.items():
+        if isinstance(value, tuple) and len(value) == 2:
+            val, units = value
+            prob.set_val(path, val, units=units)
+        else:
+            prob.set_val(path, value)
+
+
+def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=None):
+    """Build, setup, and populate a fresh ``om.Problem`` for ``cycle``."""
+    prob = om.Problem(reports=False)
+    prob.model = mp = cycle.build_model(inputs, design_bounds, od_bounds)
+    prob.setup()
+    od = mp.od_pt
+    cycle.apply_design_inputs(prob, inputs, design_bounds)
+    cycle.apply_od_inputs(prob, od, inputs, od_bounds)
+    _apply_raw_overrides(prob, raw_overrides)
+    return prob, od
+
+
+def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
+                              *, verbose=False, on_mil=None):
+    """Run DESIGN, check feasibility, prepare the OD anchor, and wrap in ``Engine``."""
+    prob.set_solver_print(level=-1)
+    if verbose:
+        prob.set_solver_print(level=2, depth=1)
+        print("=" * 60)
+        print("Running DESIGN (dry mil) + OD at SLS mil...")
+        print("=" * 60)
+    try:
+        prob.run_model()
+    except (om.AnalysisError, RuntimeError) as exc:
+        _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
+        raise
+    _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
+    if verbose and isinstance(cycle, F404CycleSpec):
+        page_viewer(prob, 'DESIGN', afterburn=False)
+        page_viewer(prob, od)
+    if on_mil is not None:
+        on_mil(prob, od)
+
+    cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
+    if verbose and isinstance(cycle, F404CycleSpec):
+        page_viewer(prob, od)
+    return Engine(
+        prob, inputs, _od_outputs(prob).copy(),
+        tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
+        schedules, MappingProxyType(dict(od_bounds)), cycle.od_unchecked_lower,
+        cycle,
+    )
+
+
 def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
     """Size the engine and solve OD at its anchor condition.
 
@@ -537,16 +608,7 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
     openmdao.api.AnalysisError
         OD did not converge after a feasible DESIGN solve.
     """
-    validate_cycle_spec(cycle)
-    raw_inputs = cycle.inputs_model() if inputs is None else inputs
-    validated_inputs = cycle.inputs_model.model_validate(raw_inputs)
-    if cycle.schedules_model is None:
-        if schedules is not None:
-            raise ValueError(f"cycle {cycle.name!r} does not accept schedules")
-        validated_schedules = None
-    else:
-        raw_schedules = cycle.schedules_model() if schedules is None else schedules
-        validated_schedules = cycle.schedules_model.model_validate(raw_schedules)
+    validated_inputs, validated_schedules = _validate_cycle_args(cycle, inputs, schedules)
     return _solve(validated_inputs, verbose, validated_schedules, cycle=cycle)
 
 
@@ -556,39 +618,8 @@ def _solve(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE):
     (used by ``f404 verify``)."""
     design_bounds = cycle.design_bounds(inputs)
     od_bounds = cycle.od_bounds(inputs)
-
-    prob = om.Problem(reports=False)
-    prob.model = mp = cycle.build_model(inputs, design_bounds, od_bounds)
-    prob.setup()
-
-    od = mp.od_pt
-    cycle.apply_design_inputs(prob, inputs, design_bounds)
-    cycle.apply_od_inputs(prob, od, inputs, od_bounds)
-
-    prob.set_solver_print(level=-1)
-    if verbose:
-        prob.set_solver_print(level=2, depth=1)
-        print("=" * 60)
-        print("Running DESIGN (dry mil) + OD at SLS mil...")
-        print("=" * 60)
-    try:
-        prob.run_model()
-    except (om.AnalysisError, RuntimeError) as exc:
-        _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
-        raise
-    _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
-    if verbose and isinstance(cycle, F404CycleSpec):
-        page_viewer(prob, 'DESIGN', afterburn=False)
-        page_viewer(prob, od)
-    if on_mil is not None:
-        on_mil(prob, od)
-
-    cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
-    if verbose and isinstance(cycle, F404CycleSpec):
-        page_viewer(prob, od)
-    return Engine(
-        prob, inputs, _od_outputs(prob).copy(),
-        tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
-        schedules, MappingProxyType(dict(od_bounds)), cycle.od_unchecked_lower,
-        cycle,
+    prob, od = _build_problem(cycle, inputs, design_bounds, od_bounds)
+    return _solve_configured_problem(
+        prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
+        verbose=verbose, on_mil=on_mil,
     )

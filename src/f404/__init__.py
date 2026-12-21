@@ -33,9 +33,17 @@ except PackageNotFoundError:
     # an installed distribution.
     __version__ = '0.0.0.dev0'
 
+
+def __getattr__(name):
+    if name == 'studio':
+        import importlib
+        return importlib.import_module('f404.studio')
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck', 'DesignConvergenceError',
     'DesignInputs', 'Engine', 'F404_CYCLE', 'InfeasibleDesignError',
-    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'sweep',
+    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'studio', 'sweep',
     'validate_cycle_spec',
 ]

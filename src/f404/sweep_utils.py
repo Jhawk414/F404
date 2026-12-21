@@ -123,13 +123,30 @@ def generate_bridge_points(pt_from, pt_to, n_steps):
 INPUT_COLUMNS = ['mode', 'converged', 'alt', 'dTs', 'MN', 'T4_cmd', 'T7_cmd']
 PLA_INPUT_COLUMNS = ['mode', 'converged', 'alt', 'dTs', 'MN', 'PLA', 'T4_cmd', 'T7_cmd']
 
-# Deck output columns read straight off the OD point: name -> (path under the
-# point, units), blank on a failed point. The first block is the original
-# performance schema, in its original order; the rest add the station data
-# that downstream work reads: augmentor inlet (#33), compressor operating
-# point and stall margin (#8), turbine exit temperatures (T5 is the F404's
-# T5.6 control temperature), and the nozzle inlet and exit states a
-# method-of-characteristics nozzle tool needs.
+def solver_diagnostics(prob, pt, bounds, unchecked_lower=()):
+    """Capture Newton iterations, residual norm, and bound hits for subsystem ``pt``."""
+    newton_iters = None
+    final_residual = float('nan')
+    try:
+        sub = prob.model._get_subsystem(pt)
+        iters = getattr(sub.nonlinear_solver, '_iter_count', None)
+        newton_iters = None if iters is None else int(iters)
+        if hasattr(sub, '_residuals'):
+            final_residual = float(sub._residuals.get_norm())
+    except (AttributeError, KeyError, ValueError, TypeError):
+        pass
+    try:
+        hits = saturated_balances(prob, pt, bounds, unchecked_lower=unchecked_lower)
+        bound_clipped = ','.join(f'balance.{h[0]}' for h in hits) or None
+    except (AttributeError, KeyError, ValueError, TypeError):
+        bound_clipped = None
+    return {
+        'newton_iters': newton_iters,
+        'final_residual': final_residual,
+        'bound_clipped': bound_clipped,
+    }
+
+
 def _f404_opr(prob, pt):
     return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
 
@@ -153,6 +170,13 @@ def _f404_command(mode, tt4, tt7, *, pla=None):
     )
 
 
+# Deck output columns read straight off the OD point: name -> (path under the
+# point, units) or a callable (prob, pt) -> float, blank on a failed point.
+# The first block is the original performance schema, in its original order;
+# the rest add the station data that downstream work reads: augmentor inlet
+# (#33), compressor operating point and stall margin (#8), turbine exit
+# temperatures (T5 is the F404's T5.6 control temperature), and the nozzle
+# inlet and exit states a method-of-characteristics nozzle tool needs.
 DECK_COLUMNS = {
     'Fn':       ('perf.Fn', 'lbf'),
     'Fg':       ('perf.Fg', 'lbf'),
@@ -213,6 +237,9 @@ DECK_COLUMNS = {
 # Why a point failed: an exception name, 'bound:<state>' or 'target'. Last
 # column, blank when converged.
 FAILURE_COLUMN = 'failure'
+
+# Optional per-point solver diagnostics emitted when SweepRunner(diagnostics=True).
+DIAGNOSTIC_COLUMNS = ['newton_iters', 'final_residual', 'bound_clipped', 'bridge_failed']
 
 
 def extract_od_results(prob, pt, columns=None):
@@ -280,7 +307,7 @@ class SweepRunner:
     def __init__(self, prob, od_pt, command, *, power_label='power',
                  power_unit='R', pla_column=False, verbose=True,
                  bounds=None, unchecked_lower=None,
-                 od_columns=None, input_columns=None):
+                 od_columns=None, input_columns=None, diagnostics=False):
         self.prob = prob
         self.od_pt = od_pt
         self._command = command
@@ -297,9 +324,18 @@ class SweepRunner:
             (PLA_INPUT_COLUMNS if pla_column else INPUT_COLUMNS)
             if input_columns is None else list(input_columns)
         )
+        self._diagnostics = bool(diagnostics)
         # Snapshot of the most recently converged OD state — used to restore a
         # clean warm-start before retrying a failed point with safe linesearch.
         self._last_good_state = None
+
+    def _capture_diagnostics(self, *, bridge_failed=False):
+        """Read Newton iteration count, residual norm, and bound hits before rollback."""
+        diag = solver_diagnostics(
+            self.prob, self.od_pt, self._bounds, unchecked_lower=self._unchecked_lower,
+        )
+        diag['bridge_failed'] = bool(bridge_failed)
+        return diag
 
     def _od_newton(self):
         """Get the OD subsystem's Newton solver."""
@@ -494,6 +530,7 @@ class SweepRunner:
             self._last_good_state = self._snapshot_state()
 
         for i, pt_cond in enumerate(sweep_points):
+            bridge_failed = False
             # Check if bridge points are needed
             if prev_pt is not None:
                 needs_bridge = any(abs(pt_cond[key] - prev_pt[key]) > limit
@@ -506,10 +543,12 @@ class SweepRunner:
                               f"{power_label}={bp['power']:6.1f} {power_unit}")
                         self._set_od_conditions(bp)
                         bridge_ok = self._run_bridge()
-                        if not bridge_ok and self._last_good_state is not None:
-                            # Hard failure (bound saturation / NaN) — restore
-                            # so the next bridge doesn't inherit blown-up state.
-                            self._restore_state(self._last_good_state)
+                        if not bridge_ok:
+                            bridge_failed = True
+                            if self._last_good_state is not None:
+                                # Hard failure (bound saturation / NaN) — restore
+                                # so the next bridge doesn't inherit blown-up state.
+                                self._restore_state(self._last_good_state)
 
             # Run the actual sweep point — fast linesearch first, fall back to
             # safe (Armijo backtracking) only if the fast attempt diverges.
@@ -539,6 +578,8 @@ class SweepRunner:
                    **cmd.row_fields, FAILURE_COLUMN: failure}
             if self._pla_column and 'PLA' not in row:
                 row['PLA'] = pt_cond['power']
+            if self._diagnostics:
+                row.update(self._capture_diagnostics(bridge_failed=bridge_failed))
             results.append(row)
             if failure is None:
                 row.update(extract_od_results(self.prob, self.od_pt, self._od_columns))
@@ -558,10 +599,13 @@ class SweepRunner:
             prev_pt = pt_cond
 
         input_cols = self._input_columns
+        extra_cols = DIAGNOSTIC_COLUMNS if self._diagnostics else []
         float_cols = set(self._od_columns) | (set(input_cols) - {'mode', 'converged'})
+        if self._diagnostics:
+            float_cols.add('final_residual')
         deck = Deck.from_rows(
             results,
-            columns=input_cols + list(self._od_columns) + [FAILURE_COLUMN],
+            columns=input_cols + list(self._od_columns) + [FAILURE_COLUMN] + extra_cols,
             float_columns=float_cols,
         )
         log.info("Sweep complete: %d / %d points converged",
