@@ -26,8 +26,16 @@ POINT_LISTS = ['only in base', 'only in new', 'converged only in base',
 
 def match_key(deck):
     """Columns that identify a row in ``deck``: PLA decks match on PLA so
-    schedule recalibrations report T4_cmd/T7_cmd shifts as output changes."""
-    return _PLA_KEY if 'PLA' in deck else _KEY
+    schedule recalibrations report T4_cmd/T7_cmd shifts as output changes;
+    non-F404 decks match on their ``*_cmd`` columns."""
+    if 'PLA' in deck:
+        return _PLA_KEY
+    if 'T4_cmd' in deck and 'T7_cmd' in deck:
+        return _KEY
+    cmd_cols = [c for c in deck.columns if c.endswith('_cmd')]
+    if cmd_cols:
+        return ['mode', 'alt', 'dTs', 'MN', *cmd_cols]
+    return _KEY
 
 
 def read_deck(path):

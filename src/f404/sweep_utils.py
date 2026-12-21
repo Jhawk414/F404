@@ -12,6 +12,7 @@ import logging
 import numpy as np
 import openmdao.api as om
 
+from f404.cycle_spec import ODCommand, extract_columns
 from f404.deck import Deck
 
 from f404.engine_model import (
@@ -191,9 +192,9 @@ DECK_COLUMNS = {
 FAILURE_COLUMN = 'failure'
 
 
-def extract_od_results(prob, pt):
+def extract_od_results(prob, pt, columns=None):
     """
-    Extract the deck row (``DECK_COLUMNS``) from a converged OD solution.
+    Extract the deck row from a converged OD solution.
 
     Parameters
     ----------
@@ -201,20 +202,40 @@ def extract_od_results(prob, pt):
         The solved problem.
     pt : str
         Point name (e.g. 'OD').
+    columns : mapping, optional
+        Column spec mapping ``{name: (rel_path, units) | callable | None}``.
+        Defaults to ``DECK_COLUMNS``.
 
     Returns
     -------
     dict
-        Performance results, in ``DECK_COLUMNS`` order.
+        Performance results, in ``columns`` order.
     """
-    row = {}
-    for name, spec in DECK_COLUMNS.items():
-        if spec is None:
-            row[name] = _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
-        else:
-            path, units = spec
-            row[name] = _scalar(prob.get_val(f'{pt}.{path}', units=units))
-    return row
+    cols = DECK_COLUMNS if columns is None else columns
+    normalized = {
+        name: ((lambda p, pt_: _scalar(p[f'{pt_}.fan.PR'] * p[f'{pt_}.hpc.PR'])) if spec is None else spec)
+        for name, spec in cols.items()
+    }
+    return extract_columns(prob, pt, normalized)
+
+
+def _normalize_command(result):
+    """Accept either an ``ODCommand`` or a legacy ``(mode, tt4, tt7)`` tuple."""
+    if isinstance(result, ODCommand):
+        return result
+    mode, tt4, tt7 = result
+    targets = [('burner.Fl_O:tot:T', tt4, 'degR', _TARGET_TOL_DEGR)]
+    if mode == 'wet':
+        targets.append(('afterburner.Fl_O:tot:T', tt7, 'degR', _TARGET_TOL_DEGR))
+    return ODCommand(
+        mode=mode,
+        writes=(
+            ('balance.rhs:FAR_core', tt4, 'degR'),
+            ('aug_ctrl.Tt7_cmd', tt7, 'degR'),
+        ),
+        targets=tuple(targets),
+        row_fields={'T4_cmd': tt4, 'T7_cmd': tt7},
+    )
 
 
 class SweepRunner:
@@ -251,7 +272,8 @@ class SweepRunner:
 
     def __init__(self, prob, od_pt, command, *, power_label='power',
                  power_unit='R', pla_column=False, verbose=True,
-                 bounds=None, unchecked_lower=None):
+                 bounds=None, unchecked_lower=None,
+                 od_columns=None, input_columns=None):
         self.prob = prob
         self.od_pt = od_pt
         self._command = command
@@ -262,6 +284,11 @@ class SweepRunner:
         self._bounds = OD_BALANCE_BOUNDS if bounds is None else bounds
         self._unchecked_lower = (
             OD_UNCHECKED_LOWER if unchecked_lower is None else frozenset(unchecked_lower)
+        )
+        self._od_columns = DECK_COLUMNS if od_columns is None else od_columns
+        self._input_columns = (
+            (PLA_INPUT_COLUMNS if pla_column else INPUT_COLUMNS)
+            if input_columns is None else list(input_columns)
         )
         # Snapshot of the most recently converged OD state — used to restore a
         # clean warm-start before retrying a failed point with safe linesearch.
@@ -278,9 +305,9 @@ class SweepRunner:
         'safe' (maxiter=5): up to 5 Armijo backtracks — robust fallback for
                             points that fail with the fast linesearch.
         """
-        self._od_newton().linesearch.options['maxiter'] = (
-            0 if mode == 'fast' else 5
-        )
+        ls = self._od_newton().linesearch
+        if ls is not None and 'maxiter' in ls.options:
+            ls.options['maxiter'] = 0 if mode == 'fast' else 5
 
     def _snapshot_state(self):
         """Capture the FULL OD output vector (all implicit Newton states).
@@ -309,16 +336,16 @@ class SweepRunner:
     def _set_od_conditions(self, cond):
         """Set a sweep point's flight conditions and power level on the OD point.
 
-        Returns ``(mode, Tt4_cmd, Tt7_cmd)``.
+        Returns an ``ODCommand``.
         """
         pt = self.od_pt
         self.prob.set_val(f'{pt}.fc.alt', cond['alt'], units='ft')
         self.prob.set_val(f'{pt}.fc.dTs', cond['dTs'], units='degR')
         self.prob.set_val(f'{pt}.fc.MN', cond['MN'])
-        mode, tt4, tt7 = self._command(cond['power'])
-        self.prob.set_val(f'{pt}.balance.rhs:FAR_core', tt4, units='degR')
-        self.prob.set_val(f'{pt}.aug_ctrl.Tt7_cmd', tt7, units='degR')
-        return mode, tt4, tt7
+        cmd = _normalize_command(self._command(cond['power']))
+        for rel_path, value, units in cmd.writes:
+            self.prob.set_val(f'{pt}.{rel_path}', value, units=units)
+        return cmd
 
     def _state_at_bounds(self):
         """Return the first OD BalanceComp state at/near its bound, else None.
@@ -341,26 +368,19 @@ class SweepRunner:
         return f'balance.{hits[0][0]}' if hits else None
 
     def _target_met(self, target):
-        """Verify the FAR balances actually drove T4 (and T7, if wet) to target.
+        """Verify every post-solve target declared by ``target``.
 
-        ``target`` is the resolved ``(mode, Tt4_cmd, Tt7_cmd)`` tuple.
+        ``target`` is an ``ODCommand`` or legacy ``(mode, Tt4_cmd, Tt7_cmd)`` tuple.
         """
         pt = self.od_pt
-        mode, tt4, tt7 = target
-        try:
-            t4 = _scalar(self.prob.get_val(f'{pt}.burner.Fl_O:tot:T',
-                                           units='degR'))
-        except Exception:
-            return False
-        if not (abs(t4 - tt4) <= _TARGET_TOL_DEGR):
-            return False
-        if mode == 'wet':
+        cmd = _normalize_command(target)
+        for rel_path, expected, units, abs_tol in cmd.targets:
             try:
-                t7 = _scalar(self.prob.get_val(f'{pt}.afterburner.Fl_O:tot:T',
-                                               units='degR'))
+                val = _scalar(self.prob.get_val(f'{pt}.{rel_path}', units=units))
             except Exception:
                 return False
-            return abs(t7 - tt7) <= _TARGET_TOL_DEGR
+            if not (abs(val - expected) <= abs_tol):
+                return False
         return True
 
     def _run_bridge(self):
@@ -489,10 +509,10 @@ class SweepRunner:
             self._print(f"  [SWEEP  {i+1:3d}/{n_total}] alt={pt_cond['alt']:6.0f} ft  "
                   f"dTs={pt_cond['dTs']:+5.1f} R  MN={pt_cond['MN']:.3f}  "
                   f"{power_label}={pt_cond['power']:6.1f} {power_unit}", end="", flush=True)
-            mode, tt4, tt7 = self._set_od_conditions(pt_cond)
+            cmd = self._set_od_conditions(pt_cond)
 
             self._set_linesearch_mode('fast')
-            failure = self._run_point(target=(mode, tt4, tt7))
+            failure = self._run_point(target=cmd)
             mode_used = 'fast'
 
             if failure:
@@ -502,19 +522,19 @@ class SweepRunner:
                     self._restore_state(self._last_good_state)
                 self._set_od_conditions(pt_cond)
                 self._set_linesearch_mode('safe')
-                failure = self._run_point(target=(mode, tt4, tt7))
+                failure = self._run_point(target=cmd)
                 self._set_linesearch_mode('fast')  # restore default for next point
                 mode_used = 'safe'
 
-            row = {'mode': mode,
+            row = {'mode': cmd.mode,
                    'converged': failure is None, 'alt': pt_cond['alt'],
                    'dTs': pt_cond['dTs'], 'MN': pt_cond['MN'],
-                   'T4_cmd': tt4, 'T7_cmd': tt7, FAILURE_COLUMN: failure}
-            if self._pla_column:
+                   **cmd.row_fields, FAILURE_COLUMN: failure}
+            if self._pla_column and 'PLA' not in row:
                 row['PLA'] = pt_cond['power']
             results.append(row)
             if failure is None:
-                row.update(extract_od_results(self.prob, self.od_pt))
+                row.update(extract_od_results(self.prob, self.od_pt, self._od_columns))
                 self._last_good_state = self._snapshot_state()
                 tag = "" if mode_used == 'fast' else " (safe)"
                 self._print(f"  → converged{tag}")
@@ -530,11 +550,11 @@ class SweepRunner:
 
             prev_pt = pt_cond
 
-        input_cols = PLA_INPUT_COLUMNS if self._pla_column else INPUT_COLUMNS
-        float_cols = set(DECK_COLUMNS) | {'alt', 'dTs', 'MN', 'T4_cmd', 'T7_cmd', 'PLA'}
+        input_cols = self._input_columns
+        float_cols = set(self._od_columns) | (set(input_cols) - {'mode', 'converged'})
         deck = Deck.from_rows(
             results,
-            columns=input_cols + list(DECK_COLUMNS) + [FAILURE_COLUMN],
+            columns=input_cols + list(self._od_columns) + [FAILURE_COLUMN],
             float_columns=float_cols,
         )
         log.info("Sweep complete: %d / %d points converged",
