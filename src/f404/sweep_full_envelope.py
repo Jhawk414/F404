@@ -59,14 +59,6 @@ DEFAULT_WET_POWERS = default_throttle(MAX_Tt7)   # Tt7, degR
 BRIDGE_THRESHOLD = {'alt': 2000, 'dTs': 30, 'power': 100, 'MN': 0.25}
 MAX_BRIDGE_STEPS = 5
 
-
-def _pla_bridge_threshold(schedules, inputs):
-    """Bridge threshold for PLA sweeps, keeping Tt4 and Tt7 jumps within
-    ``BRIDGE_THRESHOLD['power']`` (100 R) at the schedule's steepest slope."""
-    dry_slope = (inputs.mil_Tt4 - schedules.idle_Tt4) / (schedules.mil_pla - schedules.idle_pla)
-    wet_slope = (inputs.max_Tt7 - schedules.min_ab_Tt7) / (schedules.max_ab_pla - schedules.min_ab_pla)
-    return {**BRIDGE_THRESHOLD, 'power': BRIDGE_THRESHOLD['power'] / max(dry_slope, wet_slope)}
-
 def write_deck_csv(deck, path):
     """Write a cycle-deck ``Deck`` to CSV at full float64 precision.
 
