@@ -123,6 +123,30 @@ def generate_bridge_points(pt_from, pt_to, n_steps):
 INPUT_COLUMNS = ['mode', 'converged', 'alt', 'dTs', 'MN', 'T4_cmd', 'T7_cmd']
 PLA_INPUT_COLUMNS = ['mode', 'converged', 'alt', 'dTs', 'MN', 'PLA', 'T4_cmd', 'T7_cmd']
 
+def solver_diagnostics(prob, pt, bounds, unchecked_lower=()):
+    """Capture Newton iterations, residual norm, and bound hits for subsystem ``pt``."""
+    newton_iters = None
+    final_residual = float('nan')
+    try:
+        sub = prob.model._get_subsystem(pt)
+        iters = getattr(sub.nonlinear_solver, '_iter_count', None)
+        newton_iters = None if iters is None else int(iters)
+        if hasattr(sub, '_residuals'):
+            final_residual = float(sub._residuals.get_norm())
+    except (AttributeError, KeyError, ValueError, TypeError):
+        pass
+    try:
+        hits = saturated_balances(prob, pt, bounds, unchecked_lower=unchecked_lower)
+        bound_clipped = ','.join(f'balance.{h[0]}' for h in hits) or None
+    except (AttributeError, KeyError, ValueError, TypeError):
+        bound_clipped = None
+    return {
+        'newton_iters': newton_iters,
+        'final_residual': final_residual,
+        'bound_clipped': bound_clipped,
+    }
+
+
 def _f404_opr(prob, pt):
     return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
 
@@ -307,31 +331,11 @@ class SweepRunner:
 
     def _capture_diagnostics(self, *, bridge_failed=False):
         """Read Newton iteration count, residual norm, and bound hits before rollback."""
-        newton_iters = None
-        final_residual = float('nan')
-        try:
-            od_group = self.prob.model._get_subsystem(self.od_pt)
-            newton = od_group.nonlinear_solver
-            iters = getattr(newton, '_iter_count', None)
-            newton_iters = None if iters is None else int(iters)
-            if hasattr(od_group, '_residuals'):
-                final_residual = float(od_group._residuals.get_norm())
-        except Exception:
-            pass
-        try:
-            hits = saturated_balances(
-                self.prob, self.od_pt, self._bounds,
-                unchecked_lower=self._unchecked_lower,
-            )
-            bound_clipped = ','.join(f'balance.{h[0]}' for h in hits) or None
-        except Exception:
-            bound_clipped = None
-        return {
-            'newton_iters': newton_iters,
-            'final_residual': final_residual,
-            'bound_clipped': bound_clipped,
-            'bridge_failed': bool(bridge_failed),
-        }
+        diag = solver_diagnostics(
+            self.prob, self.od_pt, self._bounds, unchecked_lower=self._unchecked_lower,
+        )
+        diag['bridge_failed'] = bool(bridge_failed)
+        return diag
 
     def _od_newton(self):
         """Get the OD subsystem's Newton solver."""
