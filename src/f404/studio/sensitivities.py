@@ -95,8 +95,8 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, schedules):
         if 'pla' in point_spec and point_spec['pla'] is not None:
             _, dt7 = _pla_derivatives_wrt_targets(schedules, float(point_spec['pla']))
             return [(f'{od_pt}.aug_ctrl.Tt7_cmd', dt7)] if dt7 != 0.0 else []
-        if point_spec.get('mode') == 'wet':
-            return [(f'{od_pt}.aug_ctrl.Tt7_cmd', 1.0)]
+        # At fixed-throttle OD points, throttle= holds Tt7_cmd directly;
+        # changing DesignInputs.max_Tt7 does not move the solved point.
         return []
 
     if in_name in cycle.design_input_paths:
