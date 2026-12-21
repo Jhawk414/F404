@@ -18,10 +18,10 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](../docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **400 tests (368 fast, 32 slow)**, covering
+- The full local suite collects **412 tests (376 fast, 36 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
-  proofs, and validation. Fast PR CI runs serially and excludes tests
+  proofs, `f404.studio` studies/sensitivities, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
   coverage on `ubuntu-latest` py3.12 only) on `main`, manual dispatch, or the
@@ -55,8 +55,25 @@ Architecture records:
   `CORE_DECK_COLUMNS`, and `F404_CYCLE` default decoupling `Engine`,
   `design()`, `SweepRunner`, `sweep()`, `run_point()`, and `compare_decks()`
   from `MPMixedFlowTurbofan`.
+- [ADR-0011](../docs/adr/0011-f404-studio.md):
+  `src/f404/studio/` package (`ProblemSession`, `DesignStudy`, `jacobian()`,
+  `sensitivities()`, lazy `matplotlib` plotting), resolving all six `#46`
+  gaps and preparing reusable infrastructure for calibration (`#48`).
 
 ## Latest work
+
+- **#46** ([ADR-0011](../docs/adr/0011-f404-studio.md)): Added
+  `src/f404/studio/` (`session.py`, `study.py`, `sensitivities.py`, `plot.py`,
+  `__init__.py`) and exported `studio` from `f404`. Added optional
+  `f404[plot]` (`matplotlib`) to `pyproject.toml`, opt-in
+  `diagnostics=False` hook on `SweepRunner` / `sweep()` / `run_point()`,
+  `in_<field>` input prefixes, bit-for-bit `workers=1` vs. `workers=4` parity
+  via full `DESIGN`+`OD` output/`PsResid` snapshots, PLA support in
+  `od_points`, matrix-level `studio.jacobian()` underneath
+  `studio.sensitivities()`, built-in `specific_thrust` and
+  `thermal_efficiency` helpers, `docs/guide/studio.md`, and
+  `tests/studio_test.py`. Also folded in PR #94's optional comment-placement
+  nit in `src/f404/sweep_utils.py`.
 
 - **#82** ([ADR-0010](../docs/adr/0010-multi-topology-cycle-spec.md)): Added
   `src/f404/cycle_spec.py` (`CORE_DECK_COLUMNS`, `ODCommand`, `CycleSpec`,

@@ -17,6 +17,7 @@ F404/
 │   ├── mp_cycle.py             # MPMixedFlowTurbofan: DESIGN (dry mil) feeding one OD point; augmentor-loss constants
 │   ├── cycle_spec.py           # CycleSpec protocol, ODCommand, CORE_DECK_COLUMNS, validation, column extraction
 │   ├── deck.py                 # immutable columnar Deck container (stdlib csv + numpy; optional pandas bridge)
+│   ├── studio/                 # parametric sizing, design-to-OD studies, carpet plots, analytic jacobian/sensitivities
 │   ├── problems.py             # F404_CYCLE, design() -> Engine: applies inputs, checks DESIGN feasibility, prepares anchor
 │   ├── sweep_utils.py          # snake grid, bridge warm-starting, SweepRunner, result extraction
 │   ├── sweep_full_envelope.py  # sweep(), run_point(), run_sweeps() CLI driver, deck CSV writer
@@ -50,11 +51,13 @@ archived in
 diagram. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
 `DesignConvergenceError`, `DesignInputs`, `Engine`, `F404_CYCLE`,
 `InfeasibleDesignError`, `ODCommand`, `PlaSchedule`, `design`, `run_point`,
-`sweep` and `validate_cycle_spec` ([ADR-0005](adr/0005-public-python-api.md),
+`studio`, `sweep` and `validate_cycle_spec`
+([ADR-0005](adr/0005-public-python-api.md),
 [ADR-0006](adr/0006-pla-definition.md),
 [ADR-0007](adr/0007-single-source-bounds-and-design-feasibility.md),
 [ADR-0009](adr/0009-deck-container-and-optional-pandas.md),
-[ADR-0010](adr/0010-multi-topology-cycle-spec.md)).
+[ADR-0010](adr/0010-multi-topology-cycle-spec.md),
+[ADR-0011](adr/0011-f404-studio.md)).
 
 ## DESIGN and OD
 

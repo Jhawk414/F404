@@ -193,8 +193,10 @@ A `CycleSpec` supplies Pydantic `inputs_model` (and optional
 'OPR')`), `design_columns`, `od_unchecked_lower`, and the solver/sweep hooks
 (`build_model`, `apply_design_inputs`, `apply_od_inputs`, `prepare_anchor`,
 `home`, `default_throttle`, `bridge_threshold`, `input_columns`,
-`power_axis_meta`, `resolve_command`). Pass `cycle=my_spec` to `design()`;
-`run_point()` and `sweep()` read `engine.cycle` automatically.
+`power_axis_meta`, `resolve_command`). Pass `cycle=my_spec` to `design()`; `run_point()` and `sweep()` read
+`engine.cycle` automatically. For parametric sizing, design-to-OD studies,
+carpet plots, and analytic sensitivities, see the
+[Studio guide](https://github.com/Jhawk414/F404/blob/main/docs/guide/studio.md).
 
 ## Performance and parallel use
 
