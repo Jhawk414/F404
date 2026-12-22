@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import math
 
 import numpy as np
+from openmdao.utils.units import convert_units, valid_units
 
 from f404.deck import Deck
 from f404.engine_model import _scalar
@@ -32,7 +33,10 @@ def _resolve_input_value(engine, name):
     return _scalar(engine.prob.get_val(name))
 
 
-def _resolve_output_spec(cycle, point_name, out_name, custom_outputs):
+def _resolve_output_spec(cycle, point_name, out_name, custom_outputs, target_units=None):
+    """Resolve an output name or path to ``('callable', fn)`` or ``('path', (abs_path, read_units, default_units))``."""
+    if target_units is not None and not valid_units(target_units):
+        raise ValueError(f"invalid units {target_units!r} for output {out_name!r}")
     if out_name in custom_outputs:
         return ('callable', custom_outputs[out_name])
     cols = cycle.design_columns if point_name == 'DESIGN' else cycle.od_columns
@@ -40,18 +44,52 @@ def _resolve_output_spec(cycle, point_name, out_name, custom_outputs):
         spec = cols[out_name]
         if callable(spec):
             return ('callable', spec)
-        rel_path, units = spec
-        return ('path', (f'{point_name}.{rel_path}', units))
+        rel_path, default_units = spec
+        read_units = default_units if target_units is None else target_units
+        return ('path', (f'{point_name}.{rel_path}', read_units, default_units))
     if '.' in out_name:
-        return ('path', (out_name, None))
+        if out_name.startswith('DESIGN.') or out_name.startswith(f'{point_name}.'):
+            abs_path = out_name
+        else:
+            abs_path = f'{point_name}.{out_name}'
+        return ('path', (abs_path, target_units, None))
     raise ValueError(f"unknown output {out_name!r} for point {point_name!r}")
 
 
 def _read_output(prob, point_name, kind, spec):
     if kind == 'callable':
         return _scalar(spec(prob, point_name))
-    path, units = spec
-    return _scalar(prob.get_val(path, units=units))
+    path, read_units, _default_units = spec
+    return _scalar(prob.get_val(path, units=read_units))
+
+
+def _native_units(prob, abs_path, cache):
+    """Look up an output's native OpenMDAO units, caching on ``cache``."""
+    if abs_path in cache:
+        return cache[abs_path]
+    meta = prob.model.get_io_metadata(
+        iotypes=('output',), metadata_keys=('units',), includes=(abs_path,),
+    )
+    units = None
+    for key, info in meta.items():
+        if key == abs_path or info.get('prom_name') == abs_path:
+            units = info.get('units')
+            break
+    cache[abs_path] = units
+    return units
+
+
+def _derivative_unit_scale(prob, spec, units_cache):
+    """Linear scale converting native-unit ``compute_totals()`` rows to ``read_units``."""
+    abs_path, read_units, default_units = spec
+    if read_units is None:
+        return 1.0
+    native = _native_units(prob, abs_path, units_cache)
+    if native is None:
+        native = default_units
+    if native is None or native == read_units:
+        return 1.0
+    return float(convert_units(1.0, native, read_units) - convert_units(0.0, native, read_units))
 
 
 def _guarded_elasticity(dydx, x, y):
@@ -110,7 +148,8 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, inputs, schedules):
     return None  # schedule field or unknown; caller uses central FD
 
 
-def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step):
+def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step, *,
+               solve_counts=None):
     """Central finite-difference column for one input at one point, reusing ``session``."""
     cycle = base_engine.cycle
     in_fields = set(cycle.inputs_model.model_fields)
@@ -135,11 +174,15 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step)
             upd_sch = base_engine.schedules
             raw = {in_name: x_val}
 
+        if solve_counts is not None:
+            solve_counts['design'] += 1
         eng = session.solve_engine(upd_in, upd_sch, raw_overrides=raw)
         if point_spec == 'DESIGN':
             pt_name = 'DESIGN'
         else:
             rp_kw = {k: v for k, v in point_spec.items() if k != 'name'}
+            if solve_counts is not None:
+                solve_counts['od'] += 1
             row = run_point(eng, **rp_kw)
             if not row.get('converged'):
                 return None
@@ -156,6 +199,162 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step)
     return (y_plus - y_minus) / (2.0 * h)
 
 
+def _evaluate_point(engine, inputs, output_items, pt_spec, *,
+                    custom_outputs=None, fd_step=1e-4, fd_session=None,
+                    compute_jacobian=True, gradient='analytic',
+                    units_cache=None, solve_counts=None):
+    """Evaluate outputs (and optionally total derivatives) at one DESIGN or OD point.
+
+    Parameters
+    ----------
+    output_items : sequence of ``(out_name, target_units)``
+        Outputs to evaluate at ``pt_spec``.
+    gradient : ``'analytic'`` or ``'fd'``
+        Derivative mode when ``compute_jacobian=True``.
+
+    Returns
+    -------
+    tuple
+        ``(y_pt, J_pt, ok, failure_msg, fd_session)`` where ``J_pt`` is
+        ``None`` when ``compute_jacobian=False``.
+    """
+    if gradient not in ('analytic', 'fd'):
+        raise ValueError(f"gradient must be 'analytic' or 'fd', got {gradient!r}")
+    cycle = engine.cycle
+    custom = custom_outputs if custom_outputs is not None else {}
+    units_cache = units_cache if units_cache is not None else {}
+    od_pt = engine.prob.model.od_pt
+
+    if pt_spec == 'DESIGN':
+        pt_name = 'DESIGN'
+        ok = True
+        failure_msg = None
+    else:
+        if not isinstance(pt_spec, Mapping):
+            raise TypeError(f"point must be 'DESIGN' or a mapping, got {pt_spec!r}")
+        rp_kw = {k: v for k, v in pt_spec.items() if k != 'name'}
+        if solve_counts is not None:
+            solve_counts['od'] += 1
+        row = run_point(engine, **rp_kw)
+        ok = bool(row.get('converged'))
+        failure_msg = row.get('failure') if not ok else None
+        pt_name = od_pt
+
+    out_specs = [
+        _resolve_output_spec(cycle, pt_name, o, custom, target_units=u)
+        for o, u in output_items
+    ]
+    n_out = len(output_items)
+    n_in = len(inputs)
+
+    if not ok:
+        y_nan = np.full(n_out, np.nan, dtype=np.float64)
+        J_nan = np.full((n_out, n_in), np.nan, dtype=np.float64) if compute_jacobian else None
+        return y_nan, J_nan, False, failure_msg, fd_session
+
+    prob = engine.prob
+    y_pt = np.array(
+        [_read_output(prob, pt_name, kind, spec) for kind, spec in out_specs],
+        dtype=np.float64,
+    )
+    if not compute_jacobian:
+        return y_pt, None, True, None, fd_session
+
+    J_pt = np.zeros((n_out, n_in), dtype=np.float64)
+    if gradient == 'fd':
+        if fd_session is None:
+            fd_session = ProblemSession(
+                engine.inputs, schedules=engine.schedules, cycle=cycle,
+            )
+        for j, in_name in enumerate(inputs):
+            J_pt[:, j] = _fd_column(
+                fd_session, engine, in_name, out_specs, pt_spec, fd_step,
+                solve_counts=solve_counts,
+            )
+        return y_pt, J_pt, True, None, fd_session
+
+    # Analytic mode: OpenMDAO compute_totals() + FD fallback for schedule/derived entries.
+    of_paths = []
+    opr_idx = []
+    const_zero_idx = []
+    fd_out_idx = []
+    for i, ((out_name, _u), (kind, spec)) in enumerate(zip(output_items, out_specs)):
+        if kind == 'path':
+            of_paths.append(spec[0])
+        elif out_name == 'OPR' and isinstance(cycle, F404CycleSpec):
+            opr_idx.append(i)
+            of_paths.extend([f'{pt_name}.fan.PR', f'{pt_name}.hpc.PR'])
+        elif spec is _zero_col:
+            const_zero_idx.append(i)
+        else:
+            fd_out_idx.append(i)
+    of_paths = list(dict.fromkeys(of_paths))
+
+    wrt_map = {}
+    all_wrt_paths = []
+    fd_in_idx = []
+    for j, in_name in enumerate(inputs):
+        paths = _analytic_wrt_paths(
+            cycle, pt_spec, od_pt, in_name, engine.inputs, engine.schedules,
+        )
+        if paths is None:
+            fd_in_idx.append(j)
+        else:
+            wrt_map[j] = paths
+            for p, _scale in paths:
+                if p not in all_wrt_paths:
+                    all_wrt_paths.append(p)
+
+    if of_paths and all_wrt_paths:
+        if solve_counts is not None:
+            solve_counts['linear'] += 1
+        totals = prob.compute_totals(of=of_paths, wrt=all_wrt_paths)
+        row_scales = [
+            _derivative_unit_scale(prob, spec, units_cache) if kind == 'path' else 1.0
+            for kind, spec in out_specs
+        ]
+        for j, paths in wrt_map.items():
+            for i, (kind, spec) in enumerate(out_specs):
+                if kind == 'path':
+                    val = 0.0
+                    for wp, scale in paths:
+                        val += scale * _scalar(totals[(spec[0], wp)])
+                    J_pt[i, j] = val * row_scales[i]
+                elif i in opr_idx:
+                    fan_pr = _scalar(prob[f'{pt_name}.fan.PR'])
+                    hpc_pr = _scalar(prob[f'{pt_name}.hpc.PR'])
+                    val = 0.0
+                    for wp, scale in paths:
+                        dfan = _scalar(totals[(f'{pt_name}.fan.PR', wp)])
+                        dhpc = _scalar(totals[(f'{pt_name}.hpc.PR', wp)])
+                        val += scale * (hpc_pr * dfan + fan_pr * dhpc)
+                    J_pt[i, j] = val
+
+    if fd_in_idx or fd_out_idx:
+        if fd_session is None:
+            fd_session = ProblemSession(
+                engine.inputs, schedules=engine.schedules, cycle=cycle,
+            )
+    for j in fd_in_idx:
+        J_pt[:, j] = _fd_column(
+            fd_session, engine, inputs[j], out_specs, pt_spec, fd_step,
+            solve_counts=solve_counts,
+        )
+    for j in range(n_in):
+        if j in fd_in_idx or not fd_out_idx:
+            continue
+        col = _fd_column(
+            fd_session, engine, inputs[j], [out_specs[i] for i in fd_out_idx],
+            pt_spec, fd_step, solve_counts=solve_counts,
+        )
+        for k, i in enumerate(fd_out_idx):
+            J_pt[i, j] = col[k]
+    for i in const_zero_idx:
+        J_pt[i, :] = 0.0
+
+    return y_pt, J_pt, True, None, fd_session
+
+
 def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
              derived=None, fd_step=1e-4) -> JacobianResult:
     """Compute stacked total derivatives ``dy/dx`` across DESIGN and OD points.
@@ -166,9 +365,9 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     callables. Non-converged OD points produce ``converged=False`` and ``NaN``
     rows so calibration loops (#48) never ingest poisoned gradients.
     """
-    cycle = engine.cycle
     inputs = list(inputs)
     outputs = list(outputs)
+    output_items = [(o, None) for o in outputs]
     custom = dict(derived or {})
     points = list(points)
 
@@ -178,113 +377,25 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     J_rows = []
     conv_flags = []
 
-    od_pt = engine.prob.model.od_pt
     fd_session = None
+    units_cache = {}
     for idx, pt_spec in enumerate(points):
         if pt_spec == 'DESIGN':
             pt_label = 'DESIGN'
-            pt_name = 'DESIGN'
-            ok = True
-        else:
-            if not isinstance(pt_spec, Mapping):
-                raise TypeError(f"point must be 'DESIGN' or a mapping, got {pt_spec!r}")
+        elif isinstance(pt_spec, Mapping):
             pt_label = _od_point_label(pt_spec, idx)
-            rp_kw = {k: v for k, v in pt_spec.items() if k != 'name'}
-            row = run_point(engine, **rp_kw)
-            ok = bool(row.get('converged'))
-            pt_name = od_pt
+        else:
+            raise TypeError(f"point must be 'DESIGN' or a mapping, got {pt_spec!r}")
 
-        out_specs = [_resolve_output_spec(cycle, pt_name, o, custom) for o in outputs]
+        y_pt, J_pt, ok, _failure, fd_session = _evaluate_point(
+            engine, inputs, output_items, pt_spec,
+            custom_outputs=custom, fd_step=fd_step, fd_session=fd_session,
+            compute_jacobian=True, gradient='analytic', units_cache=units_cache,
+        )
         for o in outputs:
             row_labels.append((pt_label, o))
             conv_flags.append(ok)
-
-        if not ok:
-            y_rows.extend([np.nan] * len(outputs))
-            J_rows.append(np.full((len(outputs), len(inputs)), np.nan, dtype=np.float64))
-            continue
-
-        prob = engine.prob
-        y_pt = np.array(
-            [_read_output(prob, pt_name, kind, spec) for kind, spec in out_specs],
-            dtype=np.float64,
-        )
         y_rows.extend(y_pt.tolist())
-
-        # Determine analytic paths needed for compute_totals().
-        of_paths = []
-        opr_idx = []
-        const_zero_idx = []
-        fd_out_idx = []
-        for i, (out_name, (kind, spec)) in enumerate(zip(outputs, out_specs)):
-            if kind == 'path':
-                of_paths.append(spec[0])
-            elif out_name == 'OPR' and isinstance(cycle, F404CycleSpec):
-                opr_idx.append(i)
-                of_paths.extend([f'{pt_name}.fan.PR', f'{pt_name}.hpc.PR'])
-            elif spec is _zero_col:
-                const_zero_idx.append(i)
-            else:
-                fd_out_idx.append(i)
-        of_paths = list(dict.fromkeys(of_paths))
-
-        wrt_map = {}
-        all_wrt_paths = []
-        fd_in_idx = []
-        for j, in_name in enumerate(inputs):
-            paths = _analytic_wrt_paths(
-                cycle, pt_spec, od_pt, in_name, engine.inputs, engine.schedules,
-            )
-            if paths is None:
-                fd_in_idx.append(j)
-            else:
-                wrt_map[j] = paths
-                for p, _scale in paths:
-                    if p not in all_wrt_paths:
-                        all_wrt_paths.append(p)
-
-        J_pt = np.zeros((len(outputs), len(inputs)), dtype=np.float64)
-        if of_paths and all_wrt_paths:
-            totals = prob.compute_totals(of=of_paths, wrt=all_wrt_paths)
-            for j, paths in wrt_map.items():
-                for i, (out_name, (kind, spec)) in enumerate(zip(outputs, out_specs)):
-                    if kind == 'path':
-                        val = 0.0
-                        for wp, scale in paths:
-                            val += scale * _scalar(totals[(spec[0], wp)])
-                        J_pt[i, j] = val
-                    elif i in opr_idx:
-                        fan_pr = _scalar(prob[f'{pt_name}.fan.PR'])
-                        hpc_pr = _scalar(prob[f'{pt_name}.hpc.PR'])
-                        val = 0.0
-                        for wp, scale in paths:
-                            dfan = _scalar(totals[(f'{pt_name}.fan.PR', wp)])
-                            dhpc = _scalar(totals[(f'{pt_name}.hpc.PR', wp)])
-                            val += scale * (hpc_pr * dfan + fan_pr * dhpc)
-                        J_pt[i, j] = val
-
-        # Fill FD entries for schedule inputs or non-OPR callable outputs.
-        if fd_in_idx or fd_out_idx:
-            if fd_session is None:
-                fd_session = ProblemSession(
-                    engine.inputs, schedules=engine.schedules, cycle=cycle,
-                )
-        for j in fd_in_idx:
-            J_pt[:, j] = _fd_column(
-                fd_session, engine, inputs[j], out_specs, pt_spec, fd_step,
-            )
-        for j in range(len(inputs)):
-            if j in fd_in_idx or not fd_out_idx:
-                continue
-            col = _fd_column(
-                fd_session, engine, inputs[j], [out_specs[i] for i in fd_out_idx],
-                pt_spec, fd_step,
-            )
-            for k, i in enumerate(fd_out_idx):
-                J_pt[i, j] = col[k]
-        for i in const_zero_idx:
-            J_pt[i, :] = 0.0
-
         J_rows.append(J_pt)
 
     J_mat = np.vstack(J_rows) if J_rows else np.zeros((0, len(inputs)), dtype=np.float64)
