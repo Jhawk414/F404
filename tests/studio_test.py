@@ -462,10 +462,12 @@ def test_hpx_jacobian_matches_finite_differences_and_moves_od():
 @pytest.mark.slow
 def test_derived_output_jacobian_stays_inside_the_hpx_bound(engine):
     # HPX = 0 sits on its lower bound: a central step would fail validation.
-    jac = studio.jacobian(engine, ['HPX'], ['tsfc_fd', 'TSFC'],
+    # At the wet point a 1e-4 hp step returned the wrong sign.
+    wet = {'mode': 'wet', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 3400.0}
+    jac = studio.jacobian(engine, ['HPX'], ['tsfc_fd', 'TSFC'], points=['DESIGN', wet],
                           derived={'tsfc_fd': lambda p, pt: _scalar(p[f'{pt}.perf.TSFC'])})
-    assert jac.J[0, 0] == pytest.approx(jac.J[1, 0], rel=1e-2)
-    assert jac.J[1, 0] > 0.0
+    np.testing.assert_allclose(jac.J[[0, 2], 0], jac.J[[1, 3], 0], rtol=1e-3)
+    assert np.all(jac.J > 0.0)
 
 
 @pytest.mark.slow
