@@ -41,7 +41,7 @@ Key constraints from the codebase and roadmap:
    Factor `_evaluate_point()` out of `jacobian()` to support point-relative OpenMDAO paths (e.g., `hpc.Fl_O:stat:P` for `PS3`), OpenMDAO `convert_units` scaling on both `y` and `J` rows, a `compute_jacobian=False` fast path for LM trial steps, and caller-provided `ProblemSession` reuse for FD fallback. Keep existing `jacobian()` and `sensitivities()` signatures unchanged.
 
 6. **Report identifiability via full SVD of the dimensionless weighted data Jacobian.**
-   Compute $J_{\text{scaled}} = \operatorname{diag}(1/\sigma)\,J_{\text{data}}\,\operatorname{diag}(s) = U \Sigma V^T$ (`np.linalg.svd(..., full_matrices=True)`). `SVDReport` records singular values, condition number, effective rank (relative to `svd_rtol`), and weak/null-space right singular vectors indicating parameter combinations the data cannot separate.
+   Compute $J_{\text{scaled}} = \mathrm{diag}(1/\sigma)\,J_{\text{data}}\,\mathrm{diag}(s) = U \Sigma V^T$ (`np.linalg.svd(..., full_matrices=True)`). `SVDReport` records singular values, condition number, effective rank (relative to `svd_rtol`), and weak/null-space right singular vectors indicating parameter combinations the data cannot separate.
 
 ## Options Considered
 
