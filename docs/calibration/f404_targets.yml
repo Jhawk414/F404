@@ -1,0 +1,165 @@
+description: >-
+  F404-GE-400 calibration targets for f404.studio.calibrate() (#48).
+  Dry SLS MIL and ground-idle targets are active; wet max-AB is disabled
+  pending #35 (combustion efficiency). Do not move committed decks from this
+  file until #60, #35, and #8/#25 are settled.
+
+regularization: 0.05
+
+parameters:
+  - name: fn_target
+    lower: 9500.0
+    upper: 12000.0
+  - name: fan_PR
+    lower: 3.5
+    upper: 4.5
+  - name: hpc_PR
+    lower: 5.5
+    upper: 7.0
+  - name: LP_Nmech
+    lower: 9000.0
+    upper: 14000.0
+  - name: HP_Nmech
+    lower: 13000.0
+    upper: 17500.0
+  - name: fan_eff
+    lower: 0.78
+    upper: 0.92
+  - name: hpc_eff
+    lower: 0.78
+    upper: 0.92
+  - name: mil_Tt4
+    lower: 2800.0
+    upper: 3250.0
+
+targets:
+  # ── SLS MIL (DESIGN) — Frith (1985), ARL-AERO-PROP-TM-426 / AD-A164 562 ──
+  - name: sls_mil_fn
+    output: Fn
+    value: 10600.0
+    sigma: 100.0
+    units: lbf
+    condition: DESIGN
+    station: uninstalled net thrust (Fn)
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: true
+    notes: SLS, standard day, IRP (maximum dry rating).
+
+  - name: sls_mil_tsfc
+    output: TSFC
+    value: 0.795
+    sigma: 0.015
+    units: lbm/h/lbf
+    condition: DESIGN
+    station: uninstalled dry TSFC (midpoint of 0.78-0.81)
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: true
+    notes: Model currently sits optimistic (~0.621) prior to #35 and #60.
+
+  - name: sls_mil_w
+    output: W
+    value: 142.0
+    sigma: 2.0
+    units: lbm/s
+    condition: DESIGN
+    station: Station 2 total engine air mass flow
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: true
+
+  - name: sls_mil_opr
+    output: OPR
+    value: 25.0
+    sigma: 0.5
+    condition: DESIGN
+    station: Pt3 / Pt2 overall pressure ratio (fan_PR * hpc_PR)
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: true
+
+  - name: sls_mil_bpr
+    output: BPR
+    value: 0.34
+    sigma: 0.05
+    condition: DESIGN
+    station: splitter bypass-to-core mass-flow ratio
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: true
+    notes: Known gap vs current model (~0.75); wide sigma until station/cycle definitions are reconciled.
+
+  # ── Ground idle (dry) — MCAS Iwakuni (2017) Frame 6, PLA 18.1 deg ──
+  - name: idle_n1
+    output: LP_Nmech
+    value: 4089.0
+    sigma: 100.0
+    units: rpm
+    condition:
+      name: sls_idle_1500
+      alt: 0.0
+      mach: 0.001
+      dts: 0.0
+      mode: dry
+      throttle: 1500.0
+    station: LP spool physical speed (N1)
+    source: MCAS Iwakuni (2017) test cell screen, Frame 6 (PLA 18.1 deg)
+    provenance: M-DIR
+    enabled: true
+    notes: Provisional fixed-A8 dry Tt4=1500 R proxy pending #8 (dry A8 schedule) and #25 (idle calibration).
+
+  - name: idle_n2
+    output: HP_Nmech
+    value: 10933.0
+    sigma: 150.0
+    units: rpm
+    condition:
+      name: sls_idle_1500
+      alt: 0.0
+      mach: 0.001
+      dts: 0.0
+      mode: dry
+      throttle: 1500.0
+    station: HP spool physical speed (N2, 65.0%)
+    source: MCAS Iwakuni (2017) test cell screen, Frame 6 (PLA 18.1 deg)
+    provenance: M-DIR
+    enabled: true
+    notes: Provisional fixed-A8 dry Tt4=1500 R proxy pending #8 and #25.
+
+  - name: idle_ps3
+    output: hpc.Fl_O:stat:P
+    value: 36.2
+    sigma: 2.0
+    units: psi
+    condition:
+      name: sls_idle_1500
+      alt: 0.0
+      mach: 0.001
+      dts: 0.0
+      mode: dry
+      throttle: 1500.0
+    station: Station 3 HPC discharge static pressure (PS3)
+    source: MCAS Iwakuni (2017) test cell screen, Frame 6 (PLA 18.1 deg)
+    provenance: M-DIR
+    enabled: true
+    notes: Ambient 29.95 inHg (~14.71 psia). Provisional fixed-A8 dry Tt4=1500 R proxy pending #8 and #25.
+
+  # ── SLS max AB (wet) — disabled pending #35 (combustion efficiency) ──
+  - name: sls_max_ab_fn
+    output: Fn
+    value: 16000.0
+    sigma: 150.0
+    units: lbf
+    condition:
+      name: sls_max_ab
+      alt: 0.0
+      mach: 0.001
+      dts: 0.0
+      mode: wet
+      throttle: 3607.68
+    station: uninstalled net thrust (Fn)
+    source: Frith (1985) AD-A164 562, Table p. 8
+    provenance: M-SPEC
+    enabled: false
+    notes: Held pending #35 (combustion efficiency) so the fitter does not absorb missing efficiency into Tt7 or dPqP.
