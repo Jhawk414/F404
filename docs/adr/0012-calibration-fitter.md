@@ -28,7 +28,7 @@ Key constraints from the codebase and roadmap:
    Bounds $l, u$ are derived from Pydantic field constraints (`gt`, `ge`, `lt`, `le`) on `cycle.inputs_model` / `cycle.schedules_model`, intersected with optional `ParameterSpec` overrides. Characteristic scales $s_j = |x_{0,j}|$ (falling back to $1.0$ when $|x_{0,j}| \le 10^{-6}$, or explicit `ParameterSpec.scale`) keep regularization and damping dimensionless across mixed units.
 
 3. **Use a pure-NumPy projected active-set Levenberg-Marquardt loop on `ProblemSession`.**
-   - In scaled coordinates $z = (x - x_0)/s$, active-bound variables whose projected gradient points outward are held fixed (`dz_active = 0`) while free variables solve $(J_f^T J_f + \mu I)\,\Delta z_f = -g_f$ via SVD-based least squares (`np.linalg.lstsq`).
+   - In scaled coordinates $z = (x - x_0)/s$, active-bound variables whose projected gradient points outward are held fixed (`dz_active = 0`) while free variables solve $(J_f^T J_f + (\lambda + \mu) I)\,\Delta z_f = -g_f$ via SVD-based least squares (`np.linalg.lstsq`).
    - Trial evaluations skip `compute_totals()` (`compute_jacobian=False`) and are rejected cleanly—increasing $\mu$—if `DESIGN` raises `InfeasibleDesignError`/`DesignConvergenceError`, if the number of converged targets drops, or if the objective does not decrease.
    - Non-converged OD points are excluded from the linear system rather than poisoning $J$, and reported in the residual `Deck`.
    - `gradient='analytic' | 'fd'` executes the exact same loop for apples-to-apples finite-difference verification and solve-cost accounting.
