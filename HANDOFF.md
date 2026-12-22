@@ -1,4 +1,4 @@
-# F404 handoff — 20 Dec 2026
+# F404 handoff — 21 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- HANDOFF.md` and `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -193,42 +193,44 @@ Architecture records:
 
 ## Next work
 
-**#82 → #46 phases 1–3 → #48 → #60 + #35 → #8 + #25, measuring #3.**
-[#38](https://github.com/Jhawk414/F404/issues/38) is independent and updates
-`OD_BALANCE_BOUNDS['W']` in `engine_model.py`.
-[#78](https://github.com/Jhawk414/F404/issues/78),
-[#79](https://github.com/Jhawk414/F404/issues/79), and
-[#83](https://github.com/Jhawk414/F404/issues/83) sit in `backlog`.
+`#82`, `#46` (PR #95), and PR #90 are merged. The active path is:
 
-- **#82 → #46 phases 1–3:** Decouple `Engine`, `SweepRunner`,
-  and deck extraction from `MPMixedFlowTurbofan` and prove a second topology
-  (`#82`, building on `#77`'s `Engine`-owned `od_bounds`) before starting
-  `f404.studio` (`#46`). Building `#46` on that generic
-  contract avoids rewriting `studio` against a second interface. `#46` uses
-  Tt4/Tt7 `throttle` and provisional `pla`, so it does not wait for calibration;
-  settle the six gaps from the 29 Nov comment before Phase 1.
-- **#48 → #60 + #35 → #8 + #25:** Build and verify the fitter first (`#48`),
-  then land the two physics changes (`#60` HPX shaft balance, `#35` combustion
-  efficiency) before running the `#8 + #25` fits so the uncalibrated decks move
-  once before the first baseline fit and `HPX` has a nonzero Jacobian.
-- **Backlog (`#79`, `#78`, `#83`):** Cycle IDE and declarative JSON cycle schema
-  (`#79`, draft schema posted as a comment), read-only deck viewer (`#78`), and
-  selectable off-design target modes (`#83`: fuel flow/`FAR`, net thrust, spool
-  speed, and bleed/stall-margin control). Each needs an ADR before code.
+**#48 → #60 + #35 → #91 → #8 + #25, measuring #3.**
+
+- **#48 (calibration fitter):** Start here. Build and verify the least-squares
+  fitter on `f404.studio` without moving the committed decks. Dry sanity checks
+  work before `#35`; hold final wet and max-AB fits until `#35` lands so the
+  fitter does not absorb missing combustion efficiency into `Tt7` or `dPqP`.
+- **#60 + #35 (physics fixes):** Fix the shaft-balance `HPX` omission (`#60`)
+  and add combustion efficiency to both burners (`#35`). Upstream
+  `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`, `Q_dot`,
+  `fuel_h`) to `Combustor`; either adopt it once released or cherry-pick it
+  locally and drop the patch on rebase.
+- **#91 (deck regeneration):** Regenerate both committed decks and update
+  `docs/status.md` once right after `#60` and `#35` land.
+- **#8 + #25 (A8 schedule and idle/part-power fit):** Run with `#48` after
+  `#60`, `#35`, and `#91`. Measure `#3` against the pre-change baseline.
+- **Independent / parked:** `#99` cleans up the `DESIGN` Armijo retry from
+  PR #98. `#38` covers supersonic inlet recovery and lifting `mach_axis`.
+  `#93` tracks latent CEA `np.complex` calls (fixed upstream in
+  `OpenMDAO/pyCycle#130`) and `#100` holds the checklist for adopting the
+  incoming `om-pycycle` 4.4.1 release. Backlog issues
+  `#78`, `#79`, and `#83` each wait for an ADR before code.
 
 | Issue | Remaining scope |
 |---|---|
-| [#82](https://github.com/Jhawk414/F404/issues/82) | Multi-topology cycle contract decoupling `Engine`, `SweepRunner`, and `DECK_COLUMNS` from `MPMixedFlowTurbofan`, proven on `simple_turbojet` and `high_bypass_turbofan` while keeping F404 `verify` at `0.0` rel diff |
-| [#46](https://github.com/Jhawk414/F404/issues/46) | `f404.studio` on the public API: design sweeps, design→OD bridging (uses Tt4/Tt7 `throttle` and provisional `pla`), analytic sensitivities. Resolve the six 29 Nov comment gaps during planning (worker parity + `DESIGN` `PsResid` caches, `DESIGN` extractor + input-column prefix, PLA support, `compute_totals()` traps, BLAS thread caps + `spawn` picklability, opt-in failure diagnostics) |
-| [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration to a targets file; studio sub-issue, tested without moving existing decks |
-| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`. Fixing it applies the 250 hp extraction, moves the existing decks and baselines, and should land before the baseline `#8`/`#25` fit so `HPX` is active in the Jacobian; re-add `HPX` to `DesignInputs` then |
-| [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners; land before wet calibration and recalibrate max AB afterward |
-| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, together, run with #48 after #60 + #35 |
-| [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; capture baseline before model changes and measure alongside calibration |
-| [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and OD airflow ceiling (`OD_BALANCE_BOUNDS['W']` in `engine_model.py`; independent) |
-| [#79](https://github.com/Jhawk414/F404/issues/79) | *(backlog)* Cycle IDE and GUI-free declarative JSON cycle builder (stock pyCycle elements only; acceptance check: F404 JSON reproduces `f404 verify` within `1e-6`) |
-| [#78](https://github.com/Jhawk414/F404/issues/78) | *(backlog)* Read-only deck viewer over committed CSVs (plain sliders and text outputs; replaces parked PR #21) |
-| [#83](https://github.com/Jhawk414/F404/issues/83) | *(backlog)* Selectable off-design target modes: fuel flow (`Wf_core`/`Wf_ab`) or open-loop `FAR`, net thrust (`Fn`/`% Fn`), spool speed (`N1`/`N2`/`Nc`), and compressor bleed / stall-margin (`SMN`/`SMW`) control |
+| [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration on `f404.studio` against a targets file; verify without moving existing decks |
+| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`; land before `#8`/`#25` so `HPX` enters the Jacobian, then re-add `HPX` to `DesignInputs` |
+| [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners (watch open `OpenMDAO/pyCycle#128`); land before wet calibration and recalibrate max AB afterward |
+| [#91](https://github.com/Jhawk414/F404/issues/91) | Regenerate `deck/cycle_deck_dry.csv`, `deck/cycle_deck_wet.csv`, and `docs/status.md` for `#77`, PR #90, `#60`, and `#35` |
+| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, run together with `#48` |
+| [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
+| [#99](https://github.com/Jhawk414/F404/issues/99) | `DESIGN` Armijo retry cleanup follow-up from PR #98 |
+| [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and lifting `mach_axis` (OD `W` bound raised to 350 lbm/s in PR #90) |
+| [#93](https://github.com/Jhawk414/F404/issues/93) | Latent CEA `np.complex` cleanup (fixed upstream in `OpenMDAO/pyCycle#130`); track with the incoming `om-pycycle` release |
+| [#79](https://github.com/Jhawk414/F404/issues/79) | *(backlog)* Cycle IDE and GUI-free declarative JSON cycle builder |
+| [#78](https://github.com/Jhawk414/F404/issues/78) | *(backlog)* Read-only deck viewer over committed CSVs |
+| [#83](https://github.com/Jhawk414/F404/issues/83) | *(backlog)* Selectable off-design target modes (`Wf`/`FAR`, `Fn`, `N1`/`N2`/`Nc`, bleed/`SM`) |
 
 ### PLA and calibration constraints
 
