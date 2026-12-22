@@ -18,14 +18,16 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **433 tests (391 fast, 42 slow)**, covering
+- The full local suite collects **441 tests (391 fast, 50 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
-  coverage on `ubuntu-latest` py3.12 only) on `main`, manual dispatch, or the
-  user-applied `full-ci` label. **Agents must not add `full-ci`.**
+  coverage on `ubuntu-latest` py3.12 only,
+  traced with `COVERAGE_CORE=sysmon`) on `main`, manual dispatch, or the
+  user-applied `full-ci` label. Markdown and `docs/` changes run no CI, except
+  `deck/nomenclature.md` and `docs/calibration/`. **Agents must not add `full-ci`.**
 
 Architecture records:
 

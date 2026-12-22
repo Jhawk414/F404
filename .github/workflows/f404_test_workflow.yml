@@ -4,15 +4,29 @@
 # library's own suite under testflo. This one covers src/f404/ only.
 name: F404 Tests
 
-# PRs get the fast tests only (~1 min). The full suite (~14 min, dominated by
-# the tests marked `slow`) runs on push to main, on manual dispatch, and on a PR
-# carrying the `full-ci` label: apply it when the PR is about to merge.
+# PRs get the fast tests only (~1 min). The full suite (dominated by the tests
+# marked `slow`) runs on push to main, on manual dispatch, and on a PR carrying
+# the `full-ci` label: apply it when the PR is about to merge. Changes that only
+# touch docs run nothing, except deck/nomenclature.md and docs/calibration/,
+# which tests read. Later patterns win, so the re-includes must stay last.
 on:
   push:
     branches: [ main ]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'deck/nomenclature.md'
+      - 'docs/calibration/**'
   pull_request:
     branches: [ main ]
     types: [ opened, synchronize, reopened, labeled ]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'deck/nomenclature.md'
+      - 'docs/calibration/**'
   workflow_dispatch:
 
 # A new push supersedes the PR's in-flight run. The label name is in the key so
@@ -82,8 +96,8 @@ jobs:
           # Ubuntu that ubuntu-latest now resolves to (26.04).
           - OS: ubuntu-24.04
             PY: '3.9'
-          # Coverage runs on this entry only; tracing costs about a quarter
-          # of the run and the other entries add no information.
+          # Coverage runs on this entry only; the other entries add no
+          # information.
           - OS: ubuntu-latest
             PY: '3.12'
             COV: '--cov=f404 --cov-report=term-missing'
@@ -116,5 +130,10 @@ jobs:
         run: uv sync --locked --extra all --python python
 
       - name: Run tests
+        env:
+          # Trace with sys.monitoring (Python 3.12+). The default tracer made
+          # the coverage entry several times slower than the others.
+          # Line coverage only: branch coverage needs 3.14 under this tracer.
+          COVERAGE_CORE: sysmon
         run: |
           uv run --no-sync pytest tests -n auto --dist worksteal --durations=25 ${{ matrix.COV }} -v

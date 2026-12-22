@@ -105,7 +105,7 @@ Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
 
 ```bash
 uv run --locked --extra all pytest tests -m "not slow"    # fast tests, ~6 s
-uv run --locked --extra all pytest tests                  # full suite, ~1 min (~30 s with -n 4)
+uv run --locked --extra all pytest tests                  # full suite, ~3 min with -n 4, several times that serially
 ```
 
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
