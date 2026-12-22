@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-pytest tests                    # full suite, ~1 min (~30 s with -n 4)
+pytest tests                    # full suite, ~3 min with -n 4, several times that serially
 pytest tests -m "not slow"      # structural and unit tests only, ~6 s
 ```
 
@@ -26,7 +26,8 @@ CI is defined in [`.github/workflows/f404_test_workflow.yml`](../.github/workflo
 | Push to `main`, manual dispatch, or a PR with the `full-ci` label | The full suite on Ubuntu (3.9, 3.12) and macOS (3.12) |
 
 A change that only touches Markdown or `docs/` runs no tests.
-`deck/nomenclature.md` is the exception, because a test reads it.
+The exceptions are `deck/nomenclature.md` and `docs/calibration/`, which tests
+read.
 
 The maintainer adds the `full-ci` label when a PR is about to merge. Labelling a
 PR skips the fast job and starts the full suite.
