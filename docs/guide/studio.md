@@ -86,7 +86,44 @@ rows. `studio.sensitivities()` formats the result as a tidy `Deck` with raw
 `dydx` and guarded normalized elasticity (`NaN` when `value_x == 0` or
 `value_y == 0`).
 
+## Gradient-assisted calibration (`#48`)
+
+`studio.calibrate()` fits `DesignInputs` (and optionally `PlaSchedule` fields
+or raw OpenMDAO paths) to weighted, provenance-tagged targets using a
+projected active-set Levenberg-Marquardt loop on `ProblemSession`. Design
+decisions are in [ADR-0012](https://github.com/Jhawk414/F404/blob/main/docs/adr/0012-calibration-fitter.md).
+
+```python
+from f404 import studio
+
+res = studio.calibrate('docs/calibration/f404_targets.yml', max_iter=10)
+print(res.summary())
+studio.save_calibration(res, 'studies/f404_cal')
+```
+
+- **Targets YAML (`studio.load_targets()`):** Every target requires `name`,
+  `output`, `value`, `sigma`, `station`, `source`, and `provenance`
+  (`M-DIR`, `M-SPEC`, `M-MOD`, or `M-PLOT`). Optional `enabled: false` keeps
+  held targets documented (for example, `sls_max_ab_fn` in
+  `docs/calibration/f404_targets.yml` pending `#35`).
+- **Units & paths:** Target `output` accepts deck column names (e.g. `Fn`,
+  `OPR`, `LP_Nmech`) or point-relative OpenMDAO paths (e.g. `hpc.Fl_O:stat:P`).
+  When `units` is specified on a path output, both values and analytic Jacobian
+  rows convert via OpenMDAO `convert_units`.
+- **Bounds & regularization:** Box bounds come from Pydantic field constraints
+  intersected with optional `ParameterSpec` overrides. `regularization` adds
+  a dimensionless L2 penalty toward `prior` (defaulting to the initial value)
+  scaled by characteristic parameter magnitude.
+- **Identifiability (`res.svd`):** Full SVD of the dimensionless weighted data
+  Jacobian reports singular values, condition number, effective rank, and
+  weak/null-space directions.
+- **Outputs:** `save_calibration()` writes `calibrated_design.yml`,
+  `residuals.csv`, `history.csv`, and `summary.yml`.
+- **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
+  central finite differences instead of analytic `compute_totals()`.
+
 ## Other cycle topologies
 
-Pass any `CycleSpec` (`ADR-0010`) to `DesignStudy(..., cycle=my_spec)` and
-`studio.sensitivities(eng, ...)` works automatically from `eng.cycle`.
+Pass any `CycleSpec` (`ADR-0010`) to `DesignStudy(..., cycle=my_spec)`, and
+`studio.sensitivities(eng, ...)` and `studio.calibrate(..., cycle=my_spec)`
+work automatically from the spec.
