@@ -18,7 +18,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **433 tests (391 fast, 42 slow)**, covering
+- The full local suite collects **440 tests (395 fast, 45 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -64,8 +64,17 @@ Architecture records:
   fitter (projected active-set LM on `ProblemSession`, strict provenance YAML
   targets schema, shared per-point Jacobian with unit conversion, and full SVD
   identifiability report).
+- [ADR-0013](docs/adr/0013-hp-power-extraction.md): `DesignInputs.HPX`, one
+  value at DESIGN and every OD point, defaulting to 0 hp.
 
 ## Latest work
+
+- **#60** ([ADR-0013](docs/adr/0013-hp-power-extraction.md), PR #103): All four
+  shaft balances now read `pwr_in_real` / `pwr_out_real`, so `hp_shaft.HPX` and
+  `fracLoss` enter the cycle. Added `DesignInputs.HPX` (hp, at least 0). It
+  defaults to 0, which keeps default results, `f404 verify` and the committed
+  decks unchanged; 250 hp gives 17,629 lbf at SLS max AB. `studio.jacobian()`
+  now takes one-sided differences at field bounds.
 
 - **#48** ([ADR-0012](docs/adr/0012-calibration-fitter.md)): Added
   `src/f404/studio/calibration.py` (`CalibrationTarget`, `TargetCondition`,
@@ -212,21 +221,22 @@ Architecture records:
 
 ## Next work
 
-`#82`, `#46` (PR #95), `#48`, and PR #90 are done. The active path is:
+`#82`, `#46` (PR #95), `#48`, `#60`, and PR #90 are done. The active path is:
 
-**#60 + #35 → #91 → #8 + #25, measuring #3.**
+**#35 → #91 → #8 + #25, measuring #3.**
 
-- **#60 + #35 (physics fixes):** Start here. Fix the shaft-balance `HPX`
-  omission (`#60`) and add combustion efficiency to both burners (`#35`).
+- **#35 (combustion efficiency):** Start here. Add combustion efficiency to
+  both burners, and decide whether `HPX` gets a sourced nonzero default at the
+  same time (ADR-0013), since both need a new `max_Tt7` calibration.
   Upstream `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`,
   `Q_dot`, `fuel_h`) to `Combustor`; either adopt it once released or
   cherry-pick it locally and drop the patch on rebase. Once `#35` lands,
   enable `sls_max_ab_fn` in `docs/calibration/f404_targets.yml` and run final
   wet/max-AB fits with `f404.studio.calibrate()`.
 - **#91 (deck regeneration):** Regenerate both committed decks and update
-  `docs/status.md` once right after `#60` and `#35` land.
+  `docs/status.md` once right after `#35` lands.
 - **#8 + #25 (A8 schedule and idle/part-power fit):** Run with `#48` after
-  `#60`, `#35`, and `#91`. Measure `#3` against the pre-change baseline.
+  `#35` and `#91`. Measure `#3` against the pre-change baseline.
 - **Independent / parked:** `#99` cleans up the `DESIGN` Armijo retry from
   PR #98. `#38` covers supersonic inlet recovery and lifting `mach_axis`.
   `#93` tracks latent CEA `np.complex` calls (fixed upstream in
@@ -237,9 +247,8 @@ Architecture records:
 | Issue | Remaining scope |
 |---|---|
 | [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration on `f404.studio` against a targets file; verify without moving existing decks |
-| [#60](https://github.com/Jhawk414/F404/issues/60) | Shaft balances ignore `hp_shaft.HPX`; land before `#8`/`#25` so `HPX` enters the Jacobian, then re-add `HPX` to `DesignInputs` |
 | [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners (watch open `OpenMDAO/pyCycle#128`); land before wet calibration and recalibrate max AB afterward |
-| [#91](https://github.com/Jhawk414/F404/issues/91) | Regenerate `deck/cycle_deck_dry.csv`, `deck/cycle_deck_wet.csv`, and `docs/status.md` for `#77`, PR #90, `#60`, and `#35` |
+| [#91](https://github.com/Jhawk414/F404/issues/91) | Regenerate `deck/cycle_deck_dry.csv`, `deck/cycle_deck_wet.csv`, and `docs/status.md` for `#77`, PR #90, and `#35` |
 | [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, run together with `#48` |
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
 | [#99](https://github.com/Jhawk414/F404/issues/99) | `DESIGN` Armijo retry cleanup follow-up from PR #98 |
@@ -334,6 +343,10 @@ PDF searches when available.
   carry these caches too, or results depend on call history.
 - Treat an `Engine` as immutable: change the design through `design()`.
   Setting a design value on `engine.prob` leaves `inputs` and `anchor` stale.
+- `HPX` defaults to 0, its lower bound, so its normalized elasticity is `NaN`;
+  read `dydx`. Give it a `ParameterSpec.scale` (about 250) in `calibrate()`.
+- Dry SLS near Tt4 3000 R stops with an OD residual just under Newton's 1e-5
+  `atol`, which puts up to 3e-3 relative error in analytic totals there.
 - `run_point()` reaches a point by a different path than the deck or
   `f404 verify`, so it agrees with them only to the solver-path floor
   (about 3e-6, above verify's 1e-6). Compare it to the deck at about 1e-5, and

@@ -2,7 +2,7 @@ description: >-
   F404-GE-400 calibration targets for f404.studio.calibrate() (#48).
   Dry SLS MIL and ground-idle targets are active; wet max-AB is disabled
   pending #35 (combustion efficiency). Do not move committed decks from this
-  file until #60, #35, and #8/#25 are settled.
+  file until #35 and #8/#25 are settled.
 
 regularization: 0.05
 
@@ -56,7 +56,7 @@ targets:
     source: Frith (1985) AD-A164 562, Table p. 8
     provenance: M-SPEC
     enabled: true
-    notes: Model currently sits optimistic (~0.621) prior to #35 and #60.
+    notes: Model currently sits optimistic (~0.621) prior to #35.
 
   - name: sls_mil_w
     output: W
