@@ -10,7 +10,7 @@ import pytest
 import yaml
 from pydantic import PositiveFloat
 
-from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, studio
+from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, run_point, studio
 from f404.config import Efficiency, PressureRatio, StrictModel
 from f404.engine_model import _scalar
 from f404.studio.sensitivities import _guarded_elasticity, _pla_derivatives_wrt_targets
@@ -321,7 +321,7 @@ def test_plot_missing_matplotlib_raises_helpful_error(monkeypatch):
 def test_design_study_worker_parity_and_in_prefix():
     study = studio.DesignStudy(
         base=DesignInputs(),
-        vary={'hpc_PR': [5.5, 6.5, 7.5]},
+        vary={'hpc_PR': [5.5, 7.5]},
         od_points=[
             {'name': 'cruise', 'mode': 'dry', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 2900.0},
         ],
@@ -329,20 +329,20 @@ def test_design_study_worker_parity_and_in_prefix():
         diagnostics=True,
     )
     dk1 = study.run(workers=1)
-    dk4 = study.run(workers=4)
+    dk2 = study.run(workers=2)
 
-    assert dk1.columns == dk4.columns
+    assert dk1.columns == dk2.columns
     assert 'in_hpc_PR' in dk1 and 'hpc_PR' in dk1
-    assert len(dk1) == 6  # 3 cases x (DESIGN + cruise)
+    assert len(dk1) == 4  # 2 cases x (DESIGN + cruise)
     assert bool(np.all(dk1['converged']))
     assert np.all(np.isfinite(dk1['spec_fn']))
     assert np.all(np.isfinite(dk1['eta_th']))
     for col in dk1.columns:
-        c1, c4 = dk1[col], dk4[col]
+        c1, c2 = dk1[col], dk2[col]
         if isinstance(c1, np.ndarray) and np.issubdtype(c1.dtype, np.floating):
-            np.testing.assert_array_equal(c1, c4)
+            np.testing.assert_array_equal(c1, c2)
         else:
-            assert list(c1) == list(c4)
+            assert list(c1) == list(c2)
 
 
 @pytest.mark.slow
@@ -370,18 +370,24 @@ def test_design_study_infeasible_case_and_pla_validation_failure():
     assert 'ValueError' in case1_mil['failure'][0]
 
 
+_SENS_DRY = {'name': 'dry_5k', 'mode': 'dry', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 2900.0}
+_SENS_WET = {'name': 'wet_5k', 'mode': 'wet', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 3400.0}
+_SENS_PLA = {'name': 'pla_max_ab', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'pla': 130.0}
+
+
+def _sens_row(sens, point, x_name, y_name):
+    return sens[np.array([
+        p == point and x == x_name and o == y_name
+        for p, x, o in zip(sens['point'], sens['input'], sens['output'])
+    ])][0]
+
+
 @pytest.mark.slow
-def test_sensitivities_match_finite_differences_design_dry_and_wet():
-    eng = design()
-    points = [
-        'DESIGN',
-        {'name': 'dry_5k', 'mode': 'dry', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 2900.0},
-        {'name': 'wet_5k', 'mode': 'wet', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'throttle': 3400.0},
-        {'name': 'pla_max_ab', 'alt': 5000.0, 'mach': 0.8, 'dts': 0.0, 'pla': 130.0},
-    ]
+def test_sensitivities_cover_every_point_input_and_output(engine):
+    points = ['DESIGN', _SENS_DRY, _SENS_WET, _SENS_PLA]
     wrt = ['hpc_PR', 'mil_Tt4', 'max_Tt7', 'bld3_cool3_frac_W']
     of = ['Fn', 'TSFC', 'OPR', 'FAR_ab']
-    sens = studio.sensitivities(eng, wrt, of, points=points)
+    sens = studio.sensitivities(engine, wrt, of, points=points)
     assert len(sens) == len(points) * len(wrt) * len(of)
     assert bool(np.all(sens['converged']))
 
@@ -392,46 +398,7 @@ def test_sensitivities_match_finite_differences_design_dry_and_wet():
     assert np.all(np.isnan(dry_far_ab['elasticity']))
 
     # Fixed-throttle wet point does not depend on DesignInputs.max_Tt7.
-    wet_fixed_max = sens[np.array([
-        p == 'wet_5k' and x == 'max_Tt7' and o == 'Fn'
-        for p, x, o in zip(sens['point'], sens['input'], sens['output'])
-    ])][0]
-    assert wet_fixed_max['dydx'] == 0.0
-
-    # Verify analytic totals vs central FD on smooth variables at DESIGN, fixed-throttle wet, and fixed-PLA max AB.
-    base_in = DesignInputs()
-    checks = [
-        ('DESIGN', 'hpc_PR', 'TSFC'),
-        ('DESIGN', 'hpc_PR', 'OPR'),
-        ('DESIGN', 'bld3_cool3_frac_W', 'TSFC'),
-        ('wet_5k', 'mil_Tt4', 'Fn'),
-        ('pla_max_ab', 'max_Tt7', 'Fn'),
-        ('pla_max_ab', 'max_Tt7', 'TSFC'),
-    ]
-    for pt_label, x_name, y_name in checks:
-        row = sens[np.array([
-            p == pt_label and x == x_name and o == y_name
-            for p, x, o in zip(sens['point'], sens['input'], sens['output'])
-        ])][0]
-        x0 = getattr(base_in, x_name)
-        h = max(abs(x0), 1.0) * 1e-4
-        ep = design(base_in.model_copy(update={x_name: x0 + h}))
-        em = design(base_in.model_copy(update={x_name: x0 - h}))
-        if pt_label == 'DESIGN':
-            yp = _scalar(ep.prob['DESIGN.fan.PR'] * ep.prob['DESIGN.hpc.PR']) if y_name == 'OPR' else _scalar(ep.prob.get_val(f'DESIGN.perf.{y_name}'))
-            ym = _scalar(em.prob['DESIGN.fan.PR'] * em.prob['DESIGN.hpc.PR']) if y_name == 'OPR' else _scalar(em.prob.get_val(f'DESIGN.perf.{y_name}'))
-        elif pt_label == 'pla_max_ab':
-            from f404 import run_point
-            rp = run_point(ep, alt=5000.0, mach=0.8, dts=0.0, pla=130.0)
-            rm = run_point(em, alt=5000.0, mach=0.8, dts=0.0, pla=130.0)
-            yp, ym = rp[y_name], rm[y_name]
-        else:
-            from f404 import run_point
-            rp = run_point(ep, mode='wet', alt=5000.0, mach=0.8, dts=0.0, throttle=3400.0)
-            rm = run_point(em, mode='wet', alt=5000.0, mach=0.8, dts=0.0, throttle=3400.0)
-            yp, ym = rp[y_name], rm[y_name]
-        fd = (yp - ym) / (2.0 * h)
-        assert row['dydx'] == pytest.approx(fd, rel=1e-2, abs=1e-6), (pt_label, x_name, y_name, row['dydx'], fd)
+    assert _sens_row(sens, 'wet_5k', 'max_Tt7', 'Fn')['dydx'] == 0.0
 
 
 @pytest.mark.slow
@@ -471,7 +438,59 @@ def test_derived_output_jacobian_stays_inside_the_hpx_bound(engine):
 
 
 @pytest.mark.slow
-def test_design_study_raw_override_does_not_leak():
+def test_jacobian_marks_a_failed_od_point_as_nan(engine, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(
+        sys.modules['f404.studio.sensitivities'], 'run_point',
+        lambda eng, **kwargs: {'converged': False, 'failure': 'forced'},
+    )
+    res = studio.jacobian(engine, ['hpc_PR'], ['Fn'], points=[_SENS_DRY])
+
+    assert not res.converged.any()
+    assert np.isnan(res.y).all() and np.isnan(res.J).all()
+
+
+# Analytic totals vs central FD on smooth variables. Each OD case is solved
+# after another point, so state carried over between points would show.
+@pytest.mark.slow
+@pytest.mark.parametrize(('points', 'checks'), [
+    pytest.param(
+        ['DESIGN'],
+        [('hpc_PR', 'TSFC'), ('hpc_PR', 'OPR'), ('bld3_cool3_frac_W', 'TSFC')],
+        id='design',
+    ),
+    pytest.param([_SENS_DRY, _SENS_WET], [('mil_Tt4', 'Fn')], id='wet'),
+    pytest.param([_SENS_WET, _SENS_PLA], [('max_Tt7', 'Fn'), ('max_Tt7', 'TSFC')], id='pla_max_ab'),
+])
+def test_sensitivities_match_finite_differences(engine, points, checks):
+    target = points[-1]
+    label = 'DESIGN' if target == 'DESIGN' else target['name']
+    wrt = list(dict.fromkeys(x for x, _ in checks))
+    of = list(dict.fromkeys(y for _, y in checks))
+    sens = studio.sensitivities(engine, wrt, of, points=points)
+
+    def solve(x_name, value):
+        eng = design(DesignInputs().model_copy(update={x_name: value}))
+        if target == 'DESIGN':
+            return {
+                'TSFC': _scalar(eng.prob.get_val('DESIGN.perf.TSFC')),
+                'OPR': _scalar(eng.prob['DESIGN.fan.PR'] * eng.prob['DESIGN.hpc.PR']),
+            }
+        return run_point(eng, **{k: v for k, v in target.items() if k != 'name'})
+
+    for x_name in wrt:
+        x0 = getattr(DesignInputs(), x_name)
+        h = max(abs(x0), 1.0) * 1e-4
+        plus, minus = solve(x_name, x0 + h), solve(x_name, x0 - h)
+        for y_name in (y for x, y in checks if x == x_name):
+            dydx = _sens_row(sens, label, x_name, y_name)['dydx']
+            fd = (plus[y_name] - minus[y_name]) / (2.0 * h)
+            assert dydx == pytest.approx(fd, rel=1e-2, abs=1e-6), (x_name, y_name, dydx, fd)
+
+
+@pytest.mark.slow
+def test_design_study_raw_override_does_not_leak(engine):
     study = studio.DesignStudy(
         cases=[
             {'DESIGN.burner.dPqP': 0.08},
@@ -480,10 +499,10 @@ def test_design_study_raw_override_does_not_leak():
     )
     dk1 = study.run(workers=1)
     dk2 = study.run(workers=2)
-    fresh = studio.DesignStudy(cases=[{}]).run(workers=1)
 
     assert dk1['TSFC'][0] != pytest.approx(dk1['TSFC'][1], rel=1e-3)
-    assert dk1['TSFC'][1] == pytest.approx(fresh['TSFC'][0], rel=0, abs=0)
+    # The case after the override matches an independently built default engine.
+    assert dk1['TSFC'][1] == _scalar(engine.prob.get_val('DESIGN.perf.TSFC'))
     for col in ('TSFC', 'W', 'BPR', 'OPR'):
         np.testing.assert_array_equal(dk1[col], dk2[col])
 

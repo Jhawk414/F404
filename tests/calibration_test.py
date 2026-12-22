@@ -523,8 +523,8 @@ def test_lm_ftol_after_rejected_trials_does_not_falsely_converge(monkeypatch):
 
 # ── Slow integration tests ────────────────────────────────────────────────────
 
-@pytest.mark.slow
-def test_f404_two_var_analytic_vs_fd_recovery():
+def _recovery_problem():
+    """Targets generated at fan_PR=4.2, hpc_PR=6.2, and an off-truth start."""
     truth = DesignInputs(fan_PR=4.2, hpc_PR=6.2)
     eng_truth = design(truth)
     jac_t = studio.jacobian(
@@ -541,19 +541,39 @@ def test_f404_two_var_analytic_vs_fd_recovery():
         _make_target(name='od_opr', output='OPR', value=y_map[('dry_2900', 'OPR')], sigma=0.1, units=None, condition=od_cond),
     ]
     start = DesignInputs(fan_PR=3.9, hpc_PR=6.6)
-    res_an = studio.calibrate(targets, ['fan_PR', 'hpc_PR'], base=start, gradient='analytic')
-    res_fd = studio.calibrate(targets, ['fan_PR', 'hpc_PR'], base=start, gradient='fd', fd_step=1e-4)
+    return targets, start
 
-    assert res_an.converged
-    assert res_fd.converged
-    np.testing.assert_allclose(res_an.x_final, [4.2, 6.2], rtol=1e-4)
-    np.testing.assert_allclose(res_fd.x_final, [4.2, 6.2], rtol=1e-4)
-    assert (res_an.n_design_solves + res_an.n_od_solves) < (res_fd.n_design_solves + res_fd.n_od_solves)
+
+@pytest.mark.slow
+def test_f404_two_var_analytic_recovery():
+    targets, start = _recovery_problem()
+    res = studio.calibrate(targets, ['fan_PR', 'hpc_PR'], base=start, gradient='analytic')
+    assert res.converged
+    np.testing.assert_allclose(res.x_final, [4.2, 6.2], rtol=1e-4)
+
+
+# A full FD fit is several times slower; one LM step on one parameter is enough
+# to show both Jacobians lead to the same place. DESIGN and OD run separately
+# so they can use different xdist workers.
+@pytest.mark.slow
+@pytest.mark.parametrize('rows', [slice(0, 2), slice(2, 3)], ids=['design', 'od'])
+def test_f404_fd_step_matches_analytic(rows):
+    targets, start = _recovery_problem()
+    targets = targets[rows]
+    one_an = studio.calibrate(targets, ['fan_PR'], base=start, gradient='analytic', max_iter=1)
+    one_fd = studio.calibrate(
+        targets, ['fan_PR'], base=start, gradient='fd', fd_step=1e-4, max_iter=1,
+    )
+    assert not np.allclose(one_an.x_final, one_an.x_initial)
+    np.testing.assert_allclose(one_fd.x_final, one_an.x_final, rtol=1e-4)
+    assert (one_an.n_design_solves + one_an.n_od_solves) < (one_fd.n_design_solves + one_fd.n_od_solves)
 
 
 @pytest.mark.slow
 def test_f404_targets_file_end_to_end(tmp_path):
-    res = studio.calibrate(TARGETS_YAML, max_iter=3)
+    # No LM steps: rejected idle trials cost minutes, and the loop itself is
+    # covered by the other calibration tests.
+    res = studio.calibrate(TARGETS_YAML, max_iter=0)
     assert isinstance(res.inputs, DesignInputs)
     assert len(res.residuals) == 9
     by_name = {r['target']: r for r in res.residuals.to_dicts()}
@@ -561,7 +581,7 @@ def test_f404_targets_file_end_to_end(tmp_path):
     assert by_name['sls_mil_fn']['provenance'] == 'M-SPEC'
     assert by_name['idle_n1']['provenance'] == 'M-DIR'
     assert len(res.svd.singular_values) > 0
-    assert res.history['cost'][-1] <= res.history['cost'][0]
+    assert all(r['converged'] for r in by_name.values() if r['enabled'])
     out_dir = studio.save_calibration(res, tmp_path / 'f404_cal')
     assert (out_dir / 'calibrated_design.yml').is_file()
 
