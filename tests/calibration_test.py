@@ -262,6 +262,240 @@ def test_synthetic_lm_drops_unconverged_and_rejects_infeasible(monkeypatch):
     assert by_name['bad_od']['failure'] == 'synthetic_drop'
 
 
+def test_lm_all_trials_rejected_reports_stall_not_converged(monkeypatch):
+    def eval_fn(a, b, _output_items, _pt_spec, _param_names):
+        return [a], [[1.0, 0.0]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(
+        monkeypatch, eval_fn, fail_if=lambda inp: inp.a != 0.5,
+    )
+    targets = [_make_target(name='t1', output='y1', value=4.0, sigma=0.1, units=None)]
+    res = studio.calibrate(
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+    )
+    assert res.converged is False
+    assert res.termination in ('stalled', 'damping_max')
+    assert res.history['accepted'][-1] == False  # noqa: E712
+
+
+def test_lm_rejects_trial_value_error(monkeypatch):
+    def eval_fn(a, b, _output_items, _pt_spec, _param_names):
+        return [a], [[1.0, 0.0]]
+
+    class ValueErrSession:
+        def __init__(self, base=None, *, schedules=None, cycle=None):
+            self.base_inputs = base
+            self.base_schedules = None
+            self.cycle = cycle
+
+        def solve_engine(self, inputs, schedules=None, *, raw_overrides=None):
+            if inputs.a > 1.2:
+                raise ValueError('synthetic schedule violation')
+            return type('Eng', (), {'inputs': inputs, 'schedules': None, 'cycle': self.cycle})()
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(monkeypatch, eval_fn)
+    monkeypatch.setattr(studio.calibration, 'ProblemSession', ValueErrSession)
+    targets = [_make_target(name='t1', output='y1', value=3.0, sigma=0.1, units=None)]
+    res = studio.calibrate(
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+    )
+    assert res.x_final[0] <= 1.2
+
+
+def test_lm_compares_cost_on_common_target_set(monkeypatch):
+    # At a=0.5: t1 converges (err=1.0), t2 fails.
+    # At a>0.5: t1 improves (err=0.2), t2 recovers with huge residual (err=10.0) -> still ACCEPTED.
+    def eval_fn(a, _b, _output_items, pt_spec, _param_names):
+        if pt_spec == 'DESIGN':
+            return [a], [[1.0, 0.0]]
+        return [10.0], [[0.0, 0.0]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(
+        monkeypatch, eval_fn, drop_if=lambda a, _b, pt: pt != 'DESIGN' and a <= 0.5,
+    )
+    od_cond = studio.TargetCondition(alt=0.0, mach=0.001, dts=0.0, mode='dry', throttle=2500.0)
+    targets = [
+        _make_target(name='t1', output='y1', value=1.5, sigma=0.1, units=None, condition='DESIGN'),
+        _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
+    ]
+    res = studio.calibrate(
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, max_iter=1,
+    )
+    assert res.x_final[0] > 0.5
+    by_name = {r['target']: r for r in res.residuals.to_dicts()}
+    assert by_name['t1']['converged'] is True
+    assert by_name['t2']['converged'] is True
+
+
+def test_lm_swapped_converged_set_rejected(monkeypatch):
+    # At a=0.5: t1 converges, t2 fails. At a!=0.5: t1 fails, t2 converges -> REJECTED.
+    def eval_fn(a, _b, _output_items, pt_spec, _param_names):
+        return ([a] if pt_spec == 'DESIGN' else [0.0]), [[1.0, 0.0]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(
+        monkeypatch, eval_fn,
+        drop_if=lambda a, _b, pt: (pt != 'DESIGN' and a == 0.5) or (pt == 'DESIGN' and a != 0.5),
+    )
+    od_cond = studio.TargetCondition(alt=0.0, mach=0.001, dts=0.0, mode='dry', throttle=2500.0)
+    targets = [
+        _make_target(name='t1', output='y1', value=2.0, sigma=0.1, units=None, condition='DESIGN'),
+        _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
+    ]
+    res = studio.calibrate(
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+    )
+    assert res.converged is False
+    assert res.x_final[0] == pytest.approx(0.5)
+
+
+def test_lm_nan_jacobian_raises_descriptive_error(monkeypatch):
+    def eval_fn(a, _b, _output_items, _pt_spec, _param_names):
+        return [a], [[1.0, float('nan')]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(monkeypatch, eval_fn)
+    targets = [_make_target(name='t_nan', output='y1', value=2.0, sigma=0.1, units=None)]
+    with pytest.raises(RuntimeError, match="target 't_nan'.*parameter 'b'"):
+        studio.calibrate(
+            targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        )
+
+
+def test_raw_overrides_saved_and_callable_units_rejected(monkeypatch, tmp_path):
+    # Raw path override preserved in CalibrationResult and calibrated_design.yml
+    class FakeInputs(StrictModel):
+        a: float = Field(default=0.0, ge=-5.0, le=5.0)
+
+    class FakeCycle:
+        name = 'fake'
+        inputs_model = FakeInputs
+        schedules_model = None
+        design_input_paths = MappingProxyType({})
+        od_columns = MappingProxyType({})
+        design_columns = MappingProxyType({'OPR': lambda _p, _pt: 25.0})
+
+    state = {'DESIGN.raw.p': 4.0}
+
+    class FakeProb:
+        def get_val(self, path):
+            return np.array([state[path]])
+
+    class FakeEngine:
+        def __init__(self, inputs, raw=None):
+            self.inputs = inputs
+            self.schedules = None
+            self.cycle = FakeCycle()
+            self.prob = FakeProb()
+            if raw:
+                state.update(raw)
+
+    class FakeSession:
+        def __init__(self, base=None, *, schedules=None, cycle=None):
+            self.base_inputs = FakeInputs() if base is None else base
+            self.base_schedules = None
+            self.cycle = cycle
+
+        def solve_engine(self, inputs, schedules=None, *, raw_overrides=None):
+            return FakeEngine(inputs, raw_overrides)
+
+    def fake_eval(engine, param_names, output_items, _pt_spec, **_kwargs):
+        return (
+            np.array([state['DESIGN.raw.p']]),
+            np.array([[1.0]]) if _kwargs.get('compute_jacobian') else None,
+            True,
+            None,
+            None,
+        )
+
+    monkeypatch.setattr(studio.calibration, 'ProblemSession', FakeSession)
+    monkeypatch.setattr(studio.calibration, '_evaluate_point', fake_eval)
+
+    targets = [_make_target(name='t_raw', output='y1', value=3.5, sigma=0.1, units=None)]
+    res = studio.calibrate(
+        targets,
+        [studio.ParameterSpec(name='DESIGN.raw.p', lower=1.0, upper=10.0)],
+        base=FakeInputs(),
+        cycle=FakeCycle(),
+    )
+    assert res.converged
+    assert res.raw_overrides == {'DESIGN.raw.p': pytest.approx(3.5, abs=1e-4)}
+    out_dir = studio.save_calibration(res, tmp_path / 'raw_out')
+    saved = yaml.safe_load((out_dir / 'calibrated_design.yml').read_text(encoding='utf-8'))
+    assert saved['raw_overrides']['DESIGN.raw.p'] == pytest.approx(3.5, abs=1e-4)
+
+    # Units on callable output rejected
+    from f404.studio.sensitivities import _resolve_output_spec
+    with pytest.raises(ValueError, match="callable output 'OPR'"):
+        _resolve_output_spec(FakeCycle(), 'DESIGN', 'OPR', {}, target_units='psi')
+
+
+def test_fd_column_one_sided_at_bound_and_preserves_raw_overrides():
+    from f404.studio.sensitivities import _fd_column
+
+    seen = []
+
+    class FakeInputs(StrictModel):
+        a: float = Field(default=1.0, le=1.0)
+
+    class FakeCycle:
+        inputs_model = FakeInputs
+        schedules_model = None
+
+    class FakeProb:
+        def get_val(self, path, units=None):
+            return np.array([self.vals[path]])
+
+    class FakeEngine:
+        def __init__(self, inputs, raw):
+            self.inputs = inputs
+            self.schedules = None
+            self.cycle = FakeCycle()
+            self.prob = FakeProb()
+            r1 = (raw or {}).get('DESIGN.r1', 2.0)
+            r2 = (raw or {}).get('DESIGN.r2', 3.0)
+            self.prob.vals = {
+                'DESIGN.r1': r1,
+                'DESIGN.r2': r2,
+                'DESIGN.y': inputs.a * 10.0 + r1 * 5.0 + r2 * 7.0,
+            }
+
+    class FakeSession:
+        def solve_engine(self, inputs, schedules=None, *, raw_overrides=None):
+            seen.append((inputs.a, dict(raw_overrides or {})))
+            return FakeEngine(inputs, raw_overrides)
+
+    base_raw = {'DESIGN.r1': 2.0, 'DESIGN.r2': 3.0}
+    base_eng = FakeEngine(FakeInputs(a=1.0), base_raw)
+    out_specs = [('path', ('DESIGN.y', None, None))]
+
+    # One-sided backward difference at upper bound a=1.0 (reusing y0)
+    col_a = _fd_column(
+        FakeSession(), base_eng, 'a', out_specs, 'DESIGN', 1e-3,
+        base_raw_overrides=base_raw, param_bounds=(0.0, 1.0),
+        y0=np.array([1.0 * 10.0 + 2.0 * 5.0 + 3.0 * 7.0]),
+    )
+    assert col_a[0] == pytest.approx(10.0, abs=1e-6)
+    assert all(a <= 1.0 for a, _r in seen)
+
+    # Perturbing DESIGN.r1 must preserve DESIGN.r2=3.0
+    seen.clear()
+    col_r1 = _fd_column(
+        FakeSession(), base_eng, 'DESIGN.r1', out_specs, 'DESIGN', 1e-3,
+        base_raw_overrides=base_raw,
+    )
+    assert col_r1[0] == pytest.approx(5.0, abs=1e-6)
+    assert all(r['DESIGN.r2'] == 3.0 for _a, r in seen)
+
+
+def test_unknown_parameter_validated_before_solve(monkeypatch):
+    def eval_fn(a, b, _output_items, _pt_spec, _param_names):
+        return [a], [[1.0, 0.0]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(monkeypatch, eval_fn)
+    targets = [_make_target(name='t1', output='y1', value=1.0, sigma=0.1, units=None)]
+    with pytest.raises(ValueError, match="unknown calibration parameter 'nonexistent'"):
+        studio.calibrate(targets, ['nonexistent'], base=FakeInputs(), cycle=fake_cycle)
+
+
 # ── Slow integration tests ────────────────────────────────────────────────────
 
 @pytest.mark.slow
