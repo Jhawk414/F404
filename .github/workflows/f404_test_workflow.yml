@@ -4,15 +4,27 @@
 # library's own suite under testflo. This one covers src/f404/ only.
 name: F404 Tests
 
-# PRs get the fast tests only (~1 min). The full suite (~14 min, dominated by
-# the tests marked `slow`) runs on push to main, on manual dispatch, and on a PR
-# carrying the `full-ci` label: apply it when the PR is about to merge.
+# PRs get the fast tests only (~1 min). The full suite (dominated by the tests
+# marked `slow`) runs on push to main, on manual dispatch, and on a PR carrying
+# the `full-ci` label: apply it when the PR is about to merge. Changes that only
+# touch docs run nothing; deck/nomenclature.md is the exception because a test
+# reads it. Later patterns win, so the re-include must stay last.
 on:
   push:
     branches: [ main ]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'deck/nomenclature.md'
   pull_request:
     branches: [ main ]
     types: [ opened, synchronize, reopened, labeled ]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'deck/nomenclature.md'
   workflow_dispatch:
 
 # A new push supersedes the PR's in-flight run. The label name is in the key so
