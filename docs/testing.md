@@ -25,6 +25,9 @@ CI is defined in [`.github/workflows/f404_test_workflow.yml`](../.github/workflo
 | Pull request to `main` | `f404 verify` and the fast tests (`-m "not slow"`) on Ubuntu, Python 3.12, about a minute |
 | Push to `main`, manual dispatch, or a PR with the `full-ci` label | The full suite on Ubuntu (3.9, 3.12) and macOS (3.12) |
 
+A change that only touches Markdown or `docs/` runs no tests.
+`deck/nomenclature.md` is the exception, because a test reads it.
+
 The maintainer adds the `full-ci` label when a PR is about to merge. Labelling a
 PR skips the fast job and starts the full suite.
 
