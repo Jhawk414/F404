@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Optional, Union
 
 import numpy as np
 import openmdao.api as om
-from pydantic import Field, PositiveFloat, field_validator, model_validator
+from pydantic import Field, PositiveFloat, StringConstraints, model_validator
 import yaml
 
 from f404.config import StrictModel, _UniqueKeyLoader
@@ -34,7 +34,7 @@ Provenance = Literal['M-DIR', 'M-SPEC', 'M-MOD', 'M-PLOT']
 _STRICT_BOUND_MARGIN = 1e-6
 _MIN_CHAR_SCALE = 1e-6
 
-NonEmptyStr = Annotated[str, Field(min_length=1)]
+NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class TargetCondition(StrictModel):
@@ -100,14 +100,6 @@ class CalibrationTarget(StrictModel):
     provenance: Provenance
     enabled: bool = True
     notes: Optional[str] = None
-
-    @field_validator('name', 'output', 'station', 'source')
-    @classmethod
-    def _strip_non_empty(cls, value: str) -> str:
-        text = value.strip()
-        if not text:
-            raise ValueError("field must not be blank")
-        return text
 
 
 class ParameterSpec(StrictModel):
@@ -192,6 +184,7 @@ class CalibrationResult:
     n_linear_solves: int
     wall_time_s: float
     gradient_mode: str
+    raw_overrides: Optional[dict[str, float]] = None
 
     def summary(self) -> str:
         """Return a concise human-readable summary of the calibration run."""
@@ -306,9 +299,9 @@ def _apply_params(base_inputs, base_schedules, cycle: CycleSpec, names, x_vec):
 
 
 def _compute_svd_report(J_scaled: np.ndarray, param_names: Sequence[str], rtol: float = 1e-3) -> SVDReport:
-    """Compute full SVD identifiability diagnostics on ``J_scaled``."""
+    """Compute full SVD identifiability diagnostics on finite ``J_scaled``."""
     n = len(param_names)
-    if J_scaled.size == 0 or not np.all(np.isfinite(J_scaled)):
+    if J_scaled.size == 0:
         sv = np.zeros(0, dtype=np.float64)
         V_t = np.eye(n, dtype=np.float64)
         null_space = tuple(
@@ -382,18 +375,36 @@ def _objective(y, target_vals, sigmas, conv_mask, x, x0, scales, reg):
     return data_cost + reg_cost, data_cost, reg_cost, r_data
 
 
-def _projected_grad_norm(grad, z, z_lo, z_hi):
-    """Infinity norm of the box-projected gradient."""
+def _active_bounds_and_grad_norm(grad, z, z_lo, z_hi):
+    """Return ``(active_mask, projected_grad_inf_norm)`` for box bounds."""
+    active = ((z <= z_lo + 1e-12) & (grad > 0.0)) | (
+        (z >= z_hi - 1e-12) & (grad < 0.0)
+    )
     proj = grad.copy()
-    at_lo = (z <= z_lo + 1e-12) & (grad > 0.0)
-    at_hi = (z >= z_hi - 1e-12) & (grad < 0.0)
-    proj[at_lo | at_hi] = 0.0
-    return float(np.max(np.abs(proj))) if proj.size else 0.0
+    proj[active] = 0.0
+    gnorm = float(np.max(np.abs(proj))) if proj.size else 0.0
+    return active, gnorm
+
+
+def _check_finite_jacobian(J_curr, conv_curr, target_list, param_names):
+    """Raise ``RuntimeError`` naming the target and parameter for any non-finite Jacobian entry."""
+    for i in np.flatnonzero(conv_curr):
+        row = J_curr[i, :]
+        bad = np.flatnonzero(~np.isfinite(row))
+        if bad.size:
+            t = target_list[int(i)]
+            cond = 'DESIGN' if t.condition == 'DESIGN' else _od_point_label(t.condition.to_point_spec(), int(i))
+            j = int(bad[0])
+            raise RuntimeError(
+                f"non-finite Jacobian entry ({row[j]}) for target {t.name!r} "
+                f"({cond}) wrt parameter {param_names[j]!r}"
+            )
 
 
 def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
                                custom_outputs, compute_jacobian, gradient,
-                               fd_step, fd_session, units_cache, solve_counts):
+                               fd_step, fd_session, units_cache, solve_counts,
+                               base_raw_overrides=None, param_bounds=None):
     """Evaluate grouped targets (and optionally their Jacobian) on an already-solved engine."""
     y_all = np.full(n_targets, np.nan, dtype=np.float64)
     conv_all = np.zeros(n_targets, dtype=bool)
@@ -410,6 +421,7 @@ def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
             custom_outputs=custom_outputs, fd_step=fd_step,
             fd_session=fd_session, compute_jacobian=compute_jacobian,
             gradient=gradient, units_cache=units_cache, solve_counts=solve_counts,
+            base_raw_overrides=base_raw_overrides, param_bounds=param_bounds,
         )
         for local_i, (global_idx, _t) in enumerate(grp['items']):
             y_all[global_idx] = y_pt[local_i]
@@ -423,7 +435,8 @@ def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
 
 def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_names, x_vec,
                          groups, n_targets, *, custom_outputs, compute_jacobian,
-                         gradient, fd_step, fd_session, units_cache, solve_counts):
+                         gradient, fd_step, fd_session, units_cache, solve_counts,
+                         param_bounds=None):
     """Solve DESIGN once and evaluate each grouped OD condition once."""
     upd_in, upd_sch, raw = _apply_params(base_inputs, base_schedules, cycle, param_names, x_vec)
     solve_counts['design'] += 1
@@ -433,15 +446,17 @@ def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_name
         custom_outputs=custom_outputs, compute_jacobian=compute_jacobian,
         gradient=gradient, fd_step=fd_step, fd_session=fd_session,
         units_cache=units_cache, solve_counts=solve_counts,
+        base_raw_overrides=raw, param_bounds=param_bounds,
     )
     return engine, y_all, J_all, conv_all, failures, fd_session
 
 
 def _scaled_jacobian_and_grad(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
-    """Return ``(J_scaled, grad, projected_grad_norm)`` for converged rows."""
+    """Return ``(J_scaled, grad, active_mask, projected_grad_norm)`` for converged rows."""
     J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
     grad = J_scaled.T @ r_data + reg * z_curr
-    return J_scaled, grad, _projected_grad_norm(grad, z_curr, z_lo, z_hi)
+    active, gnorm = _active_bounds_and_grad_norm(grad, z_curr, z_lo, z_hi)
+    return J_scaled, grad, active, gnorm
 
 
 def calibrate(targets, parameters=None, *, base=None, schedules=None,
@@ -470,22 +485,16 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
 
     if isinstance(targets, (str, Path)):
         cfg = load_targets(targets)
-        target_list = list(cfg.targets)
-        if parameters is None:
-            parameters = cfg.parameters
-        if regularization is None:
-            regularization = cfg.regularization
     elif isinstance(targets, CalibrationConfig):
-        target_list = list(targets.targets)
-        if parameters is None:
-            parameters = targets.parameters
-        if regularization is None:
-            regularization = targets.regularization
+        cfg = targets
     else:
         cfg = CalibrationConfig(targets=list(targets))
-        target_list = list(cfg.targets)
-        if regularization is None:
-            regularization = 0.0
+
+    target_list = list(cfg.targets)
+    if parameters is None:
+        parameters = cfg.parameters
+    if regularization is None:
+        regularization = cfg.regularization
 
     reg = float(regularization)
     if reg < 0.0 or not math.isfinite(reg):
@@ -500,10 +509,29 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     base_inputs = session.base_inputs
     base_schedules = session.base_schedules
 
-    init_engine = session.solve_engine(base_inputs, base_schedules)
+    # Validate parameter names and resolve bounds before running any DESIGN solve.
+    bounds = [_resolve_parameter_bounds(p, base_inputs, base_schedules, cycle) for p in param_specs]
+    x_lo = np.array([b[0] for b in bounds], dtype=np.float64)
+    x_hi = np.array([b[1] for b in bounds], dtype=np.float64)
+
+    groups = _group_targets_by_condition(target_list)
+    if not groups:
+        raise ValueError("at least one target must have enabled=True")
+
+    n_targets = len(target_list)
     n_params = len(param_specs)
+    target_vals = np.array([float(t.value) for t in target_list], dtype=np.float64)
+    sigmas = np.array([float(t.sigma) for t in target_list], dtype=np.float64)
+    custom_outputs = dict(derived or {})
+    units_cache = {}
+    solve_counts = {'design': 0, 'od': 0, 'linear': 0}
+    fd_session = None
+
+    # Solve initial DESIGN once and reuse it for both initial x lookup and group eval.
+    solve_counts['design'] += 1
+    engine_curr = session.solve_engine(base_inputs, base_schedules)
     x_init = np.array(
-        [_resolve_input_value(init_engine, p.name) for p in param_specs],
+        [_resolve_input_value(engine_curr, p.name) for p in param_specs],
         dtype=np.float64,
     )
     x0 = np.array(
@@ -518,9 +546,6 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         ],
         dtype=np.float64,
     )
-    bounds = [_resolve_parameter_bounds(p, base_inputs, base_schedules, cycle) for p in param_specs]
-    x_lo = np.array([b[0] for b in bounds], dtype=np.float64)
-    x_hi = np.array([b[1] for b in bounds], dtype=np.float64)
     for j, name in enumerate(param_names):
         if not (x_lo[j] <= x_init[j] <= x_hi[j]):
             raise ValueError(
@@ -530,35 +555,28 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     z_lo = (x_lo - x0) / scales
     z_hi = (x_hi - x0) / scales
 
-    groups = _group_targets_by_condition(target_list)
-    if not groups:
-        raise ValueError("at least one target must have enabled=True")
-
-    n_targets = len(target_list)
-    target_vals = np.array([float(t.value) for t in target_list], dtype=np.float64)
-    sigmas = np.array([float(t.sigma) for t in target_list], dtype=np.float64)
-    custom_outputs = dict(derived or {})
-    units_cache = {}
-    solve_counts = {'design': 0, 'od': 0, 'linear': 0}
-    fd_session = None
-
     x_curr = x_init.copy()
-    engine_curr, y_curr, J_curr, conv_curr, fail_curr, fd_session = _evaluate_all_groups(
-        session, base_inputs, base_schedules, cycle, param_names, x_curr,
-        groups, n_targets, custom_outputs=custom_outputs,
-        compute_jacobian=True, gradient=gradient, fd_step=fd_step,
-        fd_session=fd_session, units_cache=units_cache, solve_counts=solve_counts,
+    _init_in, _init_sch, raw_curr = _apply_params(
+        base_inputs, base_schedules, cycle, param_names, x_curr,
+    )
+    y_curr, J_curr, conv_curr, fail_curr, fd_session = _evaluate_groups_on_engine(
+        engine_curr, param_names, groups, n_targets,
+        custom_outputs=custom_outputs, compute_jacobian=True,
+        gradient=gradient, fd_step=fd_step, fd_session=fd_session,
+        units_cache=units_cache, solve_counts=solve_counts,
+        base_raw_overrides=raw_curr, param_bounds=bounds,
     )
     y_initial = y_curr.copy()
 
     if not np.any(conv_curr):
         raise RuntimeError("no enabled calibration target converged at the initial point")
+    _check_finite_jacobian(J_curr, conv_curr, target_list, param_names)
 
     cost, data_cost, reg_cost, r_data = _objective(
         y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
     )
     z_curr = (x_curr - x0) / scales
-    J_scaled, grad, gnorm = _scaled_jacobian_and_grad(
+    J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
         J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
     )
 
@@ -585,9 +603,6 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
             termination = 'gtol'
             break
 
-        active = ((z_curr <= z_lo + 1e-12) & (grad > 0.0)) | (
-            (z_curr >= z_hi - 1e-12) & (grad < 0.0)
-        )
         free = ~active
         if not np.any(free):
             converged = True
@@ -596,6 +611,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
 
         n_iter = it
         accepted = False
+        step_rejected = False
         step_norm = 0.0
 
         while mu <= damping_max:
@@ -609,52 +625,69 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
             actual_dz = z_trial - z_curr
             step_norm = float(np.linalg.norm(actual_dz))
             if step_norm <= xtol * max(1.0, float(np.linalg.norm(z_curr))):
-                converged = True
-                termination = 'xtol'
+                if step_rejected:
+                    converged = False
+                    termination = 'stalled'
+                else:
+                    converged = True
+                    termination = 'xtol'
                 break
 
             x_trial = np.clip(x_curr + actual_dz * scales, x_lo, x_hi)
             try:
-                eng_t, y_t, _J_t, conv_t, fail_t, fd_session = _evaluate_all_groups(
+                eng_t, y_t, _J_t, conv_t, _fail_t, fd_session = _evaluate_all_groups(
                     session, base_inputs, base_schedules, cycle, param_names, x_trial,
                     groups, n_targets, custom_outputs=custom_outputs,
                     compute_jacobian=False, gradient=gradient, fd_step=fd_step,
                     fd_session=fd_session, units_cache=units_cache, solve_counts=solve_counts,
+                    param_bounds=bounds,
                 )
-            except (InfeasibleDesignError, DesignConvergenceError, om.AnalysisError, RuntimeError):
+            except (
+                InfeasibleDesignError,
+                DesignConvergenceError,
+                om.AnalysisError,
+                RuntimeError,
+                ValueError,
+            ):
+                step_rejected = True
                 mu *= 5.0
                 continue
 
-            if int(np.sum(conv_t)) < int(np.sum(conv_curr)):
+            # Require the current converged set to remain a subset of the trial set,
+            # and compare cost strictly on the current set so recovering a new target
+            # cannot penalize a step that improved existing targets.
+            if not np.all(conv_t[conv_curr]):
+                step_rejected = True
                 mu *= 5.0
                 continue
 
-            cost_t, data_t, reg_t, _r_t = _objective(
-                y_t, target_vals, sigmas, conv_t, x_trial, x0, scales, reg,
+            cost_cmp, _data_cmp, _reg_cmp, _r_cmp = _objective(
+                y_t, target_vals, sigmas, conv_curr, x_trial, x0, scales, reg,
             )
-            if math.isfinite(cost_t) and cost_t < cost:
-                rel_red = (cost - cost_t) / max(cost, 1.0)
+            if math.isfinite(cost_cmp) and cost_cmp < cost:
+                rel_red = (cost - cost_cmp) / max(cost, 1.0)
                 x_curr = x_trial
                 z_curr = (x_curr - x0) / scales
                 engine_curr = eng_t
-                y_curr = y_t
-                conv_curr = conv_t
-                fail_curr = fail_t
-                cost, data_cost, reg_cost = cost_t, data_t, reg_t
                 mu = max(mu / 3.0, 1e-8)
                 accepted = True
 
                 # Reuse the already-solved accepted engine for the next Jacobian.
+                _upd_in, _upd_sch, raw_curr = _apply_params(
+                    base_inputs, base_schedules, cycle, param_names, x_curr,
+                )
                 y_curr, J_curr, conv_curr, fail_curr, fd_session = _evaluate_groups_on_engine(
                     engine_curr, param_names, groups, n_targets,
                     custom_outputs=custom_outputs, compute_jacobian=True,
                     gradient=gradient, fd_step=fd_step, fd_session=fd_session,
                     units_cache=units_cache, solve_counts=solve_counts,
+                    base_raw_overrides=raw_curr, param_bounds=bounds,
                 )
+                _check_finite_jacobian(J_curr, conv_curr, target_list, param_names)
                 cost, data_cost, reg_cost, r_data = _objective(
                     y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
                 )
-                J_scaled, grad, gnorm = _scaled_jacobian_and_grad(
+                J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
                     J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
                 )
 
@@ -674,6 +707,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     termination = 'ftol'
                 break
 
+            step_rejected = True
             mu *= 5.0
 
         if termination in ('xtol', 'ftol'):
@@ -690,7 +724,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 'damping': mu,
                 'accepted': False,
             })
-            termination = 'damping_max'
+            if termination != 'stalled':
+                termination = 'damping_max'
             break
 
     svd = _compute_svd_report(J_scaled, param_names, rtol=svd_rtol)
@@ -755,7 +790,9 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         float_columns={'cost', 'data_cost', 'reg_cost', 'grad_norm', 'step_norm', 'damping'},
     )
 
-    final_in, final_sch, _raw = _apply_params(base_inputs, base_schedules, cycle, param_names, x_curr)
+    final_in, final_sch, final_raw = _apply_params(
+        base_inputs, base_schedules, cycle, param_names, x_curr,
+    )
     return CalibrationResult(
         inputs=final_in,
         schedules=final_sch,
@@ -775,6 +812,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         n_linear_solves=solve_counts['linear'],
         wall_time_s=time.perf_counter() - t_start,
         gradient_mode=gradient,
+        raw_overrides=final_raw,
     )
 
 
@@ -786,6 +824,8 @@ def save_calibration(result: CalibrationResult, out_dir) -> Path:
     design_payload = {'design': result.inputs.model_dump(mode='json')}
     if result.schedules is not None:
         design_payload['schedules'] = result.schedules.model_dump(mode='json')
+    if result.raw_overrides:
+        design_payload['raw_overrides'] = {k: float(v) for k, v in result.raw_overrides.items()}
     (out / 'calibrated_design.yml').write_text(
         yaml.safe_dump(design_payload, sort_keys=False), encoding='utf-8',
     )
