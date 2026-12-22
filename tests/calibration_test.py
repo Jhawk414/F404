@@ -496,6 +496,31 @@ def test_unknown_parameter_validated_before_solve(monkeypatch):
         studio.calibrate(targets, ['nonexistent'], base=FakeInputs(), cycle=fake_cycle)
 
 
+def test_lm_ftol_after_rejected_trials_does_not_falsely_converge(monkeypatch):
+    # At a=0.5, target is 1.5 (high grad_norm). Trial steps beyond a=0.5+1e-7
+    # drop the OD target, so damping shrinks the step until a tiny accepted
+    # step triggers rel_red <= ftol after rejections — must NOT report converged=True.
+    def eval_fn(a, _b, _output_items, pt_spec, _param_names):
+        if pt_spec == 'DESIGN':
+            return [a], [[1.0, 0.0]]
+        return [0.0], [[0.0, 0.0]]
+
+    FakeInputs, fake_cycle = _patch_synthetic_session(
+        monkeypatch, eval_fn, drop_if=lambda a, _b, pt: pt != 'DESIGN' and a > 0.5 + 1e-7,
+    )
+    od_cond = studio.TargetCondition(alt=0.0, mach=0.001, dts=0.0, mode='dry', throttle=2500.0)
+    targets = [
+        _make_target(name='t1', output='y1', value=1.5, sigma=0.1, units=None, condition='DESIGN'),
+        _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
+    ]
+    res = studio.calibrate(
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        ftol=1e-4, xtol=1e-12, max_iter=5,
+    )
+    assert res.converged is False
+    assert res.termination != 'ftol'
+
+
 # ── Slow integration tests ────────────────────────────────────────────────────
 
 @pytest.mark.slow

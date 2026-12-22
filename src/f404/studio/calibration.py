@@ -18,11 +18,7 @@ import yaml
 from f404.config import StrictModel, _UniqueKeyLoader
 from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
-from f404.problems import (
-    F404_CYCLE,
-    DesignConvergenceError,
-    InfeasibleDesignError,
-)
+from f404.problems import F404_CYCLE
 from f404.studio.sensitivities import (
     _evaluate_point,
     _resolve_input_value,
@@ -301,23 +297,6 @@ def _apply_params(base_inputs, base_schedules, cycle: CycleSpec, names, x_vec):
 def _compute_svd_report(J_scaled: np.ndarray, param_names: Sequence[str], rtol: float = 1e-3) -> SVDReport:
     """Compute full SVD identifiability diagnostics on finite ``J_scaled``."""
     n = len(param_names)
-    if J_scaled.size == 0:
-        sv = np.zeros(0, dtype=np.float64)
-        V_t = np.eye(n, dtype=np.float64)
-        null_space = tuple(
-            (0.0, {name: float(V_t[k, j]) for j, name in enumerate(param_names)})
-            for k in range(n)
-        )
-        return SVDReport(
-            singular_values=sv,
-            condition_number=math.inf,
-            effective_rank=0,
-            parameter_names=tuple(param_names),
-            V_t=V_t,
-            rtol=float(rtol),
-            null_space=null_space,
-        )
-
     _U, sv, V_t = np.linalg.svd(J_scaled, full_matrices=True)
     s_max = float(sv[0]) if len(sv) else 0.0
     threshold = rtol * s_max
@@ -642,13 +621,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     fd_session=fd_session, units_cache=units_cache, solve_counts=solve_counts,
                     param_bounds=bounds,
                 )
-            except (
-                InfeasibleDesignError,
-                DesignConvergenceError,
-                om.AnalysisError,
-                RuntimeError,
-                ValueError,
-            ):
+            except (om.AnalysisError, RuntimeError, ValueError):
                 step_rejected = True
                 mu *= 5.0
                 continue
@@ -702,7 +675,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     'damping': mu,
                     'accepted': True,
                 })
-                if rel_red <= ftol:
+                if rel_red <= ftol and not step_rejected:
                     converged = True
                     termination = 'ftol'
                 break
