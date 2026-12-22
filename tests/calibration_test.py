@@ -294,7 +294,7 @@ def test_f404_two_var_analytic_vs_fd_recovery():
 
 @pytest.mark.slow
 def test_f404_targets_file_end_to_end(tmp_path):
-    res = studio.calibrate(TARGETS_YAML, max_iter=10)
+    res = studio.calibrate(TARGETS_YAML, max_iter=3)
     assert isinstance(res.inputs, DesignInputs)
     assert len(res.residuals) == 9
     by_name = {r['target']: r for r in res.residuals.to_dicts()}

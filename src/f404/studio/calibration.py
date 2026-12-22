@@ -211,7 +211,7 @@ class CalibrationResult:
             f"cond={self.svd.condition_number:.3g}, sv=[{sv_str}]"
         )
         lines.append("  Residuals:")
-        for row in self.residuals.rows():
+        for row in self.residuals.to_dicts():
             status = 'disabled' if not row['enabled'] else ('ok' if row['converged'] else 'fail')
             lines.append(
                 f"    {row['target']:20s} [{status:8s}] target={row['target_value']:.6g} "
@@ -391,14 +391,10 @@ def _projected_grad_norm(grad, z, z_lo, z_hi):
     return float(np.max(np.abs(proj))) if proj.size else 0.0
 
 
-def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_names, x_vec,
-                         groups, n_targets, *, custom_outputs, compute_jacobian,
-                         gradient, fd_step, fd_session, units_cache, solve_counts):
-    """Solve DESIGN once and each grouped OD condition once."""
-    upd_in, upd_sch, raw = _apply_params(base_inputs, base_schedules, cycle, param_names, x_vec)
-    solve_counts['design'] += 1
-    engine = session.solve_engine(upd_in, upd_sch, raw_overrides=raw)
-
+def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
+                               custom_outputs, compute_jacobian, gradient,
+                               fd_step, fd_session, units_cache, solve_counts):
+    """Evaluate grouped targets (and optionally their Jacobian) on an already-solved engine."""
     y_all = np.full(n_targets, np.nan, dtype=np.float64)
     conv_all = np.zeros(n_targets, dtype=bool)
     failures = [None] * n_targets
@@ -422,7 +418,30 @@ def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_name
             if compute_jacobian:
                 J_all[global_idx, :] = J_pt[local_i, :]
 
+    return y_all, J_all, conv_all, failures, fd_session
+
+
+def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_names, x_vec,
+                         groups, n_targets, *, custom_outputs, compute_jacobian,
+                         gradient, fd_step, fd_session, units_cache, solve_counts):
+    """Solve DESIGN once and evaluate each grouped OD condition once."""
+    upd_in, upd_sch, raw = _apply_params(base_inputs, base_schedules, cycle, param_names, x_vec)
+    solve_counts['design'] += 1
+    engine = session.solve_engine(upd_in, upd_sch, raw_overrides=raw)
+    y_all, J_all, conv_all, failures, fd_session = _evaluate_groups_on_engine(
+        engine, param_names, groups, n_targets,
+        custom_outputs=custom_outputs, compute_jacobian=compute_jacobian,
+        gradient=gradient, fd_step=fd_step, fd_session=fd_session,
+        units_cache=units_cache, solve_counts=solve_counts,
+    )
     return engine, y_all, J_all, conv_all, failures, fd_session
+
+
+def _scaled_jacobian_and_grad(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
+    """Return ``(J_scaled, grad, projected_grad_norm)`` for converged rows."""
+    J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
+    grad = J_scaled.T @ r_data + reg * z_curr
+    return J_scaled, grad, _projected_grad_norm(grad, z_curr, z_lo, z_hi)
 
 
 def calibrate(targets, parameters=None, *, base=None, schedules=None,
@@ -538,10 +557,10 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     cost, data_cost, reg_cost, r_data = _objective(
         y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
     )
-    J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
     z_curr = (x_curr - x0) / scales
-    grad = J_scaled.T @ r_data + reg * z_curr
-    gnorm = _projected_grad_norm(grad, z_curr, z_lo, z_hi)
+    J_scaled, grad, gnorm = _scaled_jacobian_and_grad(
+        J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
+    )
 
     mu = float(damping_init)
     history_rows = [{
@@ -594,8 +613,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 termination = 'xtol'
                 break
 
-            x_trial = x0 + actual_dz * scales + (x_curr - x0)
-            x_trial = np.clip(x_trial, x_lo, x_hi)
+            x_trial = np.clip(x_curr + actual_dz * scales, x_lo, x_hi)
             try:
                 eng_t, y_t, _J_t, conv_t, fail_t, fd_session = _evaluate_all_groups(
                     session, base_inputs, base_schedules, cycle, param_names, x_trial,
@@ -626,19 +644,19 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 mu = max(mu / 3.0, 1e-8)
                 accepted = True
 
-                # Compute Jacobian at the newly accepted iterate.
-                engine_curr, y_curr, J_curr, conv_curr, fail_curr, fd_session = _evaluate_all_groups(
-                    session, base_inputs, base_schedules, cycle, param_names, x_curr,
-                    groups, n_targets, custom_outputs=custom_outputs,
-                    compute_jacobian=True, gradient=gradient, fd_step=fd_step,
-                    fd_session=fd_session, units_cache=units_cache, solve_counts=solve_counts,
+                # Reuse the already-solved accepted engine for the next Jacobian.
+                y_curr, J_curr, conv_curr, fail_curr, fd_session = _evaluate_groups_on_engine(
+                    engine_curr, param_names, groups, n_targets,
+                    custom_outputs=custom_outputs, compute_jacobian=True,
+                    gradient=gradient, fd_step=fd_step, fd_session=fd_session,
+                    units_cache=units_cache, solve_counts=solve_counts,
                 )
                 cost, data_cost, reg_cost, r_data = _objective(
                     y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
                 )
-                J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
-                grad = J_scaled.T @ r_data + reg * z_curr
-                gnorm = _projected_grad_norm(grad, z_curr, z_lo, z_hi)
+                J_scaled, grad, gnorm = _scaled_jacobian_and_grad(
+                    J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
+                )
 
                 history_rows.append({
                     'iter': it,
