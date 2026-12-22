@@ -38,11 +38,19 @@ def _resolve_output_spec(cycle, point_name, out_name, custom_outputs, target_uni
     if target_units is not None and not valid_units(target_units):
         raise ValueError(f"invalid units {target_units!r} for output {out_name!r}")
     if out_name in custom_outputs:
+        if target_units is not None:
+            raise ValueError(
+                f"units {target_units!r} cannot be specified for callable output {out_name!r}"
+            )
         return ('callable', custom_outputs[out_name])
     cols = cycle.design_columns if point_name == 'DESIGN' else cycle.od_columns
     if out_name in cols:
         spec = cols[out_name]
         if callable(spec):
+            if target_units is not None:
+                raise ValueError(
+                    f"units {target_units!r} cannot be specified for callable output {out_name!r}"
+                )
             return ('callable', spec)
         rel_path, default_units = spec
         read_units = default_units if target_units is None else target_units
@@ -149,8 +157,12 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, inputs, schedules):
 
 
 def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step, *,
-               solve_counts=None):
-    """Central finite-difference column for one input at one point, reusing ``session``."""
+               solve_counts=None, base_raw_overrides=None, param_bounds=None, y0=None):
+    """Finite-difference column for one input at one point, reusing ``session``.
+
+    Uses central differences in the interior and falls back to one-sided
+    differences when ``x0 +/- h`` crosses ``param_bounds``.
+    """
     cycle = base_engine.cycle
     in_fields = set(cycle.inputs_model.model_fields)
     sch_fields = (
@@ -159,20 +171,21 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
     )
     x0 = _resolve_input_value(base_engine, in_name)
     h = max(abs(x0), 1.0) * fd_step
+    base_raw = dict(base_raw_overrides) if base_raw_overrides else None
 
     def _eval_at(x_val):
         if in_name in in_fields:
             upd_in = base_engine.inputs.model_copy(update={in_name: x_val})
             upd_sch = base_engine.schedules
-            raw = None
+            raw = base_raw
         elif in_name in sch_fields:
             upd_in = base_engine.inputs
             upd_sch = base_engine.schedules.model_copy(update={in_name: x_val})
-            raw = None
+            raw = base_raw
         else:
             upd_in = base_engine.inputs
             upd_sch = base_engine.schedules
-            raw = {in_name: x_val}
+            raw = {**(base_raw or {}), in_name: x_val}
 
         if solve_counts is not None:
             solve_counts['design'] += 1
@@ -192,17 +205,35 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
             dtype=np.float64,
         )
 
-    y_plus = _eval_at(x0 + h)
-    y_minus = _eval_at(x0 - h)
-    if y_plus is None or y_minus is None:
-        return np.full(len(output_specs), np.nan, dtype=np.float64)
-    return (y_plus - y_minus) / (2.0 * h)
+    lo, hi = param_bounds if param_bounds is not None else (-math.inf, math.inf)
+    can_plus = x0 + h <= hi
+    can_minus = x0 - h >= lo
+    if can_plus and can_minus:
+        y_plus = _eval_at(x0 + h)
+        y_minus = _eval_at(x0 - h)
+        if y_plus is None or y_minus is None:
+            return np.full(len(output_specs), np.nan, dtype=np.float64)
+        return (y_plus - y_minus) / (2.0 * h)
+    if can_plus:
+        y_base = _eval_at(x0) if y0 is None else np.asarray(y0, dtype=np.float64)
+        y_plus = _eval_at(x0 + h)
+        if y_base is None or y_plus is None:
+            return np.full(len(output_specs), np.nan, dtype=np.float64)
+        return (y_plus - y_base) / h
+    if can_minus:
+        y_base = _eval_at(x0) if y0 is None else np.asarray(y0, dtype=np.float64)
+        y_minus = _eval_at(x0 - h)
+        if y_base is None or y_minus is None:
+            return np.full(len(output_specs), np.nan, dtype=np.float64)
+        return (y_base - y_minus) / h
+    return np.full(len(output_specs), np.nan, dtype=np.float64)
 
 
 def _evaluate_point(engine, inputs, output_items, pt_spec, *,
                     custom_outputs=None, fd_step=1e-4, fd_session=None,
                     compute_jacobian=True, gradient='analytic',
-                    units_cache=None, solve_counts=None):
+                    units_cache=None, solve_counts=None,
+                    base_raw_overrides=None, param_bounds=None):
     """Evaluate outputs (and optionally total derivatives) at one DESIGN or OD point.
 
     Parameters
@@ -267,9 +298,11 @@ def _evaluate_point(engine, inputs, output_items, pt_spec, *,
                 engine.inputs, schedules=engine.schedules, cycle=cycle,
             )
         for j, in_name in enumerate(inputs):
+            bnds = param_bounds[j] if param_bounds is not None else None
             J_pt[:, j] = _fd_column(
                 fd_session, engine, in_name, out_specs, pt_spec, fd_step,
-                solve_counts=solve_counts,
+                solve_counts=solve_counts, base_raw_overrides=base_raw_overrides,
+                param_bounds=bnds, y0=y_pt,
             )
         return y_pt, J_pt, True, None, fd_session
 
@@ -336,16 +369,21 @@ def _evaluate_point(engine, inputs, output_items, pt_spec, *,
                 engine.inputs, schedules=engine.schedules, cycle=cycle,
             )
     for j in fd_in_idx:
+        bnds = param_bounds[j] if param_bounds is not None else None
         J_pt[:, j] = _fd_column(
             fd_session, engine, inputs[j], out_specs, pt_spec, fd_step,
-            solve_counts=solve_counts,
+            solve_counts=solve_counts, base_raw_overrides=base_raw_overrides,
+            param_bounds=bnds, y0=y_pt,
         )
     for j in range(n_in):
         if j in fd_in_idx or not fd_out_idx:
             continue
+        bnds = param_bounds[j] if param_bounds is not None else None
         col = _fd_column(
             fd_session, engine, inputs[j], [out_specs[i] for i in fd_out_idx],
             pt_spec, fd_step, solve_counts=solve_counts,
+            base_raw_overrides=base_raw_overrides, param_bounds=bnds,
+            y0=y_pt[fd_out_idx],
         )
         for k, i in enumerate(fd_out_idx):
             J_pt[i, j] = col[k]
