@@ -273,6 +273,18 @@ def test_lp_shaft_carries_only_the_fan_and_the_lp_turbine(cycle):
     assert model._get_subsystem('hp_shaft').options['num_ports'] == 2
 
 
+@pytest.mark.parametrize('design, states', [
+    (True, {'lp': 'lpt_PR', 'hp': 'hpt_PR'}),
+    (False, {'lp': 'LP_Nmech', 'hp': 'HP_Nmech'}),
+])
+def test_shaft_balances_read_powers_net_of_extraction_and_losses(cycle, design, states):
+    # pwr_in / pwr_out leave out HPX and fracLoss (#60).
+    conns = cycle(design=design)._conn_global_abs_in2out
+    for spool, state in states.items():
+        assert conns[f'balance.lhs:{state}'] == f'{spool}_shaft.pwr_in_real'
+        assert conns[f'balance.rhs:{state}'] == f'{spool}_shaft.pwr_out_real'
+
+
 def test_both_cooling_bleeds_are_wired_to_their_turbines(cycle):
     # HPC interstage bleed cools the LPT, compressor discharge bleed cools
     # the HPT — losing either changes turbine work and the sizing with it.

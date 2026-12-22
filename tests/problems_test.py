@@ -210,7 +210,7 @@ def test_every_design_input_reaches_the_model():
     # (#47). max_Tt7 is the OD max-AB command, set by design() after the dry solve.
     assert set(DESIGN_INPUT_PATHS) == set(DesignInputs.model_fields) - {'max_Tt7'}
     defaults = DesignInputs()
-    inputs = DesignInputs(**{f: getattr(defaults, f) * 0.99 for f in DESIGN_INPUT_PATHS})
+    inputs = DesignInputs(**{f: getattr(defaults, f) * 0.99 for f in DESIGN_INPUT_PATHS} | {'HPX': 250.})
     prob = om.Problem(reports=False)
     prob.model = MPMixedFlowTurbofan()
     prob.setup()
@@ -223,7 +223,7 @@ def test_every_design_input_reaches_the_model():
 
 @pytest.mark.slow
 def test_every_design_input_moves_the_solved_engine(problem):
-    # Landing on its path isn't enough: hp_shaft.HPX did, and the shaft
+    # Landing on its path isn't enough: hp_shaft.HPX once did while the shaft
     # balances never read it (#60). One linear solve gives every field's
     # total derivative on outputs that DESIGN and OD sizing set.
     prob, _ = problem
@@ -233,6 +233,27 @@ def test_every_design_input_moves_the_solved_engine(problem):
 
     for field, (path, _) in DESIGN_INPUT_PATHS.items():
         assert any(abs(totals[o, path]).max() > 1e-6 for o in of), field
+
+
+@pytest.mark.slow
+def test_hp_power_extraction_loads_the_hp_spool(problem):
+    base, _ = problem
+    prob = design(DesignInputs(HPX=250.)).prob
+
+    def ratio(path):
+        return _scalar(prob.get_val(path)) / _scalar(base.get_val(path))
+
+    for pt in ('DESIGN', 'OD'):
+        # The HPT carries the compressor plus the extraction; the LP spool has none.
+        assert _scalar(prob.get_val(f'{pt}.hp_shaft.pwr_in', units='hp')) == pytest.approx(
+            250. - _scalar(prob.get_val(f'{pt}.hp_shaft.pwr_out', units='hp')), rel=1e-6)
+        assert _scalar(prob.get_val(f'{pt}.lp_shaft.pwr_net', units='hp')) == pytest.approx(0., abs=0.1)
+    # At fixed thrust and Tt4 the core grows, so BPR falls and dry fuel rises.
+    assert ratio('DESIGN.balance.hpt_PR') > 1.01
+    assert ratio('DESIGN.balance.BPR') < 0.97
+    assert ratio('DESIGN.burner.Wfuel') > 1.01
+    # At fixed Tt4 and Tt7, the re-sized engine makes less max-AB thrust.
+    assert ratio('OD.perf.Fn') < 0.997
 
 
 @pytest.mark.parametrize('inputs', [
