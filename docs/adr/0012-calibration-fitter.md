@@ -29,7 +29,7 @@ Key constraints from the codebase and roadmap:
 
 3. **Use a pure-NumPy projected active-set Levenberg-Marquardt loop on `ProblemSession`.**
    - In scaled coordinates $z = (x - x_0)/s$, active-bound variables whose projected gradient points outward are held fixed (`dz_active = 0`) while free variables solve $(J_f^T J_f + (\lambda + \mu) I)\,\Delta z_f = -g_f$ via SVD-based least squares (`np.linalg.lstsq`).
-   - Trial evaluations skip `compute_totals()` (`compute_jacobian=False`) and are rejected cleanly—increasing $\mu$—if `DESIGN` raises `InfeasibleDesignError`/`DesignConvergenceError`, if the number of converged targets drops, or if the objective does not decrease.
+   - Trial evaluations skip `compute_totals()` (`compute_jacobian=False`) and are rejected cleanly—increasing $\mu$—if `DESIGN` raises `om.AnalysisError`/`RuntimeError`/`ValueError` (including `InfeasibleDesignError`, `DesignConvergenceError`, and schedule/Pydantic validation errors), if any previously converged target is lost, or if the objective does not decrease on the current converged set.
    - Non-converged OD points are excluded from the linear system rather than poisoning $J$, and reported in the residual `Deck`.
    - `gradient='analytic' | 'fd'` executes the exact same loop for apples-to-apples finite-difference verification and solve-cost accounting.
    - Adds no new dependencies beyond NumPy and OpenMDAO.

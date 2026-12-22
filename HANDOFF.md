@@ -18,7 +18,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **424 tests (382 fast, 42 slow)**, covering
+- The full local suite collects **433 tests (391 fast, 42 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -77,7 +77,7 @@ Architecture records:
   evaluations, and `gradient='analytic' | 'fd'` solve-count tracking. Added
   `docs/calibration/f404_targets.yml` (SLS MIL + MCAS Iwakuni ground idle
   active; `sls_max_ab_fn` disabled pending `#35`), `tests/calibration_test.py`
-  (6 fast + 3 slow tests), and calibration docs in `docs/guide/studio.md`.
+  (15 fast + 3 slow tests), and calibration docs in `docs/guide/studio.md`.
   Committed decks, default `DesignInputs`, and `f404 verify` (`0.0` rel diff
   within `4.5e-14`) are untouched.
 
