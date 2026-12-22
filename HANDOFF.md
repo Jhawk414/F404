@@ -18,10 +18,10 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **414 tests (376 fast, 38 slow)**, covering
+- The full local suite collects **424 tests (382 fast, 42 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
-  proofs, `f404.studio` studies/sensitivities, and validation. Fast PR CI runs serially and excludes tests
+  proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
   marked `slow`; the full matrix runs in parallel (`pytest-xdist`,
   `-n auto --dist worksteal`, slow tests collected first, `--durations=25`,
   coverage on `ubuntu-latest` py3.12 only) on `main`, manual dispatch, or the
@@ -59,8 +59,27 @@ Architecture records:
   `src/f404/studio/` package (`ProblemSession`, `DesignStudy`, `jacobian()`,
   `sensitivities()`, lazy `matplotlib` plotting), resolving all six `#46`
   gaps and preparing reusable infrastructure for calibration (`#48`).
+- [ADR-0012](docs/adr/0012-calibration-fitter.md):
+  `src/f404/studio/calibration.py` gradient-assisted weighted least-squares
+  fitter (projected active-set LM on `ProblemSession`, strict provenance YAML
+  targets schema, shared per-point Jacobian with unit conversion, and full SVD
+  identifiability report).
 
 ## Latest work
+
+- **#48** ([ADR-0012](docs/adr/0012-calibration-fitter.md)): Added
+  `src/f404/studio/calibration.py` (`CalibrationTarget`, `TargetCondition`,
+  `ParameterSpec`, `CalibrationConfig`, `SVDReport`, `CalibrationResult`,
+  `load_targets()`, `calibrate()`, `save_calibration()`), exported from
+  `f404.studio`. Factored `_evaluate_point()` out of
+  `src/f404/studio/sensitivities.py` with point-relative OpenMDAO paths,
+  `convert_units` scaling on values and Jacobian rows, Jacobian-free trial
+  evaluations, and `gradient='analytic' | 'fd'` solve-count tracking. Added
+  `docs/calibration/f404_targets.yml` (SLS MIL + MCAS Iwakuni ground idle
+  active; `sls_max_ab_fn` disabled pending `#35`), `tests/calibration_test.py`
+  (6 fast + 3 slow tests), and calibration docs in `docs/guide/studio.md`.
+  Committed decks, default `DesignInputs`, and `f404 verify` (`0.0` rel diff
+  within `4.5e-14`) are untouched.
 
 - **#46** ([ADR-0011](docs/adr/0011-f404-studio.md)): Added
   `src/f404/studio/` (`session.py`, `study.py`, `sensitivities.py`, `plot.py`,
@@ -193,19 +212,17 @@ Architecture records:
 
 ## Next work
 
-`#82`, `#46` (PR #95), and PR #90 are merged. The active path is:
+`#82`, `#46` (PR #95), `#48`, and PR #90 are done. The active path is:
 
-**#48 → #60 + #35 → #91 → #8 + #25, measuring #3.**
+**#60 + #35 → #91 → #8 + #25, measuring #3.**
 
-- **#48 (calibration fitter):** Start here. Build and verify the least-squares
-  fitter on `f404.studio` without moving the committed decks. Dry sanity checks
-  work before `#35`; hold final wet and max-AB fits until `#35` lands so the
-  fitter does not absorb missing combustion efficiency into `Tt7` or `dPqP`.
-- **#60 + #35 (physics fixes):** Fix the shaft-balance `HPX` omission (`#60`)
-  and add combustion efficiency to both burners (`#35`). Upstream
-  `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`, `Q_dot`,
-  `fuel_h`) to `Combustor`; either adopt it once released or cherry-pick it
-  locally and drop the patch on rebase.
+- **#60 + #35 (physics fixes):** Start here. Fix the shaft-balance `HPX`
+  omission (`#60`) and add combustion efficiency to both burners (`#35`).
+  Upstream `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`,
+  `Q_dot`, `fuel_h`) to `Combustor`; either adopt it once released or
+  cherry-pick it locally and drop the patch on rebase. Once `#35` lands,
+  enable `sls_max_ab_fn` in `docs/calibration/f404_targets.yml` and run final
+  wet/max-AB fits with `f404.studio.calibrate()`.
 - **#91 (deck regeneration):** Regenerate both committed decks and update
   `docs/status.md` once right after `#60` and `#35` land.
 - **#8 + #25 (A8 schedule and idle/part-power fit):** Run with `#48` after
