@@ -364,13 +364,13 @@ class MixedFlowTurbofan(pyc.Cycle):
 
             add_bal('hpt_PR', val=2.0, eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.hpt_PR', 'hpt.PR')
-            self.connect('hp_shaft.pwr_in', 'balance.lhs:hpt_PR')
-            self.connect('hp_shaft.pwr_out', 'balance.rhs:hpt_PR')
+            self.connect('hp_shaft.pwr_in_real', 'balance.lhs:hpt_PR')
+            self.connect('hp_shaft.pwr_out_real', 'balance.rhs:hpt_PR')
 
             add_bal('lpt_PR', val=2.5, eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.lpt_PR', 'lpt.PR')
-            self.connect('lp_shaft.pwr_in', 'balance.lhs:lpt_PR')
-            self.connect('lp_shaft.pwr_out', 'balance.rhs:lpt_PR')
+            self.connect('lp_shaft.pwr_in_real', 'balance.lhs:lpt_PR')
+            self.connect('lp_shaft.pwr_out_real', 'balance.rhs:lpt_PR')
 
         else:
 
@@ -413,13 +413,13 @@ class MixedFlowTurbofan(pyc.Cycle):
 
             add_bal('LP_Nmech', val=1., units='rpm', eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.LP_Nmech', 'LP_Nmech')
-            self.connect('lp_shaft.pwr_in', 'balance.lhs:LP_Nmech')
-            self.connect('lp_shaft.pwr_out', 'balance.rhs:LP_Nmech')
+            self.connect('lp_shaft.pwr_in_real', 'balance.lhs:LP_Nmech')
+            self.connect('lp_shaft.pwr_out_real', 'balance.rhs:LP_Nmech')
 
             add_bal('HP_Nmech', val=1., units='rpm', eq_units='hp', use_mult=True, mult_val=-1)
             self.connect('balance.HP_Nmech', 'HP_Nmech')
-            self.connect('hp_shaft.pwr_in', 'balance.lhs:HP_Nmech')
-            self.connect('hp_shaft.pwr_out', 'balance.rhs:HP_Nmech')
+            self.connect('hp_shaft.pwr_in_real', 'balance.lhs:HP_Nmech')
+            self.connect('hp_shaft.pwr_out_real', 'balance.rhs:HP_Nmech')
 
         # Off design
         newton = self.nonlinear_solver = om.NewtonSolver()
