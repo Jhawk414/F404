@@ -93,10 +93,9 @@ deck = sweep(eng, mode='wet', mach=[0.001, 0.4], alt=0, dts=0)                  
 
 Left out for now: Newton initial guesses (solver state, not inputs), the
 augmentor-loss constants (a correlation, ADR-0002), station design Mach
-numbers, bleed `frac_P`/`frac_work`, and HP power extraction (`hp_shaft.HPX`),
-which the shaft balances ignore until
-[#60](https://github.com/Jhawk414/F404/issues/60) is fixed. A field with a default is
-non-breaking to add, so each waits for a consumer.
+numbers, and bleed `frac_P`/`frac_work`. A field with a default is
+non-breaking to add, so each waits for a consumer. HP power extraction (`HPX`)
+was left out here and added by [ADR-0013](0013-hp-power-extraction.md).
 
 There is no `max_Tt7 > mil_Tt4` validator. The augmentor heats mixed flow at
 about 1500 R, so `max_Tt7` below `mil_Tt4` is a valid engine (a test builds one

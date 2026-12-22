@@ -35,6 +35,7 @@ from f404.config import (
     ('fn_target', math.nan), ('mil_Tt4', math.inf), ('max_Tt7', -math.inf),
     ('fan_eff', 1.05), ('hpt_eff', 0.), ('hpc_PR', 1.0), ('ram_recovery', 1.01),
     ('bypass_duct_dPqP', 1.0), ('hpc_cool1_frac_W', -0.01),
+    ('HPX', -1.),
     ('fan_PR', '4.1'),
 ])
 def test_design_inputs_reject_an_invalid_value_and_name_the_field(field, value):
@@ -94,6 +95,17 @@ def test_root_run_config_matches_default_grids_bit_for_bit():
     ]
     for actual, expected in pairs:
         assert [value.hex() for value in actual] == [float(value).hex() for value in expected]
+
+
+def test_hpx_round_trips_through_a_yaml_design_block(tmp_path):
+    path = tmp_path / 'run.yml'
+    path.write_text(yaml.safe_dump({'design': {'HPX': 250}, 'sweep': raw_sweep()}))
+    config = load_config(path)
+
+    assert config.design.HPX == 250.
+    path.write_text(yaml.safe_dump(config.model_dump(mode='json', exclude_none=True)))
+    assert load_config(path).design == config.design
+    assert DesignInputs().HPX == 0.
 
 
 def test_explicit_values_are_not_rounded():

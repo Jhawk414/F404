@@ -81,10 +81,12 @@ jac = studio.jacobian(eng, ['hpc_PR', 'mil_Tt4'], ['Fn', 'TSFC'], points=points)
 (summing `DESIGN` and `OD` `FAR_core` targets for `mil_Tt4` at wet OD, handling
 `max_Tt7` at `OD.aug_ctrl.Tt7_cmd`, applying the `OPR` product rule and fixed-PLA
 chain rule) and central finite differences for `PlaSchedule` fields or custom
-derived callables. Non-converged OD points return `converged=False` and `NaN`
+derived callables, one-sided at a field's bound (such as the default `HPX = 0`).
+Non-converged OD points return `converged=False` and `NaN`
 rows. `studio.sensitivities()` formats the result as a tidy `Deck` with raw
 `dydx` and guarded normalized elasticity (`NaN` when `value_x == 0` or
-`value_y == 0`).
+`value_y == 0`). A finite-difference entry can be `NaN` at a converged point if
+the perturbed solve fails there; try another `fd_step`.
 
 ## Gradient-assisted calibration (`#48`)
 

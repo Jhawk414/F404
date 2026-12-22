@@ -5,7 +5,8 @@ from typing import Annotated, Literal, NamedTuple, Optional
 
 import yaml
 from pydantic import (
-    BaseModel, ConfigDict, Field, PositiveFloat, field_validator, model_validator,
+    BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, field_validator,
+    model_validator,
 )
 
 from f404.sweep_utils import STATIC_MN
@@ -75,6 +76,11 @@ class DesignInputs(StrictModel):
 
     hpc_cool1_frac_W: LossFraction = 0.050708  # HPC bleed to the LPT, of HPC inflow
     bld3_cool3_frac_W: LossFraction = 0.11     # HPC exit bleed to the HPT
+
+    # hp, HP-shaft customer extraction (hp_shaft.HPX), held at DESIGN and every
+    # OD point. The max_Tt7 calibration and committed decks assume 0 (ADR-0013).
+    # fd_scale floors the studio's FD step: 1e-4 hp is lost in solver noise.
+    HPX: NonNegativeFloat = Field(default=0., json_schema_extra={'fd_scale': 100.})
 
 
 class PowerCommand(NamedTuple):

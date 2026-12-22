@@ -21,13 +21,13 @@ from f404.deck import Deck
 from f404.problems import F404_CYCLE
 from f404.studio.sensitivities import (
     _evaluate_point,
+    _input_bounds,
     _resolve_input_value,
 )
 from f404.studio.session import ProblemSession, _od_point_label
 from f404.sweep_utils import STATIC_MN
 
 Provenance = Literal['M-DIR', 'M-SPEC', 'M-MOD', 'M-PLOT']
-_STRICT_BOUND_MARGIN = 1e-6
 _MIN_CHAR_SCALE = 1e-6
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -230,35 +230,12 @@ def _normalize_parameters(parameters) -> list[ParameterSpec]:
     return specs
 
 
-def _field_bounds_from_model(model_cls, field_name):
-    """Extract ``(lower, upper)`` from Pydantic field metadata on ``model_cls``."""
-    info = model_cls.model_fields[field_name]
-    lo = -math.inf
-    hi = math.inf
-    for meta in info.metadata:
-        if getattr(meta, 'gt', None) is not None:
-            val = float(meta.gt)
-            lo = max(lo, val + _STRICT_BOUND_MARGIN * max(abs(val), 1.0))
-        if getattr(meta, 'ge', None) is not None:
-            lo = max(lo, float(meta.ge))
-        if getattr(meta, 'lt', None) is not None:
-            val = float(meta.lt)
-            hi = min(hi, val - _STRICT_BOUND_MARGIN * max(abs(val), 1.0))
-        if getattr(meta, 'le', None) is not None:
-            hi = min(hi, float(meta.le))
-    return lo, hi
-
-
 def _resolve_parameter_bounds(spec: ParameterSpec, base_inputs, base_schedules, cycle: CycleSpec):
     """Resolve ``(lower, upper)`` by intersecting model constraints with ``spec``."""
-    lo, hi = -math.inf, math.inf
-    if spec.name in cycle.inputs_model.model_fields:
-        lo, hi = _field_bounds_from_model(cycle.inputs_model, spec.name)
-    elif (base_schedules is not None and cycle.schedules_model is not None
-          and spec.name in cycle.schedules_model.model_fields):
-        lo, hi = _field_bounds_from_model(cycle.schedules_model, spec.name)
-    elif '.' not in spec.name:
+    bounds = _input_bounds(cycle, spec.name)
+    if bounds is None and '.' not in spec.name:
         raise ValueError(f"unknown calibration parameter {spec.name!r}")
+    lo, hi = bounds or (-math.inf, math.inf)
 
     if spec.lower is not None:
         lo = max(lo, float(spec.lower))

@@ -81,8 +81,9 @@ afterburning F404 turbofan.
   compressor and HP turbine share `hp_shaft` (14,000 rpm). The model has no
   stage counts. The real engine has a 3-stage fan, a 7-stage HP compressor and
   single-stage turbines.
-- **Power extraction:** the 250 hp customer extraction is set and not yet
-  applied, because the shaft balances ignore it ([#60](https://github.com/Jhawk414/F404/issues/60)).
+- **Power extraction:** `DesignInputs.HPX` takes customer power off the HP shaft
+  at DESIGN and every OD point. It defaults to 0 hp
+  ([ADR-0013](adr/0013-hp-power-extraction.md)).
 - **Cooling bleeds:** the HPC interstage bleed (`cool1`, 5.07% of HPC flow)
   cools the LPT. The compressor discharge bleed (`cool3`, 11.0%) cools the HPT.
 - **Mixer and afterburner:** core and bypass flow mix in a confluent mixer, pass

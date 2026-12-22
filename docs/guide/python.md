@@ -39,10 +39,12 @@ you want to change.
 | `inlet_duct_dPqP`, `splitter_core_duct_dPqP`, `hpt_duct_dPqP`, `lpt_duct_dPqP`, `bypass_duct_dPqP`, `mixer_duct_dPqP` | 0.0107, 0.0048, 0.0051, 0.0107, 0.015, 0.0107 | Duct total-pressure loss fractions |
 | `hpc_cool1_frac_W` | 0.050708 | HPC bleed to the LPT, fraction of HPC flow |
 | `bld3_cool3_frac_W` | 0.11 | HPC exit bleed to the HPT, fraction of HPC flow |
+| `HPX` | 0 | Customer power taken off the HP shaft, hp, at DESIGN and every OD point |
 
 Validation happens when the model is built, before any solve. Pressure
 ratios must exceed 1, efficiencies and `ram_recovery` lie in (0, 1], loss and
-bleed fractions in [0, 1), and the targets must be positive. Unknown fields,
+bleed fractions in [0, 1), `HPX` is at least 0, and the targets must be
+positive. Unknown fields,
 NaN, inf and strings are rejected. A `pydantic.ValidationError` (a
 `ValueError`) names every bad field at once. The model is frozen: build a new
 one to change a value.
@@ -50,9 +52,10 @@ one to change a value.
 `max_Tt7` may be below `mil_Tt4`; it must exceed the SLS-mil augmentor inlet
 temperature (about 1500 R), which `design()` checks after the dry solve. Its
 default is calibrated to 17,700 lbf for the default engine only. A re-sized
-engine's max AB is uncalibrated.
+engine's max AB is uncalibrated. That includes a nonzero `HPX`: 250 hp makes
+17,629 lbf ([ADR-0013](https://github.com/Jhawk414/F404/blob/main/docs/adr/0013-hp-power-extraction.md)).
 
-Each field name is its model path with `.` and `:` replaced by `_`.
+Most field names are the model path with `.` and `:` replaced by `_`.
 `f404.problems.DESIGN_INPUT_PATHS` maps each field to its path and units, for
 `prob.get_val()` or `compute_totals()`. `mil_Tt4` maps to its DESIGN target
 only. Wet OD points also hold `OD.balance.rhs:FAR_core` at `mil_Tt4`, so a

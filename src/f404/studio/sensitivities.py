@@ -12,6 +12,8 @@ from f404.problems import F404CycleSpec, _zero_col
 from f404.studio.session import ProblemSession, _od_point_label
 from f404.sweep_full_envelope import run_point
 
+_STRICT_BOUND_MARGIN = 1e-6
+
 
 @dataclass(frozen=True)
 class JacobianResult:
@@ -31,6 +33,46 @@ def _resolve_input_value(engine, name):
     if engine.schedules is not None and name in engine.cycle.schedules_model.model_fields:
         return float(getattr(engine.schedules, name))
     return _scalar(engine.prob.get_val(name))
+
+
+def _field_bounds_from_model(model_cls, field_name):
+    """Extract ``(lower, upper)`` from Pydantic field metadata on ``model_cls``."""
+    info = model_cls.model_fields[field_name]
+    lo = -math.inf
+    hi = math.inf
+    for meta in info.metadata:
+        if getattr(meta, 'gt', None) is not None:
+            val = float(meta.gt)
+            lo = max(lo, val + _STRICT_BOUND_MARGIN * max(abs(val), 1.0))
+        if getattr(meta, 'ge', None) is not None:
+            lo = max(lo, float(meta.ge))
+        if getattr(meta, 'lt', None) is not None:
+            val = float(meta.lt)
+            hi = min(hi, val - _STRICT_BOUND_MARGIN * max(abs(val), 1.0))
+        if getattr(meta, 'le', None) is not None:
+            hi = min(hi, float(meta.le))
+    return lo, hi
+
+
+def _field_model(cycle, name):
+    """The inputs or schedules model that defines ``name``; ``None`` if neither does."""
+    for model in (cycle.inputs_model, cycle.schedules_model):
+        if model is not None and name in model.model_fields:
+            return model
+    return None
+
+
+def _input_bounds(cycle, name):
+    """``(lower, upper)`` of an inputs or schedules field; ``None`` if it is neither."""
+    model = _field_model(cycle, name)
+    return None if model is None else _field_bounds_from_model(model, name)
+
+
+def _fd_scale(cycle, name):
+    """Smallest magnitude an FD step is scaled by: the field's ``fd_scale``, or 1."""
+    model = _field_model(cycle, name)
+    extra = None if model is None else model.model_fields[name].json_schema_extra
+    return extra.get('fd_scale', 1.0) if isinstance(extra, Mapping) else 1.0
 
 
 def _resolve_output_spec(cycle, point_name, out_name, custom_outputs, target_units=None):
@@ -161,7 +203,8 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
     """Finite-difference column for one input at one point, reusing ``session``.
 
     Uses central differences in the interior and falls back to one-sided
-    differences when ``x0 +/- h`` crosses ``param_bounds``.
+    differences when ``x0 +/- h`` crosses ``param_bounds``. The step is
+    ``fd_step * max(|x0|, fd_scale)``; a column is NaN if a perturbed solve fails.
     """
     cycle = base_engine.cycle
     in_fields = set(cycle.inputs_model.model_fields)
@@ -170,7 +213,7 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
         if cycle.schedules_model is not None else set()
     )
     x0 = _resolve_input_value(base_engine, in_name)
-    h = max(abs(x0), 1.0) * fd_step
+    h = max(abs(x0), _fd_scale(cycle, in_name)) * fd_step
     base_raw = dict(base_raw_overrides) if base_raw_overrides else None
 
     def _eval_at(x_val):
@@ -400,8 +443,10 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     Uses OpenMDAO ``compute_totals()`` for analytic paths (including F404's
     coupled ``mil_Tt4`` at wet OD, ``max_Tt7``, and the ``OPR`` product rule),
     and central finite differences for ``PlaSchedule`` fields or custom derived
-    callables. Non-converged OD points produce ``converged=False`` and ``NaN``
-    rows so calibration loops (#48) never ingest poisoned gradients.
+    callables, one-sided at a field's bound (such as ``HPX = 0``).
+    Non-converged OD points produce ``converged=False`` and ``NaN`` rows so
+    calibration loops (#48) never ingest poisoned gradients. A finite-difference
+    entry is also ``NaN``, with ``converged=True``, if only a perturbed solve failed.
     """
     inputs = list(inputs)
     outputs = list(outputs)
@@ -409,6 +454,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     custom = dict(derived or {})
     points = list(points)
 
+    param_bounds = [_input_bounds(engine.cycle, name) for name in inputs]
     x_vec = np.array([_resolve_input_value(engine, name) for name in inputs], dtype=np.float64)
     row_labels = []
     y_rows = []
@@ -429,6 +475,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
             engine, inputs, output_items, pt_spec,
             custom_outputs=custom, fd_step=fd_step, fd_session=fd_session,
             compute_jacobian=True, gradient='analytic', units_cache=units_cache,
+            param_bounds=param_bounds,
         )
         for o in outputs:
             row_labels.append((pt_label, o))
