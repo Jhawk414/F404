@@ -85,7 +85,8 @@ derived callables, one-sided at a field's bound (such as the default `HPX = 0`).
 Non-converged OD points return `converged=False` and `NaN`
 rows. `studio.sensitivities()` formats the result as a tidy `Deck` with raw
 `dydx` and guarded normalized elasticity (`NaN` when `value_x == 0` or
-`value_y == 0`).
+`value_y == 0`). A finite-difference entry can be `NaN` at a converged point if
+the perturbed solve fails there; try another `fd_step`.
 
 ## Gradient-assisted calibration (`#48`)
 

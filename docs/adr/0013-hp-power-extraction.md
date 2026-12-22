@@ -51,7 +51,9 @@ Combustion efficiency (#35) will move the same outputs again.
   `sensitivities()` and `calibrate()`, and its Jacobian column is no longer zero.
 - The default sits on its lower bound, so `jacobian()` now takes one-sided
   differences at field bounds, as `calibrate()` already did. Before, a central
-  step went below 0 and failed validation.
+  step went below 0 and failed validation. `HPX` also declares
+  `fd_scale = 100` hp, so the default step is 0.01 hp; 1e-4 hp is lost in solver
+  noise at some wet points.
 - Normalized elasticity is `NaN` at the default, since `value_x` is 0; use `dydx`.
 - Revisit the default when #35 lands and before #91 regenerates the decks. A
   nonzero default needs a sourced value and a new `max_Tt7` calibration.

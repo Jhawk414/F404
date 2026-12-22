@@ -79,7 +79,8 @@ class DesignInputs(StrictModel):
 
     # hp, HP-shaft customer extraction (hp_shaft.HPX), held at DESIGN and every
     # OD point. The max_Tt7 calibration and committed decks assume 0 (ADR-0013).
-    HPX: NonNegativeFloat = 0.
+    # fd_scale floors the studio's FD step: 1e-4 hp is lost in solver noise.
+    HPX: NonNegativeFloat = Field(default=0., json_schema_extra={'fd_scale': 100.})
 
 
 class PowerCommand(NamedTuple):
