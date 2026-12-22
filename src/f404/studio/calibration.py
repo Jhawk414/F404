@@ -21,7 +21,7 @@ from f404.deck import Deck
 from f404.problems import F404_CYCLE
 from f404.studio.sensitivities import (
     _evaluate_point,
-    _field_bounds_from_model,
+    _input_bounds,
     _resolve_input_value,
 )
 from f404.studio.session import ProblemSession, _od_point_label
@@ -232,14 +232,10 @@ def _normalize_parameters(parameters) -> list[ParameterSpec]:
 
 def _resolve_parameter_bounds(spec: ParameterSpec, base_inputs, base_schedules, cycle: CycleSpec):
     """Resolve ``(lower, upper)`` by intersecting model constraints with ``spec``."""
-    lo, hi = -math.inf, math.inf
-    if spec.name in cycle.inputs_model.model_fields:
-        lo, hi = _field_bounds_from_model(cycle.inputs_model, spec.name)
-    elif (base_schedules is not None and cycle.schedules_model is not None
-          and spec.name in cycle.schedules_model.model_fields):
-        lo, hi = _field_bounds_from_model(cycle.schedules_model, spec.name)
-    elif '.' not in spec.name:
+    bounds = _input_bounds(cycle, spec.name)
+    if bounds is None and '.' not in spec.name:
         raise ValueError(f"unknown calibration parameter {spec.name!r}")
+    lo, hi = bounds or (-math.inf, math.inf)
 
     if spec.lower is not None:
         lo = max(lo, float(spec.lower))

@@ -54,9 +54,9 @@ def _field_bounds_from_model(model_cls, field_name):
     return lo, hi
 
 
-def _input_bounds(engine, name):
-    """Model-field bounds of one Jacobian input; ``None`` for a raw OpenMDAO path."""
-    for model in (engine.cycle.inputs_model, engine.cycle.schedules_model):
+def _input_bounds(cycle, name):
+    """``(lower, upper)`` of an inputs or schedules field; ``None`` if it is neither."""
+    for model in (cycle.inputs_model, cycle.schedules_model):
         if model is not None and name in model.model_fields:
             return _field_bounds_from_model(model, name)
     return None
@@ -439,7 +439,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     custom = dict(derived or {})
     points = list(points)
 
-    param_bounds = [_input_bounds(engine, name) for name in inputs]
+    param_bounds = [_input_bounds(engine.cycle, name) for name in inputs]
     x_vec = np.array([_resolve_input_value(engine, name) for name in inputs], dtype=np.float64)
     row_labels = []
     y_rows = []
