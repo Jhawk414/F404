@@ -94,8 +94,8 @@ jobs:
           # Ubuntu that ubuntu-latest now resolves to (26.04).
           - OS: ubuntu-24.04
             PY: '3.9'
-          # Coverage runs on this entry only; tracing costs about a quarter
-          # of the run and the other entries add no information.
+          # Coverage runs on this entry only; the other entries add no
+          # information.
           - OS: ubuntu-latest
             PY: '3.12'
             COV: '--cov=f404 --cov-report=term-missing'
@@ -128,5 +128,10 @@ jobs:
         run: uv sync --locked --extra all --python python
 
       - name: Run tests
+        env:
+          # Trace with sys.monitoring (Python 3.12+). The default tracer made
+          # the coverage entry several times slower than the others.
+          # Line coverage only: branch coverage needs 3.14 under this tracer.
+          COVERAGE_CORE: sysmon
         run: |
           uv run --no-sync pytest tests -n auto --dist worksteal --durations=25 ${{ matrix.COV }} -v
