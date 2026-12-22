@@ -509,6 +509,31 @@ def test_widened_off_f404_cycles_converge_design_and_od(kwargs):
 
 
 @pytest.mark.slow
+def test_a_failed_max_ab_solve_retries_with_a_linesearch(engine, monkeypatch):
+    real_run_model = om.Problem.run_model
+    wet_linesearch_maxiters = []
+
+    def fail_first_wet_solve(prob, *args, **kwargs):
+        od = prob.model.od_pt
+        if _scalar(prob.get_val(f'{od}.aug_ctrl.Tt7_cmd')) > 0.0:
+            linesearch = prob.model._get_subsystem(od).nonlinear_solver.linesearch
+            wet_linesearch_maxiters.append(linesearch.options['maxiter'])
+            if len(wet_linesearch_maxiters) == 1:
+                raise om.AnalysisError('forced')
+        return real_run_model(prob, *args, **kwargs)
+
+    monkeypatch.setattr(om.Problem, 'run_model', fail_first_wet_solve)
+    retried = design()
+
+    assert wet_linesearch_maxiters == [0, 5]
+    od = retried.prob.model.od_pt
+    assert retried.prob.model._get_subsystem(od).nonlinear_solver.linesearch.options['maxiter'] == 0
+    assert _scalar(retried.prob.get_val(f'{od}.perf.Fn')) == pytest.approx(
+        _scalar(engine.prob.get_val(f'{od}.perf.Fn')), rel=1e-5,
+    )
+
+
+@pytest.mark.slow
 def test_scaled_w_bounds_support_a_small_engine():
     from f404.sweep_full_envelope import run_point, sweep
 

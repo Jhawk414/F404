@@ -401,6 +401,20 @@ def test_sensitivities_cover_every_point_input_and_output(engine):
     assert _sens_row(sens, 'wet_5k', 'max_Tt7', 'Fn')['dydx'] == 0.0
 
 
+@pytest.mark.slow
+def test_jacobian_marks_a_failed_od_point_as_nan(engine, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(
+        sys.modules['f404.studio.sensitivities'], 'run_point',
+        lambda eng, **kwargs: {'converged': False, 'failure': 'forced'},
+    )
+    res = studio.jacobian(engine, ['hpc_PR'], ['Fn'], points=[_SENS_DRY])
+
+    assert not res.converged.any()
+    assert np.isnan(res.y).all() and np.isnan(res.J).all()
+
+
 # Analytic totals vs central FD on smooth variables. Each OD case is solved
 # after another point, so state carried over between points would show.
 @pytest.mark.slow
