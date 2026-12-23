@@ -15,6 +15,8 @@ authors = [
 ]
 dependencies = [
     "openmdao>=3.17.0",
+    # 4.4.1 is the first release F404 runs on unpatched (ADR-0008).
+    "om-pycycle>=4.4.1",
     # numpy arrives transitively via openmdao, but f404 imports it
     # directly, so it is declared rather than relied on.
     "numpy",
@@ -27,10 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = [
-    # testflo/parameterized drive the vendored pycycle/ suite upstream;
-    # pytest drives the F404 suite under tests/ (pythonpath ini needs 7+).
-    "testflo>=1.3.6",
-    "parameterized",
+    # pythonpath ini needs 7+.
     "pytest>=7.0",
     "pytest-cov",
     # Parallelizes the full CI run; see f404_test_workflow.yml.
@@ -50,35 +49,13 @@ Issues = "https://github.com/Jhawk414/F404/issues"
 
 [tool.setuptools]
 include-package-data = false
-packages = [
-    # F404 application code (src/ layout) shares this distribution with the
-    # vendored pycycle/ library, so one editable install covers the repo.
-    "f404",
-    "f404.studio",
-    "pycycle",
-    "pycycle.elements",
-    "pycycle.elements.test",
-    "pycycle.maps",
-    "pycycle.maps.test",
-    "pycycle.thermo",
-    "pycycle.thermo.cea",
-    "pycycle.thermo.cea.test",
-    "pycycle.thermo.cea.thermo_data",
-    "pycycle.thermo.tabular",
-    "pycycle.thermo.tabular.test",
-    "pycycle.thermo.test",
-    "pycycle.tests",
-]
+packages = ["f404", "f404.studio"]
 
 [tool.setuptools.package-dir]
 f404 = "src/f404"
-pycycle = "pycycle"
 
 [tool.setuptools.package-data]
 f404 = ["verify_reference.json"]
-"pycycle.elements.test" = ["reg_data/*.csv"]
-"pycycle.thermo.test" = ["*.csv"]
-"pycycle.thermo.tabular" = ["*.pkl"]
 
 [tool.setuptools_scm]
 # Match only F404's v* release tags, ignoring upstream pyCycle's bare X.Y.Z tags.
@@ -90,8 +67,7 @@ fallback_version = "0.0.0.dev0"
 # src/ on the path here means `pytest` works from a fresh clone without an
 # editable install first, and keeps CI from depending on install mode.
 pythonpath = ["src"]
-# Scope collection to tests/ — the repo root also contains the vendored
-# pycycle/ library and its own upstream test suite, which is run by testflo.
+# Scope collection to tests/ — example_cycles/ has its own upstream suite.
 testpaths = ["tests"]
 # Per-module convention from issue #5: tests/<module>_test.py.
 python_files = ["*_test.py"]
@@ -112,10 +88,8 @@ filterwarnings = [
     # will raise in a future NumPy. Reads go through sweep_utils._scalar —
     # promote the deprecation so a new bare float() can't slip back in.
     #
-    # Scoped to f404 by the trailing module pattern. The vendored
-    # pycycle/ library triggers the same deprecation in its own numerics, and
-    # an unscoped rule turns those into hard failures the moment anyone points
-    # pytest at pycycle/ — upstream's warnings are #6's problem, not this
-    # suite's to enforce.
+    # Scoped to f404 by the trailing module pattern: pycycle can trigger the
+    # same deprecation in its own numerics, which is not this suite's to
+    # enforce.
     "error:Conversion of an array with ndim > 0 to a scalar:DeprecationWarning:f404.*",
 ]

@@ -401,7 +401,7 @@ def test_design_rejects_schedules_when_cycle_has_none():
 
 def test_sweep_rejects_pla_on_non_pla_cycle():
     stub = Engine(
-        prob=None, inputs=TurbojetInputs(), anchor=None, ps_guesses=(),
+        prob=None, inputs=TurbojetInputs(), anchor=None,
         schedules=None, cycle=SIMPLE_TURBOJET_CYCLE,
     )
     with pytest.raises(ValueError, match='does not support PLA'):
@@ -410,7 +410,7 @@ def test_sweep_rejects_pla_on_non_pla_cycle():
 
 def test_sweep_rejects_invalid_mode_on_single_mode_cycle():
     stub = Engine(
-        prob=None, inputs=TurbojetInputs(), anchor=None, ps_guesses=(),
+        prob=None, inputs=TurbojetInputs(), anchor=None,
         schedules=None, cycle=SIMPLE_TURBOJET_CYCLE,
     )
     with pytest.raises(ValueError, match=r"mode must be one of \('dry',\)"):
