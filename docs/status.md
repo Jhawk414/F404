@@ -1,21 +1,21 @@
 # Convergence status
 
-Latest full-envelope sweep (`--mode both`, OpenMDAO 3.39.0): 792 points per mode
-on the one sized engine, with DESIGN and OD at the same static Mach 0.001
-([#37](https://github.com/Jhawk414/F404/issues/37)). Each mode takes about 35
-min, and dry and wet run in parallel.
+Latest full-envelope sweep (OpenMDAO 3.45.2, `om-pycycle` 4.4.1): 792 points per
+mode on the one sized engine, with DESIGN and OD at the same static Mach 0.001
+([#37](https://github.com/Jhawk414/F404/issues/37)). Dry took 10 min
+and wet 17 min, run in parallel on an Apple silicon Mac.
 
 | Mode | Converged | Throttle sweep |
 |---|---|---|
-| Dry | 643 / 792 | Tt4 3100 → 2500 R |
-| Wet | 663 / 792 | Tt7 3607.68 → 3007.68 R (Tt4 fixed at 3100 R MIL) |
+| Dry | 771 / 792 | Tt4 3100 → 2500 R |
+| Wet | 708 / 792 | Tt7 3607.68 → 3007.68 R (Tt4 fixed at 3100 R MIL) |
 
 Converged by Mach, out of 132 points per cell:
 
 | MN | 0.001 | 0.2 | 0.4 | 0.6 | 0.8 | 0.95 |
 |---|---|---|---|---|---|---|
-| Dry | 120 | 118 | 120 | 115 | 97 | 73 |
-| Wet | 95 | 100 | 120 | 128 | 120 | 100 |
+| Dry | 123 | 124 | 129 | 131 | 132 | 132 |
+| Wet | 96 | 100 | 120 | 128 | 132 | 132 |
 
 At SLS standard day, static to M 0.95, dry mil Fn falls from 11,000 to 9,224 lbf.
 Max AB Fn runs from 17,700 to 18,792 lbf, with a minimum of 16,899 lbf at M 0.4.
@@ -34,20 +34,23 @@ are `INPUT_COLUMNS` and `DECK_COLUMNS` (both in `sweep_utils.py`), then `failure
 Tracked in [issue #3](https://github.com/Jhawk414/F404/issues/3) and readable from
 the `failure` column:
 
-- **Dry part power (Tt4 2500 R) gets worse with Mach.** In the committed decks
-  (generated before `#77` widened OD `BPR` to `4.0`), BPR climbs toward the
-  prior `1.0` bound ([#25](https://github.com/Jhawk414/F404/issues/25)). Only 3
-  of 33 points converge at M 0.95.
-- **Dry and wet mil fail on the cold side (dTs < 0).** Wet fails where dry mil
-  does, because the A8 law holds the wet gas generator at the dry-mil operating
-  point. The one exception is 2500 ft, static, dTs −20 R, T7 3007.68 R, where dry
-  mil converges.
-- **Airflow ceiling.** In the committed pre-`#77`/pre-PR #90 decks, one
-  cold-day point at M 0.95 hit the prior 200 lbm/s OD airflow bound (six did
-  before #37 sized the engine 0.4% smaller). PR #90 raised
-  `OD_BALANCE_BOUNDS['W']` to `350 lbm/s` ([#38](https://github.com/Jhawk414/F404/issues/38));
-  regenerating the committed decks and counts is tracked in
-  [#91](https://github.com/Jhawk414/F404/issues/91).
+- **Dry mil (Tt4 3100 R) fails at 21 cold conditions.** All have dTs of −20 R or
+  colder at Mach 0.6 or below, mostly static or Mach 0.2. Every one stops with an
+  `AnalysisError`. All dry points below mil converge.
+- **Wet fails at the same 21 conditions, at all four Tt7 levels (84 points).** The
+  A8 law holds the wet gas generator at the dry-mil operating point.
+
+No converged point sits on a balance bound. Cold high-subsonic points reach 230.6
+lbm/s against the 350 lbm/s airflow limit, and part-power BPR reaches 1.19 against
+the 4.0 limit.
+
+## Change from the pre-#77 decks
+
+The previous decks had 643 dry and 663 wet points converged. The new ones add 173
+and lose none ([#91](https://github.com/Jhawk414/F404/issues/91)). Of those, 172
+solve at or beyond the old BPR (1.0) or airflow (200 lbm/s) limits, which
+[#77](https://github.com/Jhawk414/F404/issues/77) and PR #90 raised. Points converged in both agree
+within 1.1e-5 relative on Fn, TSFC, W and BPR.
 
 ## Change from the pre-#37 decks
 
