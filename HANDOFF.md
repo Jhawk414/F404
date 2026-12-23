@@ -18,7 +18,7 @@ Current state and next work only. Earlier session history is in
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **448 tests (395 fast, 53 slow)**, covering
+- The full local suite collects **449 tests (396 fast, 53 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -47,8 +47,7 @@ Architecture records:
   `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
 - [ADR-0008](docs/adr/0008-package-identity-and-pycycle-vendoring.md):
   `f404` package identity, PEP 621 `pyproject.toml` + `setuptools-scm`
-  (`v*` tags), and keeping vendored `pycycle/` until upstream releases
-  `OpenMDAO/pyCycle#117`.
+  (`v*` tags), and `om-pycycle>=4.4.1` from PyPI in place of the vendored copy.
 - [ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md):
   immutable columnar `Deck` container (`stdlib csv` + `numpy`) replacing
   required `pandas` (`f404[pandas]` optional extra).
@@ -70,6 +69,12 @@ Architecture records:
   value at DESIGN and every OD point, defaulting to 0 hp.
 
 ## Latest work
+
+- **#100** ([ADR-0008 addendum](docs/adr/0008-package-identity-and-pycycle-vendoring.md)):
+  Deleted the vendored `pycycle/` and depend on `om-pycycle>=4.4.1`, which has
+  every fix we carried, including `OpenMDAO/pyCycle#126`. Removed
+  `Engine.ps_guesses` and the `_ps_guess_cache` snapshots. Results are unchanged
+  within 1e-9; one more cold dry point converges. Also closes `#93`.
 
 - **#60** ([ADR-0013](docs/adr/0013-hp-power-extraction.md), PR #103): All four
   shaft balances now read `pwr_in_real` / `pwr_out_real`, so `hp_shaft.HPX` and
@@ -144,8 +149,7 @@ Architecture records:
   `v[0-9]*` tags (plus `.git_archival.txt` for tagged archives), pruned
   non-package repo assets via `MANIFEST.in` and `include-package-data = false`,
   exposed `f404.__version__`, deleted `setup.py`, and added `fetch-depth: 0`
-  to CI checkouts. Keeps vendoring `pycycle/` at repo root until upstream
-  `om-pycycle` publishes a PyPI release `> 4.4.0` with `#117`.
+  to CI checkouts.
 - **Roadmap and backlog issues filed:** multi-topology cycle contract
   ([#82](https://github.com/Jhawk414/F404/issues/82)), off-design target modes
   ([#83](https://github.com/Jhawk414/F404/issues/83), `backlog`), cycle IDE and
@@ -231,8 +235,8 @@ Architecture records:
   both burners, and decide whether `HPX` gets a sourced nonzero default at the
   same time (ADR-0013), since both need a new `max_Tt7` calibration.
   Upstream `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`,
-  `Q_dot`, `fuel_h`) to `Combustor`; either adopt it once released or
-  cherry-pick it locally and drop the patch on rebase. Once `#35` lands,
+  `Q_dot`, `fuel_h`) to `Combustor` but missed 4.4.1; either adopt it once
+  released or add an F404 element. Once `#35` lands,
   enable `sls_max_ab_fn` in `docs/calibration/f404_targets.yml` and run final
   wet/max-AB fits with `f404.studio.calibrate()`.
 - **#91 (deck regeneration):** Regenerate both committed decks and update
@@ -241,9 +245,7 @@ Architecture records:
   `#35` and `#91`. Measure `#3` against the pre-change baseline.
 - **Independent / parked:** `#99` cleans up the `DESIGN` Armijo retry from
   PR #98. `#38` covers supersonic inlet recovery and lifting `mach_axis`.
-  `#93` tracks latent CEA `np.complex` calls (fixed upstream in
-  `OpenMDAO/pyCycle#130`) and `#100` holds the checklist for adopting the
-  incoming `om-pycycle` 4.4.1 release. Backlog issues
+  Backlog issues
   `#78`, `#79`, and `#83` each wait for an ADR before code.
 
 | Issue | Remaining scope |
@@ -255,7 +257,6 @@ Architecture records:
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
 | [#99](https://github.com/Jhawk414/F404/issues/99) | `DESIGN` Armijo retry cleanup follow-up from PR #98 |
 | [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and lifting `mach_axis` (OD `W` bound raised to 350 lbm/s in PR #90) |
-| [#93](https://github.com/Jhawk414/F404/issues/93) | Latent CEA `np.complex` cleanup (fixed upstream in `OpenMDAO/pyCycle#130`); track with the incoming `om-pycycle` release |
 | [#79](https://github.com/Jhawk414/F404/issues/79) | *(backlog)* Cycle IDE and GUI-free declarative JSON cycle builder |
 | [#78](https://github.com/Jhawk414/F404/issues/78) | *(backlog)* Read-only deck viewer over committed CSVs |
 | [#83](https://github.com/Jhawk414/F404/issues/83) | *(backlog)* Selectable off-design target modes (`Wf`/`FAR`, `Fn`, `N1`/`N2`/`Nc`, bleed/`SM`) |
@@ -316,9 +317,8 @@ PDF searches when available.
   convergence counts; use current code and decks.
 - Re-run `uv sync --locked --extra all` after pulling dependency changes.
   Use `uv lock --upgrade` when intentionally updating the locked versions.
-  Give F404 its own environment if you also use upstream `om-pycycle`.
-  Both distributions install `pycycle/`, so installing or uninstalling
-  either in a shared environment can overwrite or remove files the other uses.
+  Before upgrading a non-editable F404 0.9.0 or older, run `pip uninstall f404`:
+  it owns `pycycle/` files that the upgrade would delete from `om-pycycle`.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.
@@ -337,12 +337,9 @@ PDF searches when available.
   0 ft, dTs 0, the mode's top power), so a first point away from home is
   bridged; the default grids start at home and get no bridge. Traversal order
   still matters inside a sweep.
-- pyCycle's `PsResid` keeps its last Ps guess in `_ps_guess_cache`, a Python
-  attribute outside the model's vectors. `Engine.ps_guesses` records the OD
-  caches at the anchor and `restore_anchor()` resets them, so `--mode both`
-  equals the single-mode decks ([#59](https://github.com/Jhawk414/F404/issues/59)).
-  Any new snapshot/restore of OD state (studio warm starts, bridges) must
-  carry these caches too, or results depend on call history.
+- `restore_anchor()` resets the OD output vector, so `--mode both` equals the
+  single-mode decks ([#59](https://github.com/Jhawk414/F404/issues/59)). This
+  relies on `om-pycycle` 4.4.1+; older `PsResid` kept a guess outside the vectors.
 - Treat an `Engine` as immutable: change the design through `design()`.
   Setting a design value on `engine.prob` leaves `inputs` and `anchor` stale.
 - `HPX` defaults to 0, its lower bound, so its normalized elasticity is `NaN`;
@@ -371,7 +368,7 @@ PDF searches when available.
 - Use `_scalar()` for OpenMDAO length-1 arrays. Bare `float(array)` can be
   caught by broad failure guards and silently mark every point unconverged.
   Keep NumPy's scalar-deprecation-as-error filter scoped to `f404.*`; unscoped
-  it also fails vendored pyCycle. `ruff NPY201` does not catch this conversion.
+  it also fails pyCycle. `ruff NPY201` does not catch this conversion.
 
 **CLI, decks, and tests**
 

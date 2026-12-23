@@ -39,7 +39,7 @@ studio.save_study(study, dk, 'studies/opr_trade')
   `bound_clipped`, and `bridge_failed` captured before solver rollback.
 - **Parallel runs (`workers > 1`)** use `spawn`, set single-threaded BLAS/OpenMP
   environment variables in each worker, and reset both `DESIGN` and `OD`
-  output vectors plus `PsResid._ps_guess_cache` before every case. Any custom
+  output vectors before every case. Any custom
   `derived` callable must be a top-level picklable function.
 - **Built-in derived metrics:** `studio.specific_thrust` (`Fn / W`,
   `lbf/(lbm/s)`) and `studio.thermal_efficiency` (nozzle kinetic-energy rate

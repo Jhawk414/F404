@@ -100,8 +100,7 @@ then SLS max AB for F404), and returns an `Engine`:
   `fn_target / 11000`, `25–350 lbm/s` at the default sizing) and the set of
   states whose lower bound is not treated as saturation (`{'FAR_ab'}`).
 - `eng.anchor`: the OD output vector at SLS max AB that every OD call
-  starts from. `eng.restore_anchor()` puts it back, along with the OD
-  static-pressure guess caches (`eng.ps_guesses`). After an OD call the OD
+  starts from. `eng.restore_anchor()` puts it back. After an OD call the OD
   Newton solver keeps the sweeps' 20-iteration cap; `design()` uses 50.
 
 `verbose=True` prints Newton iterations and the result tables, as

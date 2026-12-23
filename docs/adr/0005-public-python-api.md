@@ -1,6 +1,6 @@
 # ADR-0005: A public Python API — `DesignInputs`, `design`, `run_point`, `sweep`
 
-**Status:** Accepted (amended by [ADR-0009](0009-deck-container-and-optional-pandas.md): `sweep()` returns `Deck` instead of `pandas.DataFrame`; and by [ADR-0010](0010-multi-topology-cycle-spec.md): `design()`, `run_point()`, `sweep()`, and `Engine` accept any `CycleSpec`, defaulting to `F404_CYCLE`)
+**Status:** Accepted (amended by [ADR-0009](0009-deck-container-and-optional-pandas.md): `sweep()` returns `Deck` instead of `pandas.DataFrame`; and by [ADR-0010](0010-multi-topology-cycle-spec.md): `design()`, `run_point()`, `sweep()`, and `Engine` accept any `CycleSpec`, defaulting to `F404_CYCLE`; and by [ADR-0008](0008-package-identity-and-pycycle-vendoring.md): `Engine.ps_guesses` is gone, since `om-pycycle` 4.4.1 keeps no guess cache)
 **Date:** 2026-11-15
 **Deciders:** @Jhawk414
 **Issues:** [#47](https://github.com/Jhawk414/F404/issues/47), and
