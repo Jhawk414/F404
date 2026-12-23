@@ -4,10 +4,12 @@ No solving here — these build the model and inspect what got wired, which
 is enough to lock in the structural decisions that were paid for in
 debugging time and are easy to undo by accident. Each runs in milliseconds.
 """
+import numpy as np
 import openmdao.api as om
 import pycycle.api as pyc
 import pytest
 from openmdao.utils.assert_utils import assert_check_partials
+from pycycle.thermo.static_ps_resid import PsResid
 
 from f404.engine_model import (
     DESIGN_BALANCE_BOUNDS,
@@ -302,3 +304,11 @@ def test_nozzle_is_convergent_divergent(cycle):
     model = cycle()
 
     assert model._get_subsystem('mixed_nozz').options['nozzType'] == 'CD'
+
+
+def test_ps_resid_debug_print_is_silenced(capsys):
+    comp = PsResid(mode='MN')
+    state = {'gamma': np.array([-1.4]), 'R': np.array([287.]), 'Ts': np.array([300.]),
+             'MN': np.array([0.5]), 'W': np.array([1.]), 'rho': np.array([1.])}
+    comp._compute_outputs_MN(state)
+    assert capsys.readouterr().out == ''
