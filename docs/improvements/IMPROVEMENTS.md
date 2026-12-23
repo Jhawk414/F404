@@ -269,8 +269,8 @@ Shape of the change:
 - Start with a constant efficiency per burner. Then move to an afterburner
   efficiency driven by loading (inlet pressure, FAR_ab, approach velocity),
   fitted to TN D-6839 Fig. 6 and the NASA RMs.
-- Decide between changing the vendored `pycycle/` `Combustor` and adding an
-  F404 wrapper element, given that #6 keeps `pycycle/` synced with upstream.
+- Decide between waiting for `OpenMDAO/pyCycle#128` and adding an F404 wrapper
+  element. `pycycle` is a PyPI dependency (ADR-0008), so it can't be patched here.
 - Re-calibrate max AB (`MAX_Tt7`) after it lands. #33's loss model is in
   (ADR-0002), and max AB was last calibrated with it at 3607.68 R (#37). Add
   efficiency columns to the deck so `f404 compare` shows the effect.

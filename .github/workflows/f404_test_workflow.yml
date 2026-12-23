@@ -1,7 +1,4 @@
 # Run the F404 application test suite.
-#
-# Separate from pycycle_test_workflow.yml, which runs the vendored upstream
-# library's own suite under testflo. This one covers src/f404/ only.
 name: F404 Tests
 
 # PRs get the fast tests only (~1 min). The full suite (dominated by the tests

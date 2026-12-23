@@ -15,7 +15,6 @@ from typing import Mapping, Optional
 
 import numpy as np
 import openmdao.api as om
-from pycycle.thermo.static_ps_resid import PsResid
 
 from f404.config import (  # noqa: F401 (targets re-exported)
     DRY_DSN_FN, MAX_Tt7, MIL_Tt4, DesignInputs, PlaSchedule,
@@ -381,7 +380,6 @@ class F404CycleSpec:
         _check_max_Tt7_is_wet(prob, od_pt, inputs.max_Tt7)
 
         dry_outputs = _od_outputs(prob).copy()
-        dry_ps = tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob))
 
         # Go wet, warm-started from dry mil.
         prob.set_val(od_pt + '.aug_ctrl.Tt7_cmd', inputs.max_Tt7, units='degR')
@@ -393,8 +391,6 @@ class F404CycleSpec:
             prob.run_model()
         except om.AnalysisError:
             _od_outputs(prob)[:] = dry_outputs
-            for comp, cache in zip(_ps_resids(prob), dry_ps):
-                comp._ps_guess_cache = np.copy(cache)
             od_ls = prob.model._get_subsystem(od_pt).nonlinear_solver.linesearch
             od_ls.options['maxiter'] = 5
             try:
@@ -445,9 +441,8 @@ class Engine:
     """A sized engine, as ``design()`` returns it.
 
     ``prob`` is the solved Problem; its OD point is ``prob.model.od_pt``.
-    ``anchor`` is the OD output vector at SLS max AB; ``ps_guesses`` holds
-    the OD static-pressure guess caches there. ``run_point()`` and
-    ``sweep()`` restore both before every call, so earlier calls don't steer
+    ``anchor`` is the OD output vector at SLS max AB. ``run_point()`` and
+    ``sweep()`` restore it before every call, so earlier calls don't steer
     them.
 
     Treat an Engine as immutable: change the design through ``design()``.
@@ -457,7 +452,6 @@ class Engine:
     prob: om.Problem
     inputs: object
     anchor: np.ndarray
-    ps_guesses: tuple = field(repr=False)
     schedules: object
     od_bounds: Mapping[str, tuple[Optional[float], Optional[float]]] = field(
         default_factory=lambda: MappingProxyType(dict(OD_BALANCE_BOUNDS)),
@@ -472,13 +466,11 @@ class Engine:
     def restore_anchor(self):
         """Put the OD point back to SLS max AB, where ``design()`` left it.
 
-        Restores the OD outputs and the static-pressure guess caches; OD
-        inputs are re-set per point. After any ``run_point()`` or
-        ``sweep()``, OD Newton's ``maxiter`` stays at ``SWEEP_MAXITER`` (20).
+        Restores the OD outputs; OD inputs are re-set per point. After any
+        ``run_point()`` or ``sweep()``, OD Newton's ``maxiter`` stays at
+        ``SWEEP_MAXITER`` (20).
         """
         _od_outputs(self.prob)[:] = self.anchor
-        for comp, cache in zip(_ps_resids(self.prob), self.ps_guesses):
-            comp._ps_guess_cache = np.copy(cache)
 
     def home(self, mode):
         """The anchor's flight condition, as a sweep point at ``mode``'s top
@@ -491,25 +483,9 @@ def _subsystem_outputs(prob, name):
     return prob.model._get_subsystem(name)._outputs.asarray()
 
 
-def _subsystem_ps_resids(prob, name):
-    """A subsystem's static-pressure solvers (which cache ``_ps_guess_cache``)."""
-    sub = prob.model._get_subsystem(name)
-    return list(sub.system_iter(recurse=True, typ=PsResid))
-
-
 def _od_outputs(prob):
     """The OD point's full output vector: every implicit Newton state, as a view."""
     return _subsystem_outputs(prob, prob.model.od_pt)
-
-
-def _ps_resids(prob):
-    """The OD point's static-pressure solvers.
-
-    Each keeps its last Ps guess as a Python attribute and re-seeds Ps only
-    when a new guess differs from it, so that cache steers the next solve
-    from outside the model's vectors (#59).
-    """
-    return _subsystem_ps_resids(prob, prob.model.od_pt)
 
 
 def _validate_cycle_args(cycle, inputs, schedules):
@@ -564,8 +540,6 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         prob.final_setup()
     dsn_init = _subsystem_outputs(prob, 'DESIGN').copy()
     od_init = _subsystem_outputs(prob, od).copy()
-    dsn_ps_init = tuple(np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, 'DESIGN'))
-    od_ps_init = tuple(np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, od))
     try:
         prob.run_model()
     except om.AnalysisError as first_exc:
@@ -582,10 +556,6 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         ):
             _subsystem_outputs(prob, 'DESIGN')[:] = dsn_init
             _subsystem_outputs(prob, od)[:] = od_init
-            for comp, cache in zip(_subsystem_ps_resids(prob, 'DESIGN'), dsn_ps_init):
-                comp._ps_guess_cache = np.copy(cache)
-            for comp, cache in zip(_subsystem_ps_resids(prob, od), od_ps_init):
-                comp._ps_guess_cache = np.copy(cache)
             dsn_ls.options['maxiter'] = 5
             od_ls_prev = od_ls.options['maxiter'] if (od_ls is not None and 'maxiter' in od_ls.options) else None
             if od_ls_prev is not None:
@@ -617,7 +587,6 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         page_viewer(prob, od)
     return Engine(
         prob, inputs, _od_outputs(prob).copy(),
-        tuple(np.copy(c._ps_guess_cache) for c in _ps_resids(prob)),
         schedules, MappingProxyType(dict(od_bounds)), cycle.od_unchecked_lower,
         cycle,
     )

@@ -13,12 +13,12 @@ Current state and next work only. Earlier session history is in
 - Dry A8 is the DESIGN throat. Wet A8 uses explicit choked-flow continuity,
   holding the gas generator near its dry state. Dry PLA/A8 scheduling is open.
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
-  levels: **792 points per mode**. Committed pre-`#77` decks converge
-  **643/792** dry and **663/792** wet (`BPR` capped at `1.0`).
+  levels: **792 points per mode**. Committed decks converge
+  **771/792** dry and **708/792** wet.
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
   NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **448 tests (395 fast, 53 slow)**, covering
+- The full local suite collects **449 tests (396 fast, 53 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -47,8 +47,7 @@ Architecture records:
   `DesignConvergenceError`, and thrust-scaled airflow initial guesses.
 - [ADR-0008](docs/adr/0008-package-identity-and-pycycle-vendoring.md):
   `f404` package identity, PEP 621 `pyproject.toml` + `setuptools-scm`
-  (`v*` tags), and keeping vendored `pycycle/` until upstream releases
-  `OpenMDAO/pyCycle#117`.
+  (`v*` tags), and `om-pycycle>=4.4.1` from PyPI in place of the vendored copy.
 - [ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md):
   immutable columnar `Deck` container (`stdlib csv` + `numpy`) replacing
   required `pandas` (`f404[pandas]` optional extra).
@@ -70,6 +69,14 @@ Architecture records:
   value at DESIGN and every OD point, defaulting to 0 hp.
 
 ## Latest work
+
+- **#100** ([ADR-0008 addendum](docs/adr/0008-package-identity-and-pycycle-vendoring.md)):
+  Deleted the vendored `pycycle/` and depend on `om-pycycle>=4.4.1`, which has
+  every fix we carried, including `OpenMDAO/pyCycle#126`. Removed
+  `Engine.ps_guesses` and the `_ps_guess_cache` snapshots. Results are unchanged
+  within 1e-9; one more cold dry point converges. Also closes `#93`.
+- **#91** (same PR): Regenerated both decks. 173 more points converge and none
+  were lost; shared points agree within 1.1e-5 on Fn, TSFC, W and BPR.
 
 - **#60** ([ADR-0013](docs/adr/0013-hp-power-extraction.md), PR #103): All four
   shaft balances now read `pwr_in_real` / `pwr_out_real`, so `hp_shaft.HPX` and
@@ -122,7 +129,6 @@ Architecture records:
   and moved `pandas` to optional `f404[pandas]` (`deck.to_dataframe()`).
 - **#38 (partial)** (PR #90): Raised `OD_BALANCE_BOUNDS['W']` from
   `(25., 200.)` to `(25., 350.)` lbm/s to unblock cold high-subsonic points.
-  Regenerating committed decks is tracked in [#91](https://github.com/Jhawk414/F404/issues/91).
 
 - **Performance data spin-off:** Moved engine-specific F404 performance literature (`docs/unclassified_perf_data/`, 44 MB) to [Jhawk414/open-engine-data](https://github.com/Jhawk414/open-engine-data) ([`engines/f404/`](https://github.com/Jhawk414/open-engine-data/tree/main/engines/f404)) and updated repo/ADR/reference links to point there. General aerothermal methods (`docs/references/`) remain in `F404`.
 - **#77** (design addendum in
@@ -144,8 +150,7 @@ Architecture records:
   `v[0-9]*` tags (plus `.git_archival.txt` for tagged archives), pruned
   non-package repo assets via `MANIFEST.in` and `include-package-data = false`,
   exposed `f404.__version__`, deleted `setup.py`, and added `fetch-depth: 0`
-  to CI checkouts. Keeps vendoring `pycycle/` at repo root until upstream
-  `om-pycycle` publishes a PyPI release `> 4.4.0` with `#117`.
+  to CI checkouts.
 - **Roadmap and backlog issues filed:** multi-topology cycle contract
   ([#82](https://github.com/Jhawk414/F404/issues/82)), off-design target modes
   ([#83](https://github.com/Jhawk414/F404/issues/83), `backlog`), cycle IDE and
@@ -225,37 +230,32 @@ Architecture records:
 
 `#82`, `#46` (PR #95), `#48`, `#60`, and PR #90 are done. The active path is:
 
-**#35 → #91 → #8 + #25, measuring #3.**
+**#35 → #8 + #25, measuring #3.**
 
 - **#35 (combustion efficiency):** Start here. Add combustion efficiency to
   both burners, and decide whether `HPX` gets a sourced nonzero default at the
   same time (ADR-0013), since both need a new `max_Tt7` calibration.
   Upstream `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`,
-  `Q_dot`, `fuel_h`) to `Combustor`; either adopt it once released or
-  cherry-pick it locally and drop the patch on rebase. Once `#35` lands,
+  `Q_dot`, `fuel_h`) to `Combustor` but missed 4.4.1; either adopt it once
+  released or add an F404 element. Once `#35` lands,
   enable `sls_max_ab_fn` in `docs/calibration/f404_targets.yml` and run final
-  wet/max-AB fits with `f404.studio.calibrate()`.
-- **#91 (deck regeneration):** Regenerate both committed decks and update
-  `docs/status.md` once right after `#35` lands.
+  wet/max-AB fits with `f404.studio.calibrate()`. Regenerate both decks and
+  `docs/status.md` in the same PR.
 - **#8 + #25 (A8 schedule and idle/part-power fit):** Run with `#48` after
-  `#35` and `#91`. Measure `#3` against the pre-change baseline.
+  `#35`. Measure `#3` against the pre-change baseline.
 - **Independent / parked:** `#99` cleans up the `DESIGN` Armijo retry from
   PR #98. `#38` covers supersonic inlet recovery and lifting `mach_axis`.
-  `#93` tracks latent CEA `np.complex` calls (fixed upstream in
-  `OpenMDAO/pyCycle#130`) and `#100` holds the checklist for adopting the
-  incoming `om-pycycle` 4.4.1 release. Backlog issues
+  Backlog issues
   `#78`, `#79`, and `#83` each wait for an ADR before code.
 
 | Issue | Remaining scope |
 |---|---|
 | [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration on `f404.studio` against a targets file; verify without moving existing decks |
 | [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners (watch open `OpenMDAO/pyCycle#128`); land before wet calibration and recalibrate max AB afterward |
-| [#91](https://github.com/Jhawk414/F404/issues/91) | Regenerate `deck/cycle_deck_dry.csv`, `deck/cycle_deck_wet.csv`, and `docs/status.md` for `#77`, PR #90, and `#35` |
 | [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, run together with `#48` |
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
 | [#99](https://github.com/Jhawk414/F404/issues/99) | `DESIGN` Armijo retry cleanup follow-up from PR #98 |
 | [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and lifting `mach_axis` (OD `W` bound raised to 350 lbm/s in PR #90) |
-| [#93](https://github.com/Jhawk414/F404/issues/93) | Latent CEA `np.complex` cleanup (fixed upstream in `OpenMDAO/pyCycle#130`); track with the incoming `om-pycycle` release |
 | [#79](https://github.com/Jhawk414/F404/issues/79) | *(backlog)* Cycle IDE and GUI-free declarative JSON cycle builder |
 | [#78](https://github.com/Jhawk414/F404/issues/78) | *(backlog)* Read-only deck viewer over committed CSVs |
 | [#83](https://github.com/Jhawk414/F404/issues/83) | *(backlog)* Selectable off-design target modes (`Wf`/`FAR`, `Fn`, `N1`/`N2`/`Nc`, bleed/`SM`) |
@@ -316,14 +316,14 @@ PDF searches when available.
   convergence counts; use current code and decks.
 - Re-run `uv sync --locked --extra all` after pulling dependency changes.
   Use `uv lock --upgrade` when intentionally updating the locked versions.
-  Give F404 its own environment if you also use upstream `om-pycycle`.
-  Both distributions install `pycycle/`, so installing or uninstalling
-  either in a shared environment can overwrite or remove files the other uses.
+  Before upgrading a non-editable F404 0.9.0 or older, run `pip uninstall f404`:
+  it owns `pycycle/` files that the upgrade would delete from `om-pycycle`.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.
 - Keep the machine awake with `caffeinate -i` for sweeps. Each mode takes
-  roughly 30–35 minutes in the reference environment; run modes in separate
+  roughly 30–35 minutes in the reference environment (10 dry and 17 wet on
+  Python 3.12 / OpenMDAO 3.45.2); run modes in separate
   processes for parallel proof. OS thread count alone does not measure useful
   solver parallelism. Do not change thread caps without measuring.
 
@@ -337,12 +337,9 @@ PDF searches when available.
   0 ft, dTs 0, the mode's top power), so a first point away from home is
   bridged; the default grids start at home and get no bridge. Traversal order
   still matters inside a sweep.
-- pyCycle's `PsResid` keeps its last Ps guess in `_ps_guess_cache`, a Python
-  attribute outside the model's vectors. `Engine.ps_guesses` records the OD
-  caches at the anchor and `restore_anchor()` resets them, so `--mode both`
-  equals the single-mode decks ([#59](https://github.com/Jhawk414/F404/issues/59)).
-  Any new snapshot/restore of OD state (studio warm starts, bridges) must
-  carry these caches too, or results depend on call history.
+- `restore_anchor()` resets the OD output vector, so `--mode both` equals the
+  single-mode decks ([#59](https://github.com/Jhawk414/F404/issues/59)). This
+  relies on `om-pycycle` 4.4.1+; older `PsResid` kept a guess outside the vectors.
 - Treat an `Engine` as immutable: change the design through `design()`.
   Setting a design value on `engine.prob` leaves `inputs` and `anchor` stale.
 - `HPX` defaults to 0, its lower bound, so its normalized elasticity is `NaN`;
@@ -359,11 +356,9 @@ PDF searches when available.
 - The two wet points lost on the pre-#37 throttle grid were replayed at caps
   20 and 50: one stalled at residual 1.76e7; the other started with NaN.
   They are warm-start/convergence problems, not slow convergers.
-- In the committed pre-`#77` decks, dry low-power failures grew with Mach as
-  BPR reached `1.0` (`#77` widened OD `BPR` to `4.0`). Wet cold-corner
-  failures mostly follow dry MIL failures. One cold M0.95 point reached the
-  prior 200 lbm/s OD airflow ceiling (raised to 350 lbm/s in PR #90, `#38`;
-  deck regeneration tracked in `#91`).
+- In the committed decks every failure is at one of 21 cold conditions (dTs of
+  −20 R or colder, Mach 0.6 or below): dry MIL fails there, and wet fails there
+  at every Tt7. All dry part-power points converge.
 - At `fn_target = 3,500 lbf`, `sweep(..., pla=[87, 59, 31])` and
   `run_point(..., mode='dry', throttle=2500)` reach `20,000 ft / M0.6 / idle`
   (`W = 22.67 lbm/s`), whereas a direct single-point `run_point(..., pla=31)`
@@ -371,7 +366,7 @@ PDF searches when available.
 - Use `_scalar()` for OpenMDAO length-1 arrays. Bare `float(array)` can be
   caught by broad failure guards and silently mark every point unconverged.
   Keep NumPy's scalar-deprecation-as-error filter scoped to `f404.*`; unscoped
-  it also fails vendored pyCycle. `ruff NPY201` does not catch this conversion.
+  it also fails pyCycle. `ruff NPY201` does not catch this conversion.
 
 **CLI, decks, and tests**
 

@@ -1,9 +1,9 @@
 # ADR-0008: Package identity (`f404`), PEP 621 packaging, and pyCycle vendoring
 
-**Status:** Accepted
+**Status:** Accepted. Decision 3 was superseded on 2026-12-22 by [Option C](#addendum-2026-12-22-depend-on-om-pycycle-option-c).
 **Date:** 2026-12-06
 **Deciders:** @Jhawk414
-**Issues:** [#80](https://github.com/Jhawk414/F404/issues/80).
+**Issues:** [#80](https://github.com/Jhawk414/F404/issues/80), [#100](https://github.com/Jhawk414/F404/issues/100).
 
 ## Context
 
@@ -125,3 +125,22 @@ Option 2 + Option A resolves all three distribution-level problems immediately (
 4. [x] Verify editable install, non-editable wheel/sdist build, `git archive` version, `om-pycycle` co-install behavior, `f404 verify`, and fast tests in fresh venvs.
 5. [x] Update `README.md`, `docs/architecture.md`, `CITATION.cff` (`0.5.1`), and `AGENTS/HANDOFF_06Dec26.md`.
 6. [ ] Tag `v0.5.1` on `main` after merge.
+
+## Addendum (2026-12-22): depend on `om-pycycle` (Option C)
+
+`om-pycycle` 4.4.1 was released on 2026-12-22 with every functional fix the vendored copy carried, so F404 now requires `om-pycycle>=4.4.1` and `pycycle/` is deleted.
+
+| Vendored change | In 4.4.1 |
+|---|---|
+| `thermo/tabular/thermo_add.py` `.item()` fix | Yes, `OpenMDAO/pyCycle#117` |
+| `thermo/cea/props_rhs.py`, `props_calcs.py` scalar `n_moles` | Yes, `OpenMDAO/pyCycle#130` (indexes with `[0]`; also replaces `np.complex`, [#93](https://github.com/Jhawk414/F404/issues/93)) |
+| `elements/test/test_bleed_out.py` | Yes |
+| `PsResid` debug `print` silenced | No. `engine_model.py` shadows `print` in that one module |
+| `viewers.py` formatting | No. Dropped; F404 prints through `printer.py` |
+
+- **`PsResid` caches:** `OpenMDAO/pyCycle#126` replaced `_ps_guess_cache` with checks on the model's own vectors. Restoring the output vector is now enough for history-free solves, so `Engine.ps_guesses` and the cache snapshots in `problems.py` and `studio/session.py` are removed. The tests for [#59](https://github.com/Jhawk414/F404/issues/59) and worker parity still pass bit for bit.
+- **Results:** `f404 verify` matches the shipped reference to about 1e-13. On a 288-point grid (6 Mach, 2 altitudes, 3 temperature offsets, 4 power levels, dry and wet) every point that converged before still does, within 1e-9 relative on `Fn`, `TSFC`, `W` and `BPR`. One more dry point converges.
+- **Upstream changes F404 doesn't use:** the `CoolingCalcs` fixes (`OpenMDAO/pyCycle#123`) affect `TurbineCooling`; F404 sets its bleed fractions directly.
+- **CI:** `pycycle_test_workflow.yml` is deleted with the library it tested, along with the `testflo` and `parameterized` test extras.
+- **Upgrading:** a non-editable F404 0.9.0 or older owns `pycycle/` files. `pip` installs `om-pycycle` first and then removes the old F404, which deletes them. Run `pip uninstall f404` before upgrading. Editable installs only need `uv sync`.
+- **Local pyCycle patches are no longer possible.** Combustion efficiency ([#35](https://github.com/Jhawk414/F404/issues/35)) needs either a release with `OpenMDAO/pyCycle#128`, still open, or an F404 element.

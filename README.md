@@ -58,13 +58,14 @@ uv sync --locked --extra all
 ```
 
 The development environment defaults to Python 3.12, matching the fast CI job.
-F404 includes the vendored pyCycle and supports Python 3.9+ and OpenMDAO 3.17.0+.
+F404 supports Python 3.9+, OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+.
 
 With pip, run `python -m pip install -e ".[all]"` in an active virtual environment.
 
-If you already use upstream `om-pycycle`, create a fresh environment for F404.
-Both distributions install `pycycle/`, so installing or uninstalling either
-one in a shared environment can overwrite or remove files the other uses.
+If a non-editable install of F404 0.9.0 or older is in the environment, run
+`pip uninstall f404` before upgrading. Those releases shipped their own copy of
+`pycycle/`, and removing it during an upgrade also deletes files `om-pycycle`
+just installed.
 
 Check the install with:
 
@@ -118,8 +119,8 @@ sensitivity studies, see the [Studio guide](docs/guide/studio.md).
 ## Acknowledgments
 
 This repo is a fork of NASA Glenn's [pyCycle](https://github.com/OpenMDAO/pyCycle)
-(`om-pycycle` on PyPI), built on [OpenMDAO](https://openmdao.org/). The `pycycle/`
-library and `example_cycles/` are vendored upstream code. To cite this model, use
+(`om-pycycle` on PyPI), built on [OpenMDAO](https://openmdao.org/). It installs
+pyCycle as a dependency; `example_cycles/` is upstream code, synced to 4.4.1. To cite this model, use
 [`CITATION.cff`](CITATION.cff). If you use pyCycle itself, please cite:
 
 > E. S. Hendricks and J. S. Gray, "pyCycle: A Tool for Efficient

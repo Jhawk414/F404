@@ -5,6 +5,11 @@ import numpy as np
 import openmdao.api as om
 
 import pycycle.api as pyc
+from pycycle.thermo import static_ps_resid
+
+# PsResid prints whenever Newton tries a non-physical state (gamma*R*Ts < 0).
+# SweepRunner already detects those, so shadow print() in that module only.
+static_ps_resid.print = lambda *args, **kwargs: None
 
 # BalanceComp state bounds: single source of truth for MixedFlowTurbofan setup
 # and post-solve saturation checks (ADR-0007, #57).

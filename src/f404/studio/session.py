@@ -2,12 +2,11 @@
 
 Supports bit-for-bit worker parity in ``DesignStudy`` (#46) and fast
 history-free re-solves for calibration (#48) by snapshotting and restoring both
-``DESIGN`` and ``OD`` output vectors, every ``PsResid._ps_guess_cache``, and
-any raw OpenMDAO-path override touched during the session.
+``DESIGN`` and ``OD`` output vectors and any raw OpenMDAO-path override touched
+during the session.
 """
 import numpy as np
 import openmdao.api as om
-from pycycle.thermo.static_ps_resid import PsResid
 
 from f404.cycle_spec import CycleSpec, extract_columns
 from f404.problems import (
@@ -25,10 +24,6 @@ from f404.sweep_utils import DIAGNOSTIC_COLUMNS, FAILURE_COLUMN, solver_diagnost
 
 def _subsystem_outputs(prob, name):
     return prob.model._get_subsystem(name)._outputs.asarray()
-
-
-def _subsystem_ps_resids(prob, name):
-    return list(prob.model._get_subsystem(name).system_iter(recurse=True, typ=PsResid))
 
 
 def _capture_design_diagnostics(prob, design_bounds):
@@ -56,9 +51,8 @@ class ProblemSession:
     When a case changes balance bounds (for example ``fn_target`` scaling
     ``W`` bounds on F404), ``solve_engine()`` builds a fresh ``om.Problem`` so
     ``BalanceComp`` bounds stay exact. Otherwise it restores the pristine
-    post-``final_setup()`` DESIGN and OD output vectors, all
-    ``PsResid._ps_guess_cache`` attributes, and any previously overridden raw
-    OpenMDAO paths before re-solving, keeping every case bit-for-bit identical
+    post-``final_setup()`` DESIGN and OD output vectors and any previously
+    overridden raw OpenMDAO paths before re-solving, keeping every case bit-for-bit identical
     to a fresh ``design()`` call while skipping ``prob.setup()``.
     """
 
@@ -89,24 +83,14 @@ class ProblemSession:
         prob.final_setup()
         self._design_snap = _subsystem_outputs(prob, 'DESIGN').copy()
         self._od_snap = _subsystem_outputs(prob, od).copy()
-        self._design_ps_snap = tuple(
-            np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, 'DESIGN')
-        )
-        self._od_ps_snap = tuple(
-            np.copy(c._ps_guess_cache) for c in _subsystem_ps_resids(prob, od)
-        )
         # Base values of any raw OpenMDAO paths modified on self.prob, restored
         # on every restore_base() so overrides never leak into later cases.
         self._raw_base_values = {}
 
     def restore_base(self):
-        """Restore DESIGN/OD output vectors, ``PsResid`` caches, and raw overrides."""
+        """Restore DESIGN/OD output vectors and raw overrides."""
         _subsystem_outputs(self.prob, 'DESIGN')[:] = self._design_snap
         _subsystem_outputs(self.prob, self.od_pt)[:] = self._od_snap
-        for comp, cache in zip(_subsystem_ps_resids(self.prob, 'DESIGN'), self._design_ps_snap):
-            comp._ps_guess_cache = np.copy(cache)
-        for comp, cache in zip(_subsystem_ps_resids(self.prob, self.od_pt), self._od_ps_snap):
-            comp._ps_guess_cache = np.copy(cache)
         for path, val in self._raw_base_values.items():
             self.prob.set_val(path, np.copy(val))
         od_newton = self.prob.model._get_subsystem(self.od_pt).nonlinear_solver
