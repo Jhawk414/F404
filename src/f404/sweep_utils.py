@@ -8,6 +8,7 @@ Provides:
 - SweepRunner: Orchestrates the full sweep loop with warm-starting and bridge points
 """
 import logging
+import math
 
 import numpy as np
 import openmdao.api as om
@@ -151,11 +152,24 @@ def _f404_opr(prob, pt):
     return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
 
 
+def _is_wet_augmentor(prob, pt):
+    cmd = _scalar(prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
+    t_in = _scalar(prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
+    return cmd > t_in
+
+
+def _f404_eta_ab(prob, pt):
+    """Afterburner combustion efficiency when wet; NaN (blank in CSV) when dry."""
+    return _scalar(prob[f'{pt}.ab_eff.eta']) if _is_wet_augmentor(prob, pt) else float('nan')
+
+
 def _f404_command(mode, tt4, tt7, *, pla=None):
     """Build the F404 ``ODCommand`` for a resolved ``(mode, tt4, tt7)`` point."""
     targets = [('burner.Fl_O:tot:T', float(tt4), 'degR', _TARGET_TOL_DEGR)]
+    positive_checks = [('burner_eff.eta', 'eff_range')]
     if mode == 'wet':
         targets.append(('afterburner.Fl_O:tot:T', float(tt7), 'degR', _TARGET_TOL_DEGR))
+        positive_checks.append(('ab_eff.eta', 'eff_range'))
     row_fields = {'T4_cmd': float(tt4), 'T7_cmd': float(tt7)}
     if pla is not None:
         row_fields['PLA'] = float(pla)
@@ -167,6 +181,7 @@ def _f404_command(mode, tt4, tt7, *, pla=None):
         ),
         targets=tuple(targets),
         row_fields=row_fields,
+        positive_checks=tuple(positive_checks),
     )
 
 
@@ -223,6 +238,8 @@ DECK_COLUMNS = {
     'Pt6':      ('afterburner.Fl_I:tot:P', 'psi'),
     'MN6':      ('afterburner.Fl_I:stat:MN', None),
     'ab_dPqP':  ('afterburner.dPqP', None),
+    'eta_burner': ('burner_eff.eta', None),
+    'eta_ab':   _f404_eta_ab,
     'Pt7':      ('afterburner.Fl_O:tot:P', 'psi'),
     'W7':       ('afterburner.Fl_O:stat:W', 'lbm/s'),
     'gamma7':   ('afterburner.Fl_O:tot:gamma', None),
@@ -477,8 +494,14 @@ class SweepRunner:
         saturated = self._state_at_bounds()
         if saturated:
             return f'bound:{saturated}'
-        if target is not None and not self._target_met(target):
-            return 'target'
+        if target is not None:
+            if not self._target_met(target):
+                return 'target'
+            cmd = _normalize_command(target)
+            for rel_path, failure_tag in cmd.positive_checks:
+                val = _scalar(self.prob[f'{self.od_pt}.{rel_path}'])
+                if not (math.isfinite(val) and val > 0.0):
+                    return failure_tag
         return None
 
     def run_sweep(self, sweep_points, bridge_threshold=None, max_bridge_steps=5,

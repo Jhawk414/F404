@@ -5,7 +5,12 @@ import numpy as np
 import openmdao.api as om
 
 import pycycle.api as pyc
+from pycycle.element_base import Element
+from pycycle.elements.duct import PressureLoss
+from pycycle.flow_in import FlowIn
+from pycycle.passthrough import PassThrough
 from pycycle.thermo import static_ps_resid
+from pycycle.thermo.thermo import Thermo, ThermoAdd
 
 # PsResid prints whenever Newton tries a non-physical state (gamma*R*Ts < 0).
 # SweepRunner already detects those, so shadow print() in that module only.
@@ -202,6 +207,224 @@ class NozzleSchedule(om.ExplicitComponent):
         J['A8', 'dPqP'] = a8 / (1. - inputs['dPqP'])
 
 
+class CombustionEfficiency(om.ExplicitComponent):
+    """Kurzke & Halliwell (2018) loading correlation for combustion efficiency.
+
+    Computes ``eta = 1 - (1 - eta_ref) * (Omega / Omega_ref)^B`` where
+    ``Omega = W / (Pt^1.8 * exp(Tt / 540 R) * Vol)``. Volume cancels in the
+    ratio, so no geometry is required (ADR-0014, #35).
+    """
+
+    def setup(self):
+        for name, val, units in (
+            ('W', 100., 'lbm/s'), ('Pt', 100., 'psi'), ('Tt', 1500., 'degR'),
+            ('W_ref', 100., 'lbm/s'), ('Pt_ref', 100., 'psi'), ('Tt_ref', 1500., 'degR'),
+            ('eta_ref', 0.995, None), ('B', 1.6, None),
+        ):
+            self.add_input(name, val=val, units=units)
+        self.add_output('eta', val=0.995)
+        self.declare_partials('eta', '*')
+
+    def compute(self, inputs, outputs):
+        omega_ratio = (
+            (inputs['W'] / inputs['W_ref'])
+            * (inputs['Pt_ref'] / inputs['Pt'])**1.8
+            * np.exp((inputs['Tt_ref'] - inputs['Tt']) / 540.)
+        )
+        outputs['eta'] = 1. - (1. - inputs['eta_ref']) * omega_ratio**inputs['B']
+
+    def compute_partials(self, inputs, J):
+        w, w_ref = inputs['W'], inputs['W_ref']
+        pt, pt_ref = inputs['Pt'], inputs['Pt_ref']
+        tt, tt_ref = inputs['Tt'], inputs['Tt_ref']
+        eta_ref, b = inputs['eta_ref'], inputs['B']
+        omega_ratio = (w / w_ref) * (pt_ref / pt)**1.8 * np.exp((tt_ref - tt) / 540.)
+        pow_r = omega_ratio**b
+        loss = (1. - eta_ref) * pow_r
+
+        J['eta', 'eta_ref'] = pow_r
+        J['eta', 'B'] = -loss * np.log(omega_ratio) if eta_ref.item() != 1. else 0.
+        J['eta', 'W'] = -loss * b / w
+        J['eta', 'W_ref'] = loss * b / w_ref
+        J['eta', 'Pt'] = loss * 1.8 * b / pt
+        J['eta', 'Pt_ref'] = -loss * 1.8 * b / pt_ref
+        J['eta', 'Tt'] = loss * b / 540.
+        J['eta', 'Tt_ref'] = -loss * b / 540.
+
+
+class _BurnedFractionMix(om.ExplicitComponent):
+    """Split metered FAR into burned FAR for thermo while conserving Wfuel/Wout."""
+
+    def initialize(self):
+        self.options.declare('comp_size', default=1, types=int)
+
+    def setup(self):
+        n = self.options['comp_size']
+        self.add_input('W_in', val=100., units='lbm/s')
+        self.add_input('comp_in', val=np.zeros(n))
+        self.add_input('FAR', val=0.)
+        self.add_input('eff', val=1.)
+        self.add_input('ht_in', val=0., units='Btu/lbm')
+        self.add_input('fuel_h', val=0., units='Btu/lbm')
+
+        self.add_output('FAR_burned', val=0.)
+        self.add_output('Wfuel', val=0., units='lbm/s')
+        self.add_output('Wout', val=100., units='lbm/s')
+        self.add_output('ht_out', val=0., units='Btu/lbm')
+
+        self.declare_partials('FAR_burned', ['FAR', 'eff'])
+        self.declare_partials('Wfuel', ['W_in', 'comp_in', 'FAR'])
+        self.declare_partials('Wout', ['W_in', 'comp_in', 'FAR'])
+        self.declare_partials('ht_out', ['W_in', 'comp_in', 'FAR', 'ht_in', 'fuel_h'])
+
+    def compute(self, inputs, outputs):
+        w_in = inputs['W_in']
+        far = inputs['FAR']
+        denom = 1. + np.sum(inputs['comp_in'])
+        w_fuel = (w_in / denom) * far
+        w_out = w_in + w_fuel
+        outputs['FAR_burned'] = inputs['eff'] * far
+        outputs['Wfuel'] = w_fuel
+        outputs['Wout'] = w_out
+        outputs['ht_out'] = (w_in * inputs['ht_in'] + w_fuel * inputs['fuel_h']) / w_out
+
+    def compute_partials(self, inputs, J):
+        w_in = inputs['W_in']
+        far = inputs['FAR']
+        eff = inputs['eff']
+        ht_in = inputs['ht_in']
+        fuel_h = inputs['fuel_h']
+        denom = 1. + np.sum(inputs['comp_in'])
+        w_air = w_in / denom
+        w_fuel = w_air * far
+        w_out = w_in + w_fuel
+        ht_out = (w_in * ht_in + w_fuel * fuel_h) / w_out
+        dwf_dcomp = -w_fuel / denom
+        dwf_dwin = far / denom
+        dwo_dwin = 1. + dwf_dwin
+
+        J['FAR_burned', 'FAR'] = eff
+        J['FAR_burned', 'eff'] = far
+
+        J['Wfuel', 'W_in'] = dwf_dwin
+        J['Wfuel', 'comp_in'] = dwf_dcomp
+        J['Wfuel', 'FAR'] = w_air
+
+        J['Wout', 'W_in'] = dwo_dwin
+        J['Wout', 'comp_in'] = dwf_dcomp
+        J['Wout', 'FAR'] = w_air
+
+        J['ht_out', 'W_in'] = (ht_in + dwf_dwin * fuel_h - ht_out * dwo_dwin) / w_out
+        J['ht_out', 'comp_in'] = (fuel_h - ht_out) * dwf_dcomp / w_out
+        J['ht_out', 'FAR'] = (fuel_h - ht_out) * w_air / w_out
+        J['ht_out', 'ht_in'] = w_in / w_out
+        J['ht_out', 'fuel_h'] = w_fuel / w_out
+
+
+class EfficientCombustor(Element):
+    """Combustor with combustion efficiency ``eff`` for TABULAR thermo.
+
+    Uses burned-fraction composition (``eff * Fl_I:FAR``) for equilibrium thermo
+    while counting all metered fuel in ``Wfuel`` and ``Wout`` (ADR-0014, #35).
+    ``eff`` matches OpenMDAO/pyCycle#128's input name and meaning. ``LHV`` is
+    omitted until upstream adoption because burned-fraction mixing carries
+    unburned fuel at ``fuel_h = 0`` and does not consume ``LHV``.
+    """
+
+    def initialize(self):
+        self.options.declare('statics', default=True,
+                             desc='If True, calculate static properties.')
+        self.options.declare('fuel_type', default='JP-7',
+                             desc='Type of fuel.')
+        self.default_des_od_conns = [('Fl_O:stat:area', 'area')]
+        super().initialize()
+
+    def pyc_setup_output_ports(self):
+        self.thermo_add_comp = ThermoAdd(
+            method=self.options['thermo_method'],
+            mix_mode='reactant',
+            thermo_kwargs={
+                'spec': self.options['thermo_data'],
+                'inflow_composition': self.Fl_I_data['Fl_I'],
+                'mix_composition': self.options['fuel_type'],
+            },
+        )
+        self.copy_flow(self.thermo_add_comp, 'Fl_O')
+
+    def setup(self):
+        thermo_method = self.options['thermo_method']
+        if thermo_method != 'TABULAR':
+            raise ValueError(
+                f"EfficientCombustor only supports thermo_method='TABULAR', "
+                f"got {thermo_method!r} (_BurnedFractionMix assumes tabular mass ratios)."
+            )
+        thermo_data = self.options['thermo_data']
+        air_fuel_composition = self.Fl_O_data['Fl_O']
+        design = self.options['design']
+        statics = self.options['statics']
+        inflow_comp = self.Fl_I_data['Fl_I']
+        comp_size = 1 if inflow_comp is None else len(inflow_comp)
+
+        self.add_subsystem('in_flow', FlowIn(fl_name='Fl_I'),
+                           promotes=['Fl_I:tot:*', 'Fl_I:stat:*'])
+        self.add_subsystem(
+            'split', _BurnedFractionMix(comp_size=comp_size),
+            promotes_inputs=[
+                ('W_in', 'Fl_I:stat:W'),
+                ('comp_in', 'Fl_I:tot:composition'),
+                ('FAR', 'Fl_I:FAR'),
+                ('ht_in', 'Fl_I:tot:h'),
+                'eff',
+            ],
+            promotes_outputs=['Wfuel', 'Wout'],
+        )
+        self.add_subsystem(
+            'mix_fuel', self.thermo_add_comp,
+            promotes=['Fl_I:stat:W', 'Fl_I:tot:composition', 'Fl_I:tot:h'],
+        )
+        self.connect('split.FAR_burned', 'mix_fuel.mix:ratio')
+
+        self.add_subsystem('p_loss', PressureLoss(),
+                           promotes_inputs=[('Pt_in', 'Fl_I:tot:P'), 'dPqP'])
+
+        vit_flow = Thermo(
+            mode='total_hP', fl_name='Fl_O:tot', method=thermo_method,
+            thermo_kwargs={'composition': air_fuel_composition, 'spec': thermo_data},
+        )
+        self.add_subsystem('vitiated_flow', vit_flow, promotes_outputs=['Fl_O:*'])
+        self.connect('split.ht_out', 'vitiated_flow.h')
+        self.connect('mix_fuel.composition_out', 'vitiated_flow.composition')
+        self.connect('p_loss.Pt_out', 'vitiated_flow.P')
+
+        if statics:
+            if design:
+                out_stat = Thermo(
+                    mode='static_MN', fl_name='Fl_O:stat', method=thermo_method,
+                    thermo_kwargs={'composition': air_fuel_composition, 'spec': thermo_data},
+                )
+                prom_in = ['MN']
+            else:
+                out_stat = Thermo(
+                    mode='static_A', fl_name='Fl_O:stat', method=thermo_method,
+                    thermo_kwargs={'composition': air_fuel_composition, 'spec': thermo_data},
+                )
+                prom_in = ['area']
+            self.add_subsystem('out_stat', out_stat,
+                               promotes_inputs=prom_in, promotes_outputs=['Fl_O:stat:*'])
+            self.connect('mix_fuel.composition_out', 'out_stat.composition')
+            self.connect('Fl_O:tot:S', 'out_stat.S')
+            self.connect('Fl_O:tot:h', 'out_stat.ht')
+            self.connect('Fl_O:tot:P', 'out_stat.guess:Pt')
+            self.connect('Fl_O:tot:gamma', 'out_stat.guess:gamt')
+            self.connect('Wout', 'out_stat.W')
+        else:
+            self.add_subsystem('W_passthru',
+                               PassThrough('Wout', 'Fl_O:stat:W', 1.0, units='lbm/s'),
+                               promotes=['*'])
+
+        super().setup()
+
+
 class MixedFlowTurbofan(pyc.Cycle):
     """The F404 cycle. DESIGN is dry mil; OD runs every power setting.
 
@@ -249,7 +472,7 @@ class MixedFlowTurbofan(pyc.Cycle):
                                         bleed_names=['cool1'],map_extrap=True),promotes_inputs=[('Nmech','HP_Nmech')])
         self.add_subsystem('bld3', pyc.BleedOut(bleed_names=['cool3']))
 
-        self.add_subsystem('burner', pyc.Combustor(fuel_type=FUEL_TYPE))
+        self.add_subsystem('burner', EfficientCombustor(fuel_type=FUEL_TYPE))
 
         self.add_subsystem('hpt', pyc.Turbine(map_data=pyc.HPTMap,
                                           bleed_names=['cool3'],map_extrap=True),promotes_inputs=[('Nmech','HP_Nmech')])
@@ -270,8 +493,10 @@ class MixedFlowTurbofan(pyc.Cycle):
         # (ADR-0002). aug_ctrl sets the augmentor loss on both points.
         self.add_subsystem('aug_ctrl', AugmentorControl())
         if afterburn:
-            self.add_subsystem('afterburner', pyc.Combustor(fuel_type=FUEL_TYPE))
+            self.add_subsystem('afterburner', EfficientCombustor(fuel_type=FUEL_TYPE))
             self.add_subsystem('a8_sched', NozzleSchedule())
+            self.add_subsystem('burner_eff', CombustionEfficiency())
+            self.add_subsystem('ab_eff', CombustionEfficiency())
         else:
             self.add_subsystem('afterburner', pyc.Duct())
 
@@ -317,6 +542,16 @@ class MixedFlowTurbofan(pyc.Cycle):
         self.connect('mixer_duct.Fl_O:stat:MN', 'aug_ctrl.MN_in')
         self.connect('mixer_duct.Fl_O:tot:gamma', 'aug_ctrl.gamma_in')
         self.connect('aug_ctrl.dPqP', 'afterburner.dPqP')
+
+        if afterburn:
+            self.connect('bld3.Fl_O:stat:W', 'burner_eff.W')
+            self.connect('bld3.Fl_O:tot:P', 'burner_eff.Pt')
+            self.connect('bld3.Fl_O:tot:T', 'burner_eff.Tt')
+            self.connect('burner_eff.eta', 'burner.eff')
+            self.connect('mixer_duct.Fl_O:stat:W', 'ab_eff.W')
+            self.connect('mixer_duct.Fl_O:tot:P', 'ab_eff.Pt')
+            self.connect('mixer_duct.Fl_O:tot:T', 'ab_eff.Tt')
+            self.connect('ab_eff.eta', 'afterburner.eff')
 
         # Nozzle
         self.pyc_connect_flow('afterburner.Fl_O','mixed_nozz.Fl_I')

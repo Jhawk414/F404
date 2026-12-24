@@ -244,6 +244,24 @@ def test_a_blank_result_is_reported_not_read_as_unchanged():
     assert '| Fn (invalid) |' in report
 
 
+def test_matching_blanks_in_both_decks_are_not_invalid():
+    nan = float('nan')
+    table, _ = compare_decks(deck(eta_ab=[nan, 0.90]), deck(eta_ab=[nan, 0.91]))
+
+    rows = {r['kind']: r for r in table if r['column'] == 'eta_ab'}
+    assert 'invalid' not in rows
+    assert rows['%']['max_abs'] == pytest.approx(100. * (0.91 - 0.90) / 0.90)
+
+
+def test_matching_blanks_in_non_nullable_column_are_invalid():
+    nan = float('nan')
+    table, _ = compare_decks(deck(Fn=[nan, 10000.]), deck(Fn=[nan, 10000.]))
+
+    rows = {r['kind']: r for r in table if r['column'] == 'Fn'}
+    assert rows['invalid']['max_abs'] == 1
+    assert rows['invalid']['worst'] == P1
+
+
 def test_pla_decks_key_on_pla_including_detent_and_recalibrated_schedules():
     # 87 deg (MIL) and 90 deg (AB gate detent) share ('dry', 3100, 0) commands
     # and stay distinct via PLA; recalibrating T4_cmd at 60 deg still matches

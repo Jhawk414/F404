@@ -31,7 +31,7 @@ you want to change.
 |---|---|---|
 | `fn_target` | 11000 | SLS dry mil thrust, lbf; sets the airflow |
 | `mil_Tt4` | 3100 | Core burner exit temperature at mil, R |
-| `max_Tt7` | 3607.68 | Afterburner exit temperature at max AB, R |
+| `max_Tt7` | 3584.20 | Afterburner exit temperature at max AB, R |
 | `fan_PR`, `hpc_PR` | 4.1, 6.5 | Design pressure ratios |
 | `fan_eff`, `hpc_eff`, `hpt_eff`, `lpt_eff` | 0.8948, 0.8707, 0.8888, 0.8996 | Design efficiencies |
 | `LP_Nmech`, `HP_Nmech` | 10000, 14000 | Design spool speeds, rpm |
@@ -40,6 +40,8 @@ you want to change.
 | `hpc_cool1_frac_W` | 0.050708 | HPC bleed to the LPT, fraction of HPC flow |
 | `bld3_cool3_frac_W` | 0.11 | HPC exit bleed to the HPT, fraction of HPC flow |
 | `HPX` | 0 | Customer power taken off the HP shaft, hp, at DESIGN and every OD point |
+| `burner_eff_ref`, `burner_eff_B` | 0.995, 1.6 | Main-burner combustion efficiency reference and loading exponent ([ADR-0014](https://github.com/Jhawk414/F404/blob/main/docs/adr/0014-combustion-efficiency.md)) |
+| `ab_eff_ref`, `ab_eff_B` | 0.90, 0.9 | Afterburner combustion efficiency reference (assumed) and loading exponent |
 
 Validation happens when the model is built, before any solve. Pressure
 ratios must exceed 1, efficiencies and `ram_recovery` lie in (0, 1], loss and

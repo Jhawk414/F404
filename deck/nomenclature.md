@@ -106,6 +106,8 @@ Every column from `DECK_COLUMNS` appears in the order listed below, grouped here
 | `Pt6` | psi | `afterburner.Fl_I:tot:P` | Afterburner inlet total pressure (Station 6) |
 | `MN6` | — | `afterburner.Fl_I:stat:MN` | Afterburner inlet Mach number (Station 6) |
 | `ab_dPqP` | — | `afterburner.dPqP` | Afterburner total-pressure loss fraction ($\Delta P_t / P_t$: flameholder drag plus Rayleigh heat-addition loss) |
+| `eta_burner` | — | `burner_eff.eta` | Main-burner combustion efficiency (Kurzke & Halliwell 2018 loading correlation, ADR-0014) |
+| `eta_ab` | — | `ab_eff.eta` (wet only) | Afterburner combustion efficiency when wet; blank (`NaN`) on dry rows |
 | `Pt7` | psi | `afterburner.Fl_O:tot:P` | Afterburner exit / nozzle inlet total pressure (Station 7) |
 | `W7` | lbm/s | `afterburner.Fl_O:stat:W` | Afterburner exit total mass flow (Station 7) |
 | `gamma7` | — | `afterburner.Fl_O:tot:gamma` | Afterburner exit ratio of specific heats ($\gamma_7$) |
@@ -127,3 +129,4 @@ Every column from `DECK_COLUMNS` appears in the order listed below, grouped here
 | `RuntimeError` | Linear solver encountered a singular or rank-deficient Jacobian |
 | `bound:<state>` | A `BalanceComp` state saturated within `_BOUND_TOL_FRAC` of its bound width (or of the bound for half-bounded states; for example, `bound:balance.BPR`) |
 | `target` | Solved `T4`, and on wet points also `T7`, missed its command by more than `_TARGET_TOL_DEGR` |
+| `eff_range` | An active combustion efficiency (`eta_burner`, or `eta_ab` when wet) was non-finite or `<= 0` |

@@ -107,7 +107,7 @@ studio.save_calibration(res, 'studies/f404_cal')
   `output`, `value`, `sigma`, `station`, `source`, and `provenance`
   (`M-DIR`, `M-SPEC`, `M-MOD`, or `M-PLOT`). Optional `enabled: false` keeps
   held targets documented (for example, `sls_max_ab_fn` in
-  `docs/calibration/f404_targets.yml` pending `#35`).
+  `docs/calibration/f404_targets.yml` pending `#8`/`#25` rating reconciliation).
 - **Units & paths:** Target `output` accepts deck column names (e.g. `Fn`,
   `OPR`, `LP_Nmech`) or point-relative OpenMDAO paths (e.g. `hpc.Fl_O:stat:P`).
   When `units` is specified on a path output, both values and analytic Jacobian

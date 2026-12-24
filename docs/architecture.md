@@ -13,7 +13,7 @@ PyPI as `om-pycycle`
 ```text
 F404/
 ├── src/f404/                   # F404 application code
-│   ├── engine_model.py         # MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule (A8)
+│   ├── engine_model.py         # MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule, CombustionEfficiency, EfficientCombustor
 │   ├── mp_cycle.py             # MPMixedFlowTurbofan: DESIGN (dry mil) feeding one OD point; augmentor-loss constants
 │   ├── cycle_spec.py           # CycleSpec protocol, ODCommand, CORE_DECK_COLUMNS, validation, column extraction
 │   ├── deck.py                 # immutable columnar Deck container (stdlib csv + numpy; optional pandas bridge)
@@ -93,13 +93,19 @@ afterburning F404 turbofan.
   fuel. Its pressure loss is a flameholder drag loss (2.1%, dry and wet, also in
   the DESIGN sizing) plus a Rayleigh loss that grows with heat addition (6.6% in
   total at SLS max AB), after Kumar (1980) ([#33](https://github.com/Jhawk414/F404/issues/33)).
+- **Combustion efficiency:** `CombustionEfficiency` implements the Kurzke &
+  Halliwell (2018) loading correlation for both burners, and
+  `EfficientCombustor` applies burned-fraction composition while counting all
+  metered fuel in `Wfuel` and `Wout`
+  ([ADR-0014](adr/0014-combustion-efficiency.md),
+  [#35](https://github.com/Jhawk414/F404/issues/35)). `ab_eff_ref` defaults to
+  0.90 (assumed).
 - **One engine, two modes:** the engine is sized once, at SLS dry mil (11,000 lbf,
   Tt4 3100 R). Dry and wet run on one off-design point. Dry uses the DESIGN nozzle
   throat (A8). Wet opens A8 by choked-throat continuity, just enough to pass the
-  hotter flow, which keeps the gas generator within 0.22% BPR of the dry state at
-  SLS max AB (0.43% at worst across the swept envelope)
+  hotter flow, which keeps the gas generator close to the dry state
   ([#8](https://github.com/Jhawk414/F404/issues/8), wet half). Max AB is Tt7
-  3607.68 R, calibrated to 17,700 lbf at SLS. See
+  3584.20 R, calibrated to 17,700 lbf at SLS. See
   [ADR-0001](adr/0001-single-engine-sizing.md) for the sizing and
   [ADR-0002](adr/0002-single-od-topology.md) for the single OD topology, the loss
   and the A8 law.

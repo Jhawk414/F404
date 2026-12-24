@@ -14,13 +14,13 @@ from f404.sweep_utils import STATIC_MN
 # ── Design-point targets ──────────────────────────────────────────────────────
 MIL_Tt4    = 3100.   # degR — core burner exit at mil power (throttle wall)
 DRY_DSN_FN = 11000.  # lbf  — SLS mil power (no afterburner); sizes the engine
-MAX_Tt7    = 3607.68 # degR — afterburner exit at max AB. With the augmentor
-                     # loss (mp_cycle.py; 6.6% at this point) the default
-                     # engine makes 17,700 lbf here (problems.MAX_AB_FN). The
-                     # cycle's augmentation ratio exceeds the targets'
-                     # (ADR-0001), so this sits below the F404's ~3800 R.
-                     # Combustion efficiency (#35) will move it again. See
-                     # docs/adr/0002-single-od-topology.md.
+MAX_Tt7    = 3584.20 # degR — afterburner exit at max AB. With the augmentor
+                     # loss (mp_cycle.py; 6.5% at this point) and combustion
+                     # efficiency (ADR-0014, #35) the default engine makes
+                     # 17,700 lbf here (problems.MAX_AB_FN). The cycle's
+                     # augmentation ratio exceeds the targets' (ADR-0001), so
+                     # this sits below the F404's ~3800 R. See
+                     # docs/adr/0002-single-od-topology.md and ADR-0014.
 
 # ── Provisional PLA schedule landmarks (GE engine-level PLA, ADR-0006) ───────
 IDLE_PLA   = 31.0    # deg  — flight idle (Johnson TM-4240, Ray TP-3001)
@@ -81,6 +81,14 @@ class DesignInputs(StrictModel):
     # OD point. The max_Tt7 calibration and committed decks assume 0 (ADR-0013).
     # fd_scale floors the studio's FD step: 1e-4 hp is lost in solver noise.
     HPX: NonNegativeFloat = Field(default=0., json_schema_extra={'fd_scale': 100.})
+
+    # Combustion efficiency correlation parameters (Kurzke & Halliwell 2018,
+    # ADR-0014, #35). ab_eff_ref is assumed (no public F404 source); ab_eff_B
+    # is the EJ200 fit. These do not clash with aug_ctrl.eta (Rayleigh loss).
+    burner_eff_ref: Efficiency = 0.995
+    burner_eff_B: NonNegativeFloat = 1.6
+    ab_eff_ref: Efficiency = 0.90
+    ab_eff_B: NonNegativeFloat = 0.9
 
 
 class PowerCommand(NamedTuple):
@@ -461,6 +469,6 @@ sweep:
   dts: 0                    # ISA offset, degR; lists go 0, 10, 20, then -10, -20
   throttle:                 # dry and wet both required, even for a single mode
     dry: '2900,3100,200'    # Tt4, degR; lists go high to low
-    wet: [3607.68, 3407.68] # Tt7, degR; lists go high to low
+    wet: [3584.20, 3384.20] # Tt7, degR; lists go high to low
   out: deck/example         # output directory, relative to the working directory
 '''

@@ -30,7 +30,8 @@ Convergence coverage is in [`docs/status.md`](docs/status.md).
 *Source: [`docs/f404_cycle.typ`](docs/f404_cycle.typ).*
 
 The engine is sized once, at SLS dry mil (11,000 lbf, Tt4 3100 R). Max AB is Tt7
-3607.68 R, calibrated to 17,700 lbf at SLS. Component details are in
+3584.20 R, calibrated to 17,700 lbf at SLS with combustion efficiency
+([ADR-0014](docs/adr/0014-combustion-efficiency.md)). Component details are in
 [`docs/architecture.md`](docs/architecture.md#cycle-model), with the reasoning in
 [ADR-0001](docs/adr/0001-single-engine-sizing.md) and
 [ADR-0002](docs/adr/0002-single-od-topology.md).
@@ -112,8 +113,9 @@ uv run --locked --extra all pytest tests                  # full suite, ~3 min w
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in [`HANDOFF.md`](HANDOFF.md). Next up is calibration
-([#48](https://github.com/Jhawk414/F404/issues/48)). For parametric sizing and
+in [`HANDOFF.md`](HANDOFF.md). Next up are dry A8 scheduling
+([#8](https://github.com/Jhawk414/F404/issues/8)) and idle/part-power
+calibration ([#25](https://github.com/Jhawk414/F404/issues/25)). For parametric sizing and
 sensitivity studies, see the [Studio guide](docs/guide/studio.md).
 
 ## Acknowledgments

@@ -35,7 +35,7 @@ sweep:
   dts: "-50,50,10"
   throttle:
     dry: "2500,3100,200"
-    wet: "3007.68,3607.68,200"
+    wet: "2984.20,3584.20,200"
   out: deck
 ```
 
@@ -55,7 +55,7 @@ sweep:
 ```
 
 The default grids start at the default engine's `mil_Tt4` (3100 R) and
-`max_Tt7` (3607.68 R); set `throttle` to match a re-sized engine's
+`max_Tt7` (3584.20 R); set `throttle` to match a re-sized engine's
 temperatures. A throttle list that starts elsewhere is reached through bridge
 points from the sea-level-static start, so it runs, but probably isn't the
 grid you meant.
@@ -147,7 +147,8 @@ Every requested point is a row, failed ones included
   - `AnalysisError`: Newton failed;
   - `RuntimeError`: singular Jacobian;
   - `bound:<state>`: a balance state saturated at its bound;
-  - `target`: T4/T7 missed.
+  - `target`: T4/T7 missed;
+  - `eff_range`: active combustion efficiency non-finite or `<= 0`.
 - `df[df.converged]` is the converged deck.
 
 | Flag | Meaning | Default |
@@ -156,12 +157,12 @@ Every requested point is a row, failed ones included
 | `--mach MIN,MAX,STEP` | flight Mach, below 1 | `0.001, 0.2, 0.4, 0.6, 0.8, 0.95` |
 | `--alt MIN,MAX,STEP` | altitude, ft | `0,5000,2500` |
 | `--dts MIN,MAX,STEP` | ISA temperature offset, R | `-50,50,10` |
-| `--throttle MIN,MAX,STEP` | Tt4 (dry) or Tt7 (wet), R; mutually exclusive with `--pla` | `2500,3100,200` dry, `3007.68,3607.68,200` wet |
+| `--throttle MIN,MAX,STEP` | Tt4 (dry) or Tt7 (wet), R; mutually exclusive with `--pla` | `2500,3100,200` dry, `2984.20,3584.20,200` wet |
 | `--pla MIN,MAX,STEP` | GE engine-level PLA, deg (`31..130`); spans dry and wet in one pass; mutually exclusive with `--throttle` and `--mode` | — |
 | `--out DIR` | deck directory, created if missing | `.` |
 
 ```bash
-# Wet sweep: T7 from max AB (3607.68 R) down in 200 R steps (Tt4 held at mil, 3100 R)
+# Wet sweep: T7 from max AB (3584.20 R) down in 200 R steps (Tt4 held at mil, 3100 R)
 f404 sweep --mode wet --alt 0,10000,2500 --dts 0,20,10 --out /tmp/run1
 
 # Unified PLA sweep across wet and dry (writes cycle_deck_pla.csv + run_pla.resolved.yml)
@@ -254,9 +255,10 @@ f404 compare old.csv new.csv --cols Fn,TSFC,BPR --changed-only
   on PLA decks `T4_cmd` and `T7_cmd` are comparable outputs).
 - **Near-zero base values.** Points whose base value is ~0 (dry `FAR_ab`, a
   zero loss) are compared in absolute terms, on a separate `(abs)` row.
-- **Missing values.** Blank or non-finite values are reported on an
-  `(invalid)` row and the command exits 1. A missing result never reads as
-  "no change".
+- **Missing values.** One-sided blank or non-finite values are reported on an
+  `(invalid)` row and the command exits 1. Matching blanks in both decks (such
+  as `eta_ab` on dry rows) are treated as blank-in-both and ignored. A missing
+  result never reads as "no change".
 - **Proof for a model change.** Sweep before and after, then compare. Decks
   are read back at round-trip precision, so a 0 means bit-identical.
 

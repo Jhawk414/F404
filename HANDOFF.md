@@ -1,4 +1,4 @@
-# F404 handoff — 21 Dec 2026
+# F404 handoff — 23 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- HANDOFF.md` and `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -7,18 +7,20 @@ Current state and next work only. Earlier session history is in
 
 - One engine, sized at sea-level-static dry MIL: DESIGN Mach 0.001, thrust
   11,000 lbf, Tt4 3100 R. One `OD` point handles dry and wet operation.
-- Max AB is Tt7 **3607.68 R**, calibrated to 17,700 lbf. Afterburner loss is
-  Kumar flameholder drag plus Rayleigh heat-addition loss: 2.1% cold, 6.6% at
-  SLS max AB. DESIGN includes the cold loss.
+- Max AB is Tt7 **3584.20 R**, calibrated to 17,700 lbf with combustion
+  efficiency ([ADR-0014](docs/adr/0014-combustion-efficiency.md)). Afterburner
+  loss is Kumar flameholder drag plus Rayleigh heat-addition loss: 2.1% cold,
+  6.5% at SLS max AB. DESIGN includes the cold loss.
 - Dry A8 is the DESIGN throat. Wet A8 uses explicit choked-flow continuity,
   holding the gas generator near its dry state. Dry PLA/A8 scheduling is open.
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
   levels: **792 points per mode**. Committed decks converge
-  **771/792** dry and **708/792** wet.
+  **772/792** dry and **708/792** wet.
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
-- Current local reference environment: Python 3.9.6, OpenMDAO 3.39.0,
-  NumPy 2.0.2. CI also tests newer OpenMDAO releases; results can differ.
-- The full local suite collects **449 tests (396 fast, 53 slow)**, covering
+- Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
+  NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
+  releases; results can differ.
+- The full local suite collects **462 tests (408 fast, 54 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -67,8 +69,23 @@ Architecture records:
   identifiability report).
 - [ADR-0013](docs/adr/0013-hp-power-extraction.md): `DesignInputs.HPX`, one
   value at DESIGN and every OD point, defaulting to 0 hp.
+- [ADR-0014](docs/adr/0014-combustion-efficiency.md): Kurzke & Halliwell (2018)
+  combustion efficiency in both burners via `CombustionEfficiency` and
+  `EfficientCombustor` (burned-fraction composition, `TABULAR`-only, PR #128
+  `eff` input; `LHV` omitted), `eta_burner`/`eta_ab` deck columns (blank dry),
+  and `ODCommand.positive_checks` `eff_range` guard.
 
 ## Latest work
+
+- **#35** ([ADR-0014](docs/adr/0014-combustion-efficiency.md)): Added main-burner
+  and afterburner combustion efficiency (`burner_eff_ref=0.995`,
+  `burner_eff_B=1.6`, `ab_eff_ref=0.90` assumed, `ab_eff_B=0.9`) using
+  burned-fraction composition so total burned FAR stays at `<= 0.05039`
+  (against `0.05484` metered). Kept `HPX=0.0` (no sourced F404 value).
+  Recalibrated `MAX_Tt7` to `3584.20 R` (17,700 lbf SLS max AB). SLS dry-mil
+  TSFC moved `0.6214 -> 0.6244` (+0.48%); SLS max-AB TSFC moved
+  `1.4809 -> 1.5873` (+7.18%). Regenerated both decks (`772/792` dry, +1;
+  `708/792` wet) and `verify_reference.json`.
 
 - **#100** ([ADR-0008 addendum](docs/adr/0008-package-identity-and-pycycle-vendoring.md)):
   Deleted the vendored `pycycle/` and depend on `om-pycycle>=4.4.1`, which has
@@ -118,12 +135,11 @@ Architecture records:
   `problems.py`. Decoupled `Engine`, `design()`, `SweepRunner`, `sweep()`,
   `run_point()`, and `compare_decks()` from `MPMixedFlowTurbofan`; guarded
   linesearch-less `NewtonSolver`s; derived `float_columns` from `input_cols`;
-  added `F404_CYCLE.design_columns`; and proved the contract on vendored
+  added `F404_CYCLE.design_columns`; and proved the contract on
   `example_cycles/simple_turbojet.py` and
   `example_cycles/high_bypass_turbofan.py` in `tests/cycle_spec_test.py`.
-  Also fixed NumPy 2.x `.item()` scalar assignments in vendored CEA
-  (`pycycle/thermo/cea/props_rhs.py:99`, `props_calcs.py:63,112`; latent
-  `np.complex` tracked in [#93](https://github.com/Jhawk414/F404/issues/93)).
+  Also fixed NumPy 2.x `.item()` scalar assignments in the former vendored CEA
+  (`#93` closed by `om-pycycle` 4.4.1 / `OpenMDAO/pyCycle#130`).
 - **#86** (PR #89 + PR #92, [ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)):
   Replaced required `pandas` with immutable columnar `f404.Deck` (`src/f404/deck.py`)
   and moved `pandas` to optional `f404[pandas]` (`deck.to_dataframe()`).
@@ -192,7 +208,7 @@ Architecture records:
   problem (dropping its `slow` marker). Follow-up test pruning is tracked in
   [#72](https://github.com/Jhawk414/F404/issues/72).
 - [PR #68](https://github.com/Jhawk414/F404/pull/68) (`v0.4.1`) added
-  [`deck/nomenclature.md`](../deck/nomenclature.md) with a drift guard against
+  [`deck/nomenclature.md`](deck/nomenclature.md) with a drift guard against
   `sweep_utils` columns.
 
 ## Earlier work
@@ -228,21 +244,14 @@ Architecture records:
 
 ## Next work
 
-`#82`, `#46` (PR #95), `#48`, `#60`, and PR #90 are done. The active path is:
+`#82`, `#46` (PR #95), `#48`, `#60`, `#35`, and PR #90 are done. The active path is:
 
-**#35 → #8 + #25, measuring #3.**
+**#8 + #25, measuring #3.**
 
-- **#35 (combustion efficiency):** Start here. Add combustion efficiency to
-  both burners, and decide whether `HPX` gets a sourced nonzero default at the
-  same time (ADR-0013), since both need a new `max_Tt7` calibration.
-  Upstream `OpenMDAO/pyCycle#128` (open) adds `CombustorLoss` (`eff`, `LHV`,
-  `Q_dot`, `fuel_h`) to `Combustor` but missed 4.4.1; either adopt it once
-  released or add an F404 element. Once `#35` lands,
-  enable `sls_max_ab_fn` in `docs/calibration/f404_targets.yml` and run final
-  wet/max-AB fits with `f404.studio.calibrate()`. Regenerate both decks and
-  `docs/status.md` in the same PR.
-- **#8 + #25 (A8 schedule and idle/part-power fit):** Run with `#48` after
-  `#35`. Measure `#3` against the pre-change baseline.
+- **#8 + #25 (A8 schedule and idle/part-power fit):** Run next using
+  `f404.studio.calibrate()`. Reconcile `sls_max_ab_fn` (16,000 lbf Frith rating
+  vs. 17,700 lbf model max-AB calibration), dry TSFC (~0.624 vs. 0.78–0.81),
+  and wet TSFC (~1.59 vs. 1.80–1.85). Measure `#3` against the pre-change baseline.
 - **Independent / parked:** `#99` cleans up the `DESIGN` Armijo retry from
   PR #98. `#38` covers supersonic inlet recovery and lifting `mach_axis`.
   Backlog issues
@@ -250,9 +259,7 @@ Architecture records:
 
 | Issue | Remaining scope |
 |---|---|
-| [#48](https://github.com/Jhawk414/F404/issues/48) | Gradient-assisted least-squares calibration on `f404.studio` against a targets file; verify without moving existing decks |
-| [#35](https://github.com/Jhawk414/F404/issues/35) | Combustion efficiency in both burners (watch open `OpenMDAO/pyCycle#128`); land before wet calibration and recalibrate max AB afterward |
-| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration, run together with `#48` |
+| [#8](https://github.com/Jhawk414/F404/issues/8) + [#25](https://github.com/Jhawk414/F404/issues/25) | Dry A8 scheduling and idle/part-power calibration |
 | [#3](https://github.com/Jhawk414/F404/issues/3) | Cold/high-Mach convergence; measure alongside calibration |
 | [#99](https://github.com/Jhawk414/F404/issues/99) | `DESIGN` Armijo retry cleanup follow-up from PR #98 |
 | [#38](https://github.com/Jhawk414/F404/issues/38) | Supersonic inlet recovery and lifting `mach_axis` (OD `W` bound raised to 350 lbm/s in PR #90) |
@@ -268,13 +275,14 @@ Architecture records:
   intentionally rejected until #25/#8 calibrate idle.
 - Below MIL, the real engine schedules N2 and A8. Above MIL it schedules AB
   fuel, with A8 trimmed to a scheduled LPT-exit temperature (T5.6).
-- Tune dry A8 and idle together. Opening A8 at fixed Tt4 raises BPR, already
-  near its 1.0 bound at part power; the real engine commands N2 below MIL.
+- Tune dry A8 and idle together. Opening A8 at fixed Tt4 raises BPR (OD
+  BPR upper bound is 4.0 after `#77`, part-power BPR reaches ~1.2); the real
+  engine commands N2 below MIL.
 - Keep DESIGN/MIL as the minimum-A8 anchor. Prefer an explicit dry schedule
   multiplying `a8_sched.A8_dsn`, with no new Newton state; the wet factor then
   scales it continuously. Re-check max-AB calibration after any DESIGN change.
 - Define idle from observed thrust or N2, rather than a Tt4 floor. Model BPR
-  (~0.75 MIL, ~0.95 at 2500 R) is above published ~0.34; MIL TSFC ~0.621 is
+  (~0.75 MIL, ~0.95 at 2500 R) is above published ~0.34; MIL TSFC ~0.624 is
   optimistic against published ~0.78–0.81. Compare operating conditions and
   station definitions before treating a literature value as a target.
 - A minimum wet FAR_ab around 0.005–0.006 is reflected provisionally in
@@ -356,9 +364,9 @@ PDF searches when available.
 - The two wet points lost on the pre-#37 throttle grid were replayed at caps
   20 and 50: one stalled at residual 1.76e7; the other started with NaN.
   They are warm-start/convergence problems, not slow convergers.
-- In the committed decks every failure is at one of 21 cold conditions (dTs of
-  −20 R or colder, Mach 0.6 or below): dry MIL fails there, and wet fails there
-  at every Tt7. All dry part-power points converge.
+- In the committed decks every failure is at cold conditions (dTs of
+  −20 R or colder, Mach 0.6 or below): dry MIL fails at 20 conditions, and wet
+  fails at 21 conditions at every Tt7. All dry part-power points converge.
 - At `fn_target = 3,500 lbf`, `sweep(..., pla=[87, 59, 31])` and
   `run_point(..., mode='dry', throttle=2500)` reach `20,000 ft / M0.6 / idle`
   (`W = 22.67 lbm/s`), whereas a direct single-point `run_point(..., pla=31)`
