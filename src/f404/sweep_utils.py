@@ -166,8 +166,10 @@ def _f404_eta_ab(prob, pt):
 def _f404_command(mode, tt4, tt7, *, pla=None):
     """Build the F404 ``ODCommand`` for a resolved ``(mode, tt4, tt7)`` point."""
     targets = [('burner.Fl_O:tot:T', float(tt4), 'degR', _TARGET_TOL_DEGR)]
+    positive_checks = [('burner_eff.eta', 'eff_range')]
     if mode == 'wet':
         targets.append(('afterburner.Fl_O:tot:T', float(tt7), 'degR', _TARGET_TOL_DEGR))
+        positive_checks.append(('ab_eff.eta', 'eff_range'))
     row_fields = {'T4_cmd': float(tt4), 'T7_cmd': float(tt7)}
     if pla is not None:
         row_fields['PLA'] = float(pla)
@@ -179,6 +181,7 @@ def _f404_command(mode, tt4, tt7, *, pla=None):
         ),
         targets=tuple(targets),
         row_fields=row_fields,
+        positive_checks=tuple(positive_checks),
     )
 
 
@@ -491,24 +494,15 @@ class SweepRunner:
         saturated = self._state_at_bounds()
         if saturated:
             return f'bound:{saturated}'
-        if target is not None and not self._target_met(target):
-            return 'target'
-        if not self._efficiency_valid():
-            return 'eff_range'
+        if target is not None:
+            if not self._target_met(target):
+                return 'target'
+            cmd = _normalize_command(target)
+            for rel_path, failure_tag in cmd.positive_checks:
+                val = _scalar(self.prob[f'{self.od_pt}.{rel_path}'])
+                if not (math.isfinite(val) and val > 0.0):
+                    return failure_tag
         return None
-
-    def _efficiency_valid(self):
-        """False if any active combustion efficiency is non-finite or <= 0."""
-        pt = self.od_pt
-        if 'eta_burner' in self._od_columns:
-            val = _scalar(self.prob[f'{pt}.burner_eff.eta'])
-            if not (math.isfinite(val) and val > 0.0):
-                return False
-        if 'eta_ab' in self._od_columns and _is_wet_augmentor(self.prob, pt):
-            val = _scalar(self.prob[f'{pt}.ab_eff.eta'])
-            if not (math.isfinite(val) and val > 0.0):
-                return False
-        return True
 
     def run_sweep(self, sweep_points, bridge_threshold=None, max_bridge_steps=5,
                   start=None):

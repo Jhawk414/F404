@@ -36,12 +36,16 @@ class ODCommand:
     row_fields : Mapping[str, float]
         Command values recorded in the deck row (for example ``T4_cmd`` and
         ``T7_cmd``, or ``Fn_cmd``).
+    positive_checks : tuple of (rel_path, failure_tag), optional
+        Post-solve checks under ``od_pt`` that must be finite and strictly
+        positive; failing a check records ``failure_tag``.
     """
 
     mode: str
     writes: tuple[tuple[str, float, Optional[str]], ...]
     targets: tuple[tuple[str, float, Optional[str], float], ...]
     row_fields: Mapping[str, float]
+    positive_checks: tuple[tuple[str, str], ...] = ()
 
 
 @runtime_checkable

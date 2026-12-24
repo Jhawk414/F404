@@ -248,17 +248,36 @@ def test_run_point_rejects_nonpositive_or_nonfinite_efficiency(bad_eff):
         f'{OD}.burner_eff.eta': bad_eff,
     })
     r = runner(state, afterburn=False)
-    assert r._run_point() == 'eff_range'
+    assert r._run_point(target=su._f404_command('dry', 3100., 0.)) == 'eff_range'
 
 
 def test_wet_efficiency_check_rejects_bad_ab_eff_only_when_wet():
     state = _results_state(**CLEAN_STATE, **{
+        f'{OD}.burner.Fl_O:tot:T': 3100.,
+        f'{OD}.afterburner.Fl_O:tot:T': 3500.,
         f'{OD}.aug_ctrl.Tt7_cmd': 0.,
         f'{OD}.ab_eff.eta': -0.2,
     })
-    assert runner(state, afterburn=False)._run_point() is None
+    assert runner(state, afterburn=False)._run_point(
+        target=su._f404_command('dry', 3100., 0.)) is None
     state[f'{OD}.aug_ctrl.Tt7_cmd'] = 3500.
-    assert runner(state, afterburn=True)._run_point() == 'eff_range'
+    assert runner(state, afterburn=True)._run_point(
+        target=su._f404_command('wet', 3100., 3500.)) == 'eff_range'
+
+
+def test_run_point_does_not_probe_f404_eff_paths_for_custom_spec():
+    state = _results_state(**CLEAN_STATE, **{f'{OD}.burner.Fl_O:tot:T': 3100.})
+    state.pop(f'{OD}.burner_eff.eta')
+    state.pop(f'{OD}.ab_eff.eta')
+    custom_cmd = su.ODCommand(
+        mode='dry',
+        writes=(),
+        targets=(('burner.Fl_O:tot:T', 3100., 'degR', _TARGET_TOL_DEGR),),
+        row_fields={'T4_cmd': 3100.},
+    )
+    r = SweepRunner(StubProblem(state), od_pt=OD, command=lambda p: custom_cmd,
+                    od_columns={'eta_burner': ('unused', None)})
+    assert r._run_point(target=custom_cmd) is None
 
 
 def test_deck_leads_with_the_inputs_then_the_original_performance_columns():
