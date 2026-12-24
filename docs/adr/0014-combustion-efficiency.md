@@ -47,11 +47,14 @@ Without combustion efficiency:
      downstream stations.
    - Unburned fuel enters the enthalpy balance at `fuel_h = 0.0 Btu/lbm`
      (`ht_out = W_in * ht_in / Wout`), consistent with `AIR_JETA_TAB_SPEC`.
-   - The element exposes `eff` (default `1.0`) and `LHV` (default `19268.0`,
-     units `'Btu/lbm'`) to match `OpenMDAO/pyCycle#128`'s interface so it can
-     be swapped for upstream `pyc.Combustor` once released. Note that `LHV` is
-     not consumed by the burned-fraction enthalpy balance under
-     `AIR_JETA_TAB_SPEC`.
+   - The element exposes `eff` (default `1.0`) matching
+     `OpenMDAO/pyCycle#128`'s input name and meaning so it can be swapped for
+     upstream `pyc.Combustor` once released. `LHV` is omitted because the
+     burned-fraction enthalpy balance under `AIR_JETA_TAB_SPEC` does not
+     consume it (no ignored input).
+   - `EfficientCombustor.setup()` raises `ValueError` for any
+     `thermo_method != 'TABULAR'`, because `_BurnedFractionMix`'s
+     `1 + sum(comp_in)` assumes tabular mass-ratio composition.
 
 3. **Reference points and DESIGN wiring.**
    - Main burner: inlet `bld3.Fl_O`, reference `DESIGN.bld3.Fl_O` (connected
@@ -84,7 +87,9 @@ Without combustion efficiency:
      explicitly with failure tag `'eff_range'`.
    - `DECK_COLUMNS` adds `eta_burner` and `eta_ab`. On dry rows (`mode == 'dry'`
      or `DESIGN`), `eta_ab` is `NaN` (blank in CSV), and `compare_decks()`
-     treats matching `NaN` in both decks as blank-in-both rather than `invalid`.
+     treats matching `NaN` in both decks as blank-in-both only for nullable
+     columns (`_NULLABLE_COLUMNS = frozenset({'eta_ab'})`); blank non-nullable
+     columns remain `invalid`.
 
 7. **Omit Kurzke's EJ200 fuel-air correction.**
    That correction was read off an EJ200 chart rather than F404 data and is left

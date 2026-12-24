@@ -20,7 +20,7 @@ Current state and next work only. Earlier session history is in
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **458 tests (404 fast, 54 slow)**, covering
+- The full local suite collects **462 tests (408 fast, 54 slow)**, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -71,9 +71,9 @@ Architecture records:
   value at DESIGN and every OD point, defaulting to 0 hp.
 - [ADR-0014](docs/adr/0014-combustion-efficiency.md): Kurzke & Halliwell (2018)
   combustion efficiency in both burners via `CombustionEfficiency` and
-  `EfficientCombustor` (burned-fraction composition, PR #128-compatible
-  `eff`/`LHV` interface), `eta_burner`/`eta_ab` deck columns (blank dry),
-  and `eff_range` guard.
+  `EfficientCombustor` (burned-fraction composition, `TABULAR`-only, PR #128
+  `eff` input; `LHV` omitted), `eta_burner`/`eta_ab` deck columns (blank dry),
+  and `ODCommand.positive_checks` `eff_range` guard.
 
 ## Latest work
 
