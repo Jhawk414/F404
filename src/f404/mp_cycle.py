@@ -119,6 +119,22 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
         # Nozzle throat: OD scales the DESIGN A8 (engine_model.NozzleSchedule)
         self.connect('DESIGN.mixed_nozz.Throat:stat:area', self.od_pt + '.a8_sched.A8_dsn')
 
+        # Combustion efficiency reference states (Kurzke & Halliwell 2018, ADR-0014)
+        self.connect('DESIGN.bld3.Fl_O:stat:W', self.od_pt + '.burner_eff.W_ref')
+        self.connect('DESIGN.bld3.Fl_O:tot:P', self.od_pt + '.burner_eff.Pt_ref')
+        self.connect('DESIGN.bld3.Fl_O:tot:T', self.od_pt + '.burner_eff.Tt_ref')
+        self.connect('DESIGN.mixer_duct.Fl_O:stat:W', self.od_pt + '.ab_eff.W_ref')
+        self.connect('DESIGN.mixer_duct.Fl_O:tot:P', self.od_pt + '.ab_eff.Pt_ref')
+        self.connect('DESIGN.mixer_duct.Fl_O:tot:T', self.od_pt + '.ab_eff.Tt_ref')
+
+        # Promote DESIGN.burner.eff and OD.burner_eff.eta_ref as one input.
+        self.promotes('DESIGN', inputs=[('burner.eff', 'burner_eff_ref')])
+        self.promotes(self.od_pt, inputs=[('burner_eff.eta_ref', 'burner_eff_ref')])
+        self.set_input_defaults('burner_eff_ref', _D.burner_eff_ref)
+        self.set_input_defaults(self.od_pt + '.burner_eff.B', _D.burner_eff_B)
+        self.set_input_defaults(self.od_pt + '.ab_eff.eta_ref', _D.ab_eff_ref)
+        self.set_input_defaults(self.od_pt + '.ab_eff.B', _D.ab_eff_B)
+
         # Flow areas: transfer design station areas to OD
         self.pyc_connect_des_od('inlet.Fl_O:stat:area', 'inlet.area')
         self.pyc_connect_des_od('fan.Fl_O:stat:area', 'fan.area')

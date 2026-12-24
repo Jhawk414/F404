@@ -82,6 +82,14 @@ class DesignInputs(StrictModel):
     # fd_scale floors the studio's FD step: 1e-4 hp is lost in solver noise.
     HPX: NonNegativeFloat = Field(default=0., json_schema_extra={'fd_scale': 100.})
 
+    # Combustion efficiency correlation parameters (Kurzke & Halliwell 2018,
+    # ADR-0014, #35). ab_eff_ref is assumed (no public F404 source); ab_eff_B
+    # is the EJ200 fit. These do not clash with aug_ctrl.eta (Rayleigh loss).
+    burner_eff_ref: Efficiency = 0.995
+    burner_eff_B: NonNegativeFloat = 1.6
+    ab_eff_ref: Efficiency = 0.90
+    ab_eff_B: NonNegativeFloat = 0.9
+
 
 class PowerCommand(NamedTuple):
     """Resolved off-design power command returned by ``PlaSchedule.resolve()``."""
