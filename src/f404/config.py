@@ -15,7 +15,7 @@ from f404.sweep_utils import STATIC_MN
 MIL_Tt4    = 3100.   # degR — core burner exit at mil power (throttle wall)
 DRY_DSN_FN = 11000.  # lbf  — SLS mil power (no afterburner); sizes the engine
 MAX_Tt7    = 3584.20 # degR — afterburner exit at max AB. With the augmentor
-                     # loss (mp_cycle.py; 6.6% at this point) and combustion
+                     # loss (mp_cycle.py; 6.5% at this point) and combustion
                      # efficiency (ADR-0014, #35) the default engine makes
                      # 17,700 lbf here (problems.MAX_AB_FN). The cycle's
                      # augmentation ratio exceeds the targets' (ADR-0001), so

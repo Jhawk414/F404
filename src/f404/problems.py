@@ -598,8 +598,8 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
 
     cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
     if isinstance(cycle, F404CycleSpec):
-        eta_b = _scalar(prob[f'{od}.burner.eff'])
-        eta_ab = _scalar(prob[f'{od}.afterburner.eff'])
+        eta_b = _scalar(prob[f'{od}.burner_eff.eta'])
+        eta_ab = _scalar(prob[f'{od}.ab_eff.eta'])
         if not (math.isfinite(eta_b) and eta_b > 0.0 and math.isfinite(eta_ab) and eta_ab > 0.0):
             raise InfeasibleDesignError(
                 f"SLS max-AB combustion efficiency out of valid range (> 0): "

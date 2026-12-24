@@ -152,13 +152,15 @@ def _f404_opr(prob, pt):
     return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
 
 
-def _f404_eta_ab(prob, pt):
-    """Afterburner combustion efficiency when wet; NaN (blank in CSV) when dry."""
+def _is_wet_augmentor(prob, pt):
     cmd = _scalar(prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
     t_in = _scalar(prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
-    if cmd > t_in:
-        return _scalar(prob[f'{pt}.ab_eff.eta'])
-    return float('nan')
+    return cmd > t_in
+
+
+def _f404_eta_ab(prob, pt):
+    """Afterburner combustion efficiency when wet; NaN (blank in CSV) when dry."""
+    return _scalar(prob[f'{pt}.ab_eff.eta']) if _is_wet_augmentor(prob, pt) else float('nan')
 
 
 def _f404_command(mode, tt4, tt7, *, pla=None):
@@ -502,13 +504,10 @@ class SweepRunner:
             val = _scalar(self.prob[f'{pt}.burner_eff.eta'])
             if not (math.isfinite(val) and val > 0.0):
                 return False
-        if 'eta_ab' in self._od_columns:
-            cmd = _scalar(self.prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
-            t_in = _scalar(self.prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
-            if cmd > t_in:
-                val = _scalar(self.prob[f'{pt}.ab_eff.eta'])
-                if not (math.isfinite(val) and val > 0.0):
-                    return False
+        if 'eta_ab' in self._od_columns and _is_wet_augmentor(self.prob, pt):
+            val = _scalar(self.prob[f'{pt}.ab_eff.eta'])
+            if not (math.isfinite(val) and val > 0.0):
+                return False
         return True
 
     def run_sweep(self, sweep_points, bridge_threshold=None, max_bridge_steps=5,

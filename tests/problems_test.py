@@ -531,7 +531,7 @@ def test_widened_off_f404_cycles_converge_design_and_od(kwargs):
 
 
 @pytest.mark.slow
-def test_a_failed_max_ab_solve_retries_with_a_linesearch(engine, monkeypatch):
+def test_a_failed_max_ab_solve_retries_with_a_linesearch(monkeypatch):
     real_run_model = om.Problem.run_model
     wet_linesearch_maxiters = []
 
@@ -550,8 +550,8 @@ def test_a_failed_max_ab_solve_retries_with_a_linesearch(engine, monkeypatch):
     assert wet_linesearch_maxiters == [0, 5]
     od = retried.prob.model.od_pt
     assert retried.prob.model._get_subsystem(od).nonlinear_solver.linesearch.options['maxiter'] == 0
-    assert _scalar(retried.prob.get_val(f'{od}.perf.Fn')) == pytest.approx(
-        _scalar(engine.prob.get_val(f'{od}.perf.Fn')), rel=1e-5,
+    assert _scalar(retried.prob.get_val(f'{od}.perf.Fn', units='lbf')) == pytest.approx(
+        MAX_AB_FN, rel=REL,
     )
 
 
