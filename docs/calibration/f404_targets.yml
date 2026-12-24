@@ -1,8 +1,9 @@
 description: >-
   F404-GE-400 calibration targets for f404.studio.calibrate() (#48).
-  Dry SLS MIL and ground-idle targets are active; wet max-AB is disabled
-  pending #35 (combustion efficiency). Do not move committed decks from this
-  file until #35 and #8/#25 are settled.
+  Dry SLS MIL and ground-idle targets are active; wet max-AB remains disabled
+  pending #8/#25 reconciliation (Frith 1985 rating is 16,000 lbf vs. the
+  model's 17,700 lbf max-AB calibration). Do not move committed decks from
+  this file until #8/#25 are settled.
 
 regularization: 0.05
 
@@ -56,7 +57,7 @@ targets:
     source: Frith (1985) AD-A164 562, Table p. 8
     provenance: M-SPEC
     enabled: true
-    notes: Model currently sits optimistic (~0.621) prior to #35.
+    notes: Model sits optimistic (~0.624) after #35 (0.995 main burner); remaining gap belongs to #8 and #25.
 
   - name: sls_mil_w
     output: W
@@ -145,7 +146,7 @@ targets:
     enabled: true
     notes: Ambient 29.95 inHg (~14.71 psia). Provisional fixed-A8 dry Tt4=1500 R proxy pending #8 and #25.
 
-  # ── SLS max AB (wet) — disabled pending #35 (combustion efficiency) ──
+  # ── SLS max AB (wet) — disabled pending #8/#25 rating reconciliation ──
   - name: sls_max_ab_fn
     output: Fn
     value: 16000.0
@@ -157,9 +158,9 @@ targets:
       mach: 0.001
       dts: 0.0
       mode: wet
-      throttle: 3607.68
+      throttle: 3584.20
     station: uninstalled net thrust (Fn)
     source: Frith (1985) AD-A164 562, Table p. 8
     provenance: M-SPEC
     enabled: false
-    notes: Held pending #35 (combustion efficiency) so the fitter does not absorb missing efficiency into Tt7 or dPqP.
+    notes: Disabled pending #8/#25 rating reconciliation (16,000 lbf rating vs. 17,700 lbf max-AB calibration).

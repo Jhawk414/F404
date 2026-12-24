@@ -46,7 +46,7 @@ DEFAULT_DTS = [0., 10., 20., 30., 40., 50.,
 
 
 
-# The default engine's grids: Tt4 3100 -> 2500 R, Tt7 3607.68 -> 3007.68 R.
+# The default engine's grids: Tt4 3100 -> 2500 R, Tt7 3584.20 -> 2984.20 R.
 DEFAULT_DRY_POWERS = default_throttle(MIL_Tt4)   # Tt4, degR
 DEFAULT_WET_POWERS = default_throttle(MAX_Tt7)   # Tt7, degR
 
