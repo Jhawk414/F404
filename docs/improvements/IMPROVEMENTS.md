@@ -1,9 +1,10 @@
 # Repo Improvements Roadmap
 
 Architectural changes first discussed after closing out
-`feature/alt-mach-sweep`. This is a historical roadmap: items 1, 2 and 6 are
-done; 7–8 are implemented by PR #45 (#16); 3 is partially implemented (#17);
-and 9 remains open (#35). The single-engine work in item 4 landed as #2
+`feature/alt-mach-sweep`. This is a historical roadmap: items 1, 2, 6 and 9
+(#35, [ADR-0014](../adr/0014-combustion-efficiency.md)) are done; 7–8 are
+implemented by PR #45 (#16); and 3 is partially implemented (#17). The
+single-engine work in item 4 landed as #2
 (ADR-0001). Each section carries a status note where it has one.
 Open work is tracked in GitHub issues; the AGENTS/ handoffs record what
 shipped.
@@ -249,7 +250,7 @@ on the same validation path rather than adding parallel configuration logic.
 
 ## 9. Combustion efficiency in the burners
 
-> **Status: filed** as [#35](https://github.com/Jhawk414/F404/issues/35).
+> **Status: implemented** ([#35](https://github.com/Jhawk414/F404/issues/35), [ADR-0014](../adr/0014-combustion-efficiency.md)). The historical problem statement below is kept as filed.
 
 pyCycle's `Combustor` burns all of the fuel it meters. There is no efficiency
 input, and the only loss is a constant `dPqP`, so both of the model's burners
