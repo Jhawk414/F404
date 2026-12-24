@@ -221,8 +221,11 @@ def compare_decks(base, new, columns=None):
         nv = np.asarray(n[col], dtype=np.float64)[n_rows]
         # Points whose base is ~0 get their own absolute row, so a column that
         # is 0 at some points (dry ab_dPqP) never hides a change there.
-        # A blank or non-finite cell is reported, never read as "no change".
+        # Matching blanks (e.g. dry eta_ab in both decks) are valid; one-sided
+        # blanks or non-finite values are reported, never read as "no change".
+        both_nan = np.isnan(bv) & np.isnan(nv)
         finite = np.isfinite(bv) & np.isfinite(nv)
+        valid = finite | both_nan
         near_zero = np.abs(bv) < NEAR_ZERO
         with np.errstate(divide='ignore', invalid='ignore'):
             pct = 100. * (nv - bv) / bv
@@ -231,10 +234,10 @@ def compare_decks(base, new, columns=None):
             if mask.any():
                 sub_keys = [k for k, m in zip(both_keys, mask) if m]
                 rows.append(_summary(col, kind, diff[mask], sub_keys))
-        if not finite.all():
-            first_bad = next(k for k, ok in zip(both_keys, finite) if not ok)
+        if not valid.all():
+            first_bad = next(k for k, ok in zip(both_keys, valid) if not ok)
             rows.append({'column': col, 'kind': 'invalid', 'min': np.nan,
-                         'max': np.nan, 'max_abs': float((~finite).sum()),
+                         'max': np.nan, 'max_abs': float((~valid).sum()),
                          'worst': _point(first_bad)})
     return Deck.from_rows(rows, columns=_SUMMARY_COLUMNS), points
 

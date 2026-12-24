@@ -56,12 +56,22 @@ def _zero_col(_prob, _pt):
     return 0.0
 
 
+def _nan_col(_prob, _pt):
+    return float('nan')
+
+
+def _dsn_eta_burner(prob, _pt):
+    return _scalar(prob['burner_eff_ref'])
+
+
 def _build_f404_design_columns(od_cols):
     cols = dict(od_cols)
     cols['LP_Nmech'] = ('LP_Nmech', 'rpm')
     cols['HP_Nmech'] = ('HP_Nmech', 'rpm')
     cols['FAR_ab'] = _zero_col
     cols['Wf_ab'] = _zero_col
+    cols['eta_burner'] = _dsn_eta_burner
+    cols['eta_ab'] = _nan_col
     return MappingProxyType(cols)
 
 
@@ -164,6 +174,10 @@ DESIGN_INPUT_PATHS = {
     'hpc_cool1_frac_W':        ('hpc.cool1:frac_W', None),
     'bld3_cool3_frac_W':       ('bld3.cool3:frac_W', None),
     'HPX':                     ('hp_shaft.HPX', 'hp'),
+    'burner_eff_ref':          ('burner_eff_ref', None),
+    'burner_eff_B':            ('OD.burner_eff.B', None),
+    'ab_eff_ref':              ('OD.ab_eff.eta_ref', None),
+    'ab_eff_B':                ('OD.ab_eff.B', None),
 }
 
 
@@ -583,6 +597,14 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         on_mil(prob, od)
 
     cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
+    if isinstance(cycle, F404CycleSpec):
+        eta_b = _scalar(prob[f'{od}.burner.eff'])
+        eta_ab = _scalar(prob[f'{od}.afterburner.eff'])
+        if not (math.isfinite(eta_b) and eta_b > 0.0 and math.isfinite(eta_ab) and eta_ab > 0.0):
+            raise InfeasibleDesignError(
+                f"SLS max-AB combustion efficiency out of valid range (> 0): "
+                f"eta_burner={eta_b:.4g}, eta_ab={eta_ab:.4g}."
+            )
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, od)
     return Engine(

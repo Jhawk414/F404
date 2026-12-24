@@ -8,6 +8,7 @@ Provides:
 - SweepRunner: Orchestrates the full sweep loop with warm-starting and bridge points
 """
 import logging
+import math
 
 import numpy as np
 import openmdao.api as om
@@ -151,6 +152,15 @@ def _f404_opr(prob, pt):
     return _scalar(prob[f'{pt}.fan.PR'] * prob[f'{pt}.hpc.PR'])
 
 
+def _f404_eta_ab(prob, pt):
+    """Afterburner combustion efficiency when wet; NaN (blank in CSV) when dry."""
+    cmd = _scalar(prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
+    t_in = _scalar(prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
+    if cmd > t_in:
+        return _scalar(prob[f'{pt}.ab_eff.eta'])
+    return float('nan')
+
+
 def _f404_command(mode, tt4, tt7, *, pla=None):
     """Build the F404 ``ODCommand`` for a resolved ``(mode, tt4, tt7)`` point."""
     targets = [('burner.Fl_O:tot:T', float(tt4), 'degR', _TARGET_TOL_DEGR)]
@@ -223,6 +233,8 @@ DECK_COLUMNS = {
     'Pt6':      ('afterburner.Fl_I:tot:P', 'psi'),
     'MN6':      ('afterburner.Fl_I:stat:MN', None),
     'ab_dPqP':  ('afterburner.dPqP', None),
+    'eta_burner': ('burner_eff.eta', None),
+    'eta_ab':   _f404_eta_ab,
     'Pt7':      ('afterburner.Fl_O:tot:P', 'psi'),
     'W7':       ('afterburner.Fl_O:stat:W', 'lbm/s'),
     'gamma7':   ('afterburner.Fl_O:tot:gamma', None),
@@ -479,7 +491,25 @@ class SweepRunner:
             return f'bound:{saturated}'
         if target is not None and not self._target_met(target):
             return 'target'
+        if not self._efficiency_valid():
+            return 'eff_range'
         return None
+
+    def _efficiency_valid(self):
+        """False if any active combustion efficiency is non-finite or <= 0."""
+        pt = self.od_pt
+        if 'eta_burner' in self._od_columns:
+            val = _scalar(self.prob[f'{pt}.burner.eff'])
+            if not (math.isfinite(val) and val > 0.0):
+                return False
+        if 'eta_ab' in self._od_columns:
+            cmd = _scalar(self.prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
+            t_in = _scalar(self.prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
+            if cmd > t_in:
+                val = _scalar(self.prob[f'{pt}.afterburner.eff'])
+                if not (math.isfinite(val) and val > 0.0):
+                    return False
+        return True
 
     def run_sweep(self, sweep_points, bridge_threshold=None, max_bridge_steps=5,
                   start=None):
