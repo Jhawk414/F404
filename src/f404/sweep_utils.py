@@ -499,14 +499,14 @@ class SweepRunner:
         """False if any active combustion efficiency is non-finite or <= 0."""
         pt = self.od_pt
         if 'eta_burner' in self._od_columns:
-            val = _scalar(self.prob[f'{pt}.burner.eff'])
+            val = _scalar(self.prob[f'{pt}.burner_eff.eta'])
             if not (math.isfinite(val) and val > 0.0):
                 return False
         if 'eta_ab' in self._od_columns:
             cmd = _scalar(self.prob.get_val(f'{pt}.aug_ctrl.Tt7_cmd', units='degR'))
             t_in = _scalar(self.prob.get_val(f'{pt}.mixer_duct.Fl_O:tot:T', units='degR'))
             if cmd > t_in:
-                val = _scalar(self.prob[f'{pt}.afterburner.eff'])
+                val = _scalar(self.prob[f'{pt}.ab_eff.eta'])
                 if not (math.isfinite(val) and val > 0.0):
                     return False
         return True

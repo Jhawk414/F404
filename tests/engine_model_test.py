@@ -16,8 +16,11 @@ from f404.engine_model import (
     OD_BALANCE_BOUNDS,
     OD_UNCHECKED_LOWER,
     AugmentorControl,
+    CombustionEfficiency,
+    EfficientCombustor,
     MixedFlowTurbofan,
     NozzleSchedule,
+    _BurnedFractionMix,
     saturated_balances,
 )
 from f404.sweep_utils import _scalar
@@ -56,10 +59,10 @@ def test_design_uses_a_duct_for_the_afterburner(cycle):
 
 def test_off_design_uses_a_combustor_for_the_afterburner(cycle):
     # One OD topology from dry to max AB (ADR-0002): when dry, the same
-    # Combustor burns no fuel.
+    # EfficientCombustor burns no fuel.
     model = cycle(design=False)
 
-    assert isinstance(model._get_subsystem('afterburner'), pyc.Combustor)
+    assert isinstance(model._get_subsystem('afterburner'), EfficientCombustor)
 
 
 @pytest.mark.parametrize('design, n_burners', [(True, 1), (False, 2)])
@@ -312,3 +315,48 @@ def test_ps_resid_debug_print_is_silenced(capsys):
              'MN': np.array([0.5]), 'W': np.array([1.]), 'rho': np.array([1.])}
     comp._compute_outputs_MN(state)
     assert capsys.readouterr().out == ''
+
+
+def test_combustion_efficiency_partials_match_complex_step():
+    prob = om.Problem(reports=False)
+    prob.model.add_subsystem('c', CombustionEfficiency())
+    prob.setup(force_alloc_complex=True)
+    for k, v in (('W', 95.), ('Pt', 80.), ('Tt', 1400.), ('W_ref', 100.),
+                 ('Pt_ref', 100.), ('Tt_ref', 1500.), ('eta_ref', 0.90), ('B', 1.2)):
+        prob[f'c.{k}'] = v
+    prob.run_model()
+    assert_check_partials(prob.check_partials(method='cs', out_stream=None), atol=1e-10, rtol=1e-10)
+
+
+def test_burned_fraction_mix_partials_match_complex_step():
+    prob = om.Problem(reports=False)
+    prob.model.add_subsystem('c', _BurnedFractionMix(comp_size=1))
+    prob.setup(force_alloc_complex=True)
+    prob['c.W_in'] = 120.
+    prob['c.comp_in'] = np.array([0.015])
+    prob['c.FAR'] = 0.035
+    prob['c.eff'] = 0.90
+    prob['c.ht_in'] = 250.
+    prob['c.fuel_h'] = -100.
+    prob['c.LHV'] = 19268.
+    prob.run_model()
+    assert_check_partials(prob.check_partials(method='cs', out_stream=None), atol=1e-10, rtol=1e-10)
+
+
+@pytest.mark.slow
+def test_efficiency_unit_reproduces_ideal_and_lower_eff_raises_fuel():
+    from f404 import DesignInputs, design, run_point
+    base = design(DesignInputs(burner_eff_ref=1.0, ab_eff_ref=1.0))
+    nom = design()
+    r_base_dry = run_point(base, mode='dry', alt=0., mach=0.001, dts=0., throttle=3100.)
+    r_nom_dry = run_point(nom, mode='dry', alt=0., mach=0.001, dts=0., throttle=3100.)
+    assert r_base_dry['FAR_ab'] == pytest.approx(0.0, abs=1e-15)
+    assert r_nom_dry['FAR_ab'] == pytest.approx(0.0, abs=1e-15)
+    assert r_nom_dry['Wf_core'] > r_base_dry['Wf_core']
+    assert r_nom_dry['TSFC'] > r_base_dry['TSFC']
+
+    r_base_wet = run_point(base, mode='wet', alt=0., mach=0.001, dts=0., throttle=3584.20)
+    r_nom_wet = run_point(nom, mode='wet', alt=0., mach=0.001, dts=0., throttle=3584.20)
+    assert r_nom_wet['Wf_ab'] > r_base_wet['Wf_ab']
+    assert r_nom_wet['TSFC'] > r_base_wet['TSFC']
+    assert r_nom_wet['eta_ab'] == pytest.approx(0.90, abs=1e-3)

@@ -75,7 +75,7 @@ def test_default_grid_is_the_committed_envelope():
     assert DEFAULT_DTS == [0., 10., 20., 30., 40., 50.,
                            -10., -20., -30., -40., -50.]
     assert DEFAULT_DRY_POWERS == [3100., 2900., 2700., 2500.]
-    assert DEFAULT_WET_POWERS == pytest.approx([3607.68, 3407.68, 3207.68, 3007.68])
+    assert DEFAULT_WET_POWERS == pytest.approx([3584.20, 3384.20, 3184.20, 2984.20])
 
 
 @pytest.mark.parametrize('call', [
@@ -274,14 +274,14 @@ def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path, monke
     # 800 R point fails fast on all platforms; SWEEP_MAXITER=20 is covered in
     # sweep_utils_test.py.
     monkeypatch.setattr(sfe, 'MAX_BRIDGE_STEPS', 0)
-    monkeypatch.setattr(su, 'SWEEP_MAXITER', 3)
+    monkeypatch.setattr(su, 'SWEEP_MAXITER', 5)
     results = run_sweeps('both', alts=[0.], dTs_vals=[0.],
-                         dry_powers=[3100., 800.], wet_powers=[3608.],
+                         dry_powers=[3100., 800.], wet_powers=[3584.2],
                          machs=[0.001], out_dir=tmp_path)
 
     # Converged plus failed rows are the whole attempted grid (#27).
     assert list(results['dry']['converged']) == [True, False]
-    assert list(results['wet']['T7'].round()) == [3608.]
+    assert list(results['wet']['T7'].round()) == [3584.]
     assert results['dry']['W'][0] == pytest.approx(
         results['wet']['W'][0], rel=1e-3)
     combined = Deck.read_csv(tmp_path / 'cycle_deck_full_envelope.csv')

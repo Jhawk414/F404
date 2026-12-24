@@ -41,30 +41,31 @@ REL = 1e-4
 # Converged DESIGN-point baseline, SLS (0 ft, MN 0.001), dry mil.
 # Fn is the balance target, not a result; the rest fall out of the cycle.
 DRY_DESIGN = {
-    'perf.Fg': 11005.01451726,     # lbf
-    'perf.TSFC': 0.62144387,
-    'balance.W': 144.50217961,     # lbm/s
-    'balance.BPR': 0.75287320,
-    'balance.FAR_core': 0.02726330,
-    'hpt.PR': 2.64068934,
-    'lpt.PR': 2.44780953,
+    'perf.Fg': 11005.01445068,     # lbf
+    'perf.TSFC': 0.62441337,
+    'balance.W': 144.50026084,     # lbm/s
+    'balance.BPR': 0.75338730,
+    'balance.FAR_core': 0.02740197,
+    'hpt.PR': 2.64031802,
+    'lpt.PR': 2.44815377,
 }
 # The same engine at SLS max afterburner (OD at Tt7 = MAX_Tt7). Thrust is
 # an output here, not a target.
 MAX_AB = {
-    'perf.Fg': 17705.02439903,     # lbf
-    'perf.TSFC': 1.48094658,
-    'balance.W': 144.41428112,     # lbm/s
-    'balance.BPR': 0.75119816,
-    'balance.FAR_core': 0.02726239,
-    'balance.FAR_ab': 0.03726690,
-    'a8_sched.A8': 331.39681755,   # in**2
-    'afterburner.dPqP': 0.06600499,
+    'perf.Fg': 17705.01893676,     # lbf
+    'perf.TSFC': 1.58725484,
+    'balance.W': 144.39498943,     # lbm/s
+    'balance.BPR': 0.75138081,
+    'balance.FAR_core': 0.02740077,
+    'balance.FAR_ab': 0.04082542,
+    'a8_sched.A8': 331.11800119,   # in**2
+    'afterburner.dPqP': 0.06546305,
 }
 
 # Lighting the afterburner moves the gas generator off dry mil by no more
-# than this. The nozzle schedule's ideal-gas Γ(γ) leaves 0.24% BPR at SLS.
-GAS_GENERATOR_REL = 3e-3
+# than this. The nozzle schedule's ideal-gas Γ(γ) leaves ~0.32% fan Rline
+# shift at SLS max AB (with burned-fraction unburned AB mass flow).
+GAS_GENERATOR_REL = 4e-3
 
 # Mechanical spool speeds the engine is sized at (mp_cycle.py input defaults).
 DSN_LP_NMECH = 10000.  # rpm
@@ -178,11 +179,11 @@ def test_wet_vs_dry_augmentor_and_gas_generator(problem, dry_mil):
     od = mp.od_pt
 
     # About 2.1% cold at the design augmentor inlet (also in DESIGN), about
-    # 6.6% at SLS max AB (#33).
+    # 6.5% at SLS max AB (#33, recalibrated to 3584.20 R in #35).
     cold = _scalar(dry.get_val(f"{od}.afterburner.dPqP"))
     assert cold == pytest.approx(_scalar(dry.get_val(f"{od}.aug_ctrl.dPqP_dry")))
     assert cold == pytest.approx(0.021, abs=5e-4)
-    assert _scalar(wet.get_val(f"{od}.afterburner.dPqP")) == pytest.approx(0.066, abs=5e-4)
+    assert _scalar(wet.get_val(f"{od}.afterburner.dPqP")) == pytest.approx(0.0655, abs=5e-4)
 
     # The nozzle schedule's job (#8, wet half): the F404 holds N1 and T5.6
     # through the AB range, so the fan and core should not see light-off.
