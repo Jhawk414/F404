@@ -146,4 +146,5 @@ Run as throwaway scripts outside the repo (Python 3.12, OpenMDAO 3.45.2,
   published) are reported honestly.
 - **Revisit:** Swap `EfficientCombustor` for upstream `pyc.Combustor` once
   `OpenMDAO/pyCycle#128` is released, if upstream supports burned-fraction
-  composition or `AIR_JETA_TAB_SPEC` is extended past 0.05.
+  composition or `AIR_JETA_TAB_SPEC` is extended past 0.05 (tracked upstream in
+  [`OpenMDAO/pyCycle#133`](https://github.com/OpenMDAO/pyCycle/issues/133)).

@@ -136,14 +136,25 @@ Approach flow Reynolds number tested from $N_{RE} = 5\times 10^5$ to $13\times 1
 
 ---
 
-### 2. Planned Literature Additions
+### 2. Combustion Efficiency
+
+#### Kurzke & Halliwell (2018) - *Propulsion and Power*
+
+- **Citation**: J. Kurzke and I. Halliwell, *Propulsion and Power: An Exploration of Gas Turbine Performance Modeling*, Springer, 2018. DOI: [10.1007/978-3-319-75979-1](https://doi.org/10.1007/978-3-319-75979-1). Book pp. 524–525 and 546–558.
+- **Used by the Model**: Loading-parameter correlation for both main-burner and afterburner combustion efficiency in `CombustionEfficiency` ([`src/f404/engine_model.py`](../../src/f404/engine_model.py), [ADR-0014](../adr/0014-combustion-efficiency.md)):
+  $$\frac{\Omega}{\Omega_{\text{ref}}} = \frac{W}{W_{\text{ref}}} \left(\frac{P_{t,\text{ref}}}{P_t}\right)^{1.8} \exp\!\left(\frac{T_{t,\text{ref}} - T_t}{540\text{ R}}\right), \qquad \eta = 1 - (1 - \eta_{\text{ref}})\left(\frac{\Omega}{\Omega_{\text{ref}}}\right)^B$$
+  Main-burner defaults (`0.995`, `B = 1.6`, range 1.34–1.94) and afterburner exponent (`B = 0.9`, EJ200 fit; TF30 estimates 1.4–2.1) come from this reference; `ab_eff_ref = 0.90` is an assumed value with no public F404 source (EJ200 fit is 0.975).
+
+---
+
+### 3. Planned Literature Additions
 
 The references library is architected to house upcoming aerothermal and component methodology papers:
 
 | Topic Area | Target Literature | Scope / Focus | Intended Model Application |
 | :--- | :--- | :--- | :--- |
 | **Flameholder Aerodynamics** | NASA RM E54C30, E53J14, E57C01 | Fundamental bluff body and gutter drag test cell rakes | Sizing blockage, gutter angle sensitivities |
-| **Augmentor Combustion** | NASA TN D-6839 | TF30 afterburner efficiency, stability, and lean limits | Augmentor combustion efficiency ($\eta_{ab}$) curves |
+| **Augmentor Combustion** | NASA TN D-6839 | TF30 afterburner efficiency, stability, and lean limits | F404-range $\eta_{ab}$ calibration and lean blow-out floor |
 | **Turbofan Flameholder Rig** | ICAS-90-5.3.4 | Volvo Flygmotor RM12 afterburner flameholder rig | RM12/F404 mixed-flow approach Mach & flameholder geometry |
 | **Exhaust Nozzles** | NASA TM-X series | Convergent-divergent nozzle thrust and discharge coefficients | $C_d$ and $C_{fg}$ calibration across nozzle pressure ratios |
 | **Engine Transients** | AGARD CP-324 / NASA TP | Gas turbine transient modeling & volume pack effects | Inter-component volume dynamics and fuel schedules |
