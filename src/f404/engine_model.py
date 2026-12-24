@@ -266,8 +266,6 @@ class _BurnedFractionMix(om.ExplicitComponent):
         self.add_input('eff', val=1.)
         self.add_input('ht_in', val=0., units='Btu/lbm')
         self.add_input('fuel_h', val=0., units='Btu/lbm')
-        # Declared for interface compatibility with OpenMDAO/pyCycle#128.
-        self.add_input('LHV', val=19268., units='Btu/lbm')
 
         self.add_output('FAR_burned', val=0.)
         self.add_output('Wfuel', val=0., units='lbm/s')
@@ -324,12 +322,13 @@ class _BurnedFractionMix(om.ExplicitComponent):
 
 
 class EfficientCombustor(Element):
-    """Combustor with combustion efficiency ``eff`` and PR #128-compatible interface.
+    """Combustor with combustion efficiency ``eff`` for TABULAR thermo.
 
     Uses burned-fraction composition (``eff * Fl_I:FAR``) for equilibrium thermo
     while counting all metered fuel in ``Wfuel`` and ``Wout`` (ADR-0014, #35).
-    ``LHV`` is exposed for interface compatibility with OpenMDAO/pyCycle#128;
-    under ``AIR_JETA_TAB_SPEC`` unburned fuel is carried at ``fuel_h = 0``.
+    ``eff`` matches OpenMDAO/pyCycle#128's input name and meaning. ``LHV`` is
+    omitted until upstream adoption because burned-fraction mixing carries
+    unburned fuel at ``fuel_h = 0`` and does not consume ``LHV``.
     """
 
     def initialize(self):
@@ -354,6 +353,11 @@ class EfficientCombustor(Element):
 
     def setup(self):
         thermo_method = self.options['thermo_method']
+        if thermo_method != 'TABULAR':
+            raise ValueError(
+                f"EfficientCombustor only supports thermo_method='TABULAR', "
+                f"got {thermo_method!r} (_BurnedFractionMix assumes tabular mass ratios)."
+            )
         thermo_data = self.options['thermo_data']
         air_fuel_composition = self.Fl_O_data['Fl_O']
         design = self.options['design']
@@ -371,7 +375,6 @@ class EfficientCombustor(Element):
                 ('FAR', 'Fl_I:FAR'),
                 ('ht_in', 'Fl_I:tot:h'),
                 'eff',
-                'LHV',
             ],
             promotes_outputs=['Wfuel', 'Wout'],
         )

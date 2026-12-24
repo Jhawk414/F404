@@ -338,9 +338,56 @@ def test_burned_fraction_mix_partials_match_complex_step():
     prob['c.eff'] = 0.90
     prob['c.ht_in'] = 250.
     prob['c.fuel_h'] = -100.
-    prob['c.LHV'] = 19268.
     prob.run_model()
     assert_check_partials(prob.check_partials(method='cs', out_stream=None), atol=1e-10, rtol=1e-10)
+
+
+def test_efficient_combustor_rejects_non_tabular_thermo():
+    prob = om.Problem(reports=False)
+    prob.model.add_subsystem('c', EfficientCombustor(
+        design=True, thermo_method='CEA', thermo_data=pyc.species_data.janaf,
+        fuel_type='Jet-A(g)',
+    ))
+    with pytest.raises(ValueError, match="only supports thermo_method='TABULAR'"):
+        prob.setup()
+
+
+def test_efficient_combustor_unit_eff_matches_pyc_combustor():
+    class _Rig(pyc.Cycle):
+        def initialize(self):
+            super().initialize()
+            self.options.declare('comb_cls')
+
+        def setup(self):
+            self.options['thermo_method'] = 'TABULAR'
+            self.options['thermo_data'] = pyc.AIR_JETA_TAB_SPEC
+            self.add_subsystem('fs', pyc.FlowStart())
+            self.add_subsystem('comb', self.options['comb_cls'](fuel_type='FAR'))
+            self.pyc_connect_flow('fs.Fl_O', 'comb.Fl_I')
+            super().setup()
+
+    def solve_with(cls):
+        prob = om.Problem(reports=False)
+        prob.model = _Rig(design=True, comb_cls=cls)
+        prob.setup()
+        prob.set_val('fs.W', 100., units='lbm/s')
+        prob.set_val('fs.P', 100., units='psi')
+        prob.set_val('fs.T', 1000., units='degR')
+        prob.set_val('fs.MN', 0.3)
+        prob.set_val('comb.Fl_I:FAR', 0.025)
+        prob.set_val('comb.dPqP', 0.04)
+        prob.set_val('comb.MN', 0.1)
+        if cls is EfficientCombustor:
+            prob.set_val('comb.eff', 1.0)
+        prob.run_model()
+        return {k: _scalar(prob.get_val(f'comb.{k}')) for k in (
+            'Wfuel', 'Wout', 'Fl_O:tot:T', 'Fl_O:tot:P', 'Fl_O:tot:h',
+        )}
+
+    ref = solve_with(pyc.Combustor)
+    eff1 = solve_with(EfficientCombustor)
+    for k in ref:
+        assert eff1[k] == pytest.approx(ref[k], rel=1e-12, abs=1e-12), k
 
 
 @pytest.mark.slow
