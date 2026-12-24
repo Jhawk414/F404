@@ -19,6 +19,8 @@ _SUMMARY_COLUMNS = ['column', 'kind', 'min', 'max', 'max_abs', 'worst']
 # A solved T4/T7 from a deck without commands stands in for the other deck's
 # command within this many degR.
 _LEGACY_TOL_DEGR = 0.5
+# Columns allowed to be blank (NaN) on converged rows when blank in both decks.
+_NULLABLE_COLUMNS = frozenset({'eta_ab'})
 # Point lists in the report; 'failed in both' is only counted.
 POINT_LISTS = ['only in base', 'only in new', 'converged only in base',
                'converged only in new', 'failed in both']
@@ -221,11 +223,11 @@ def compare_decks(base, new, columns=None):
         nv = np.asarray(n[col], dtype=np.float64)[n_rows]
         # Points whose base is ~0 get their own absolute row, so a column that
         # is 0 at some points (dry ab_dPqP) never hides a change there.
-        # Matching blanks (e.g. dry eta_ab in both decks) are valid; one-sided
-        # blanks or non-finite values are reported, never read as "no change".
+        # Matching blanks are valid only for nullable columns (dry eta_ab);
+        # non-nullable blanks or non-finite values are always reported.
         both_nan = np.isnan(bv) & np.isnan(nv)
         finite = np.isfinite(bv) & np.isfinite(nv)
-        valid = finite | both_nan
+        valid = (finite | both_nan) if col in _NULLABLE_COLUMNS else finite
         near_zero = np.abs(bv) < NEAR_ZERO
         with np.errstate(divide='ignore', invalid='ignore'):
             pct = 100. * (nv - bv) / bv
