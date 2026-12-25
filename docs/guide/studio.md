@@ -5,6 +5,32 @@ studies, carpet plots, and analytic sensitivities on top of the public API
 (`Deck`, `CycleSpec`, `design`, `run_point`, `sweep`). Design decisions are in
 [ADR-0011](https://github.com/Jhawk414/F404/blob/main/docs/adr/0011-f404-studio.md).
 
+## Choosing a solver
+
+Studies, gradients and calibration run on pyCycle by default. Pass
+`solver='rust'` to `DesignStudy`, `ProblemSession`, `calibrate()` or `design()`
+to use the optional Rust solver, which takes well under a second for the
+examples below. `jacobian()` and `sensitivities()` use the solver that sized the
+engine.
+
+```python
+study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='rust', data_dir='benchmarks/.cache')
+```
+
+`solver='rust'` needs the `cycle_solver` wheel (0.3.x) and the exported tables;
+the error message says how to get them. `data_dir` defaults to `F404_DATA_DIR`,
+and `gas_table` picks a different `.gtgas` file. A solver is never swapped
+silently. Compared with pyCycle, the Rust solver:
+
+- runs the F404 cycle only, and has no OpenMDAO paths. Name a deck column or
+  `Ps3` instead; a raw path raises `ValueError` with the supported names.
+- adds an `off_table` column to study decks.
+- converts a fixed list of units and raises `ValueError` for any other.
+
+Both solvers use the same equations and tables, so their agreement is
+verification of the solver, not validation of the F404 model. Design decisions are in
+[ADR-0017](https://github.com/Jhawk414/F404/blob/main/docs/adr/0017-rust-studio-gradients.md).
+
 ## Parametric sizing and design-to-OD studies
 
 ```python
@@ -44,6 +70,17 @@ studio.save_study(study, dk, 'studies/opr_trade')
 - **Built-in derived metrics:** `studio.specific_thrust` (`Fn / W`,
   `lbf/(lbm/s)`) and `studio.thermal_efficiency` (nozzle kinetic-energy rate
   over fuel chemical power, valid at static conditions).
+- **Your own derived metrics** take one positional argument, a read-only mapping
+  of the deck columns plus `Ps3`, on either solver:
+
+  ```python
+  def fuel_per_hour(outputs, *, hours=1.0):   # extra options must be keyword-only
+      return outputs['TSFC'] * outputs['Fn'] * hours
+  ```
+
+  On pyCycle, a function that accepts a second positional argument, even an
+  optional one, is called as `fn(prob, pt)`. On Rust, a function that requires
+  two raises `TypeError` before any solve.
 - **`save_study(study, dk, out_dir)`** writes `study_results.csv` and
   `study.resolved.yml`.
 
@@ -77,16 +114,27 @@ sens = studio.sensitivities(eng, ['hpc_PR', 'mil_Tt4', 'max_Tt7'], ['Fn', 'TSFC'
 jac = studio.jacobian(eng, ['hpc_PR', 'mil_Tt4'], ['Fn', 'TSFC'], points=points)
 ```
 
-`studio.jacobian()` uses OpenMDAO `compute_totals()` for analytic paths
+On pyCycle, `studio.jacobian()` uses OpenMDAO `compute_totals()` for analytic paths
 (summing `DESIGN` and `OD` `FAR_core` targets for `mil_Tt4` at wet OD, handling
 `max_Tt7` at `OD.aug_ctrl.Tt7_cmd`, applying the `OPR` product rule and fixed-PLA
 chain rule) and central finite differences for `PlaSchedule` fields or custom
 derived callables, one-sided at a field's bound (such as the default `HPX = 0`).
-Non-converged OD points return `converged=False` and `NaN`
+On Rust, every named output is differentiated exactly with respect to every
+`DesignInputs` and `PlaSchedule` field, through the `DESIGN` sizing; only derived
+callables use finite differences. Non-converged OD points return `converged=False` and `NaN`
 rows. `studio.sensitivities()` formats the result as a tidy `Deck` with raw
 `dydx` and guarded normalized elasticity (`NaN` when `value_x == 0` or
 `value_y == 0`). A finite-difference entry can be `NaN` at a converged point if
 the perturbed solve fails there; try another `fd_step`.
+
+**Derivatives on a table grid line.** The component maps and the gas table are
+piecewise linear, so a derivative jumps where a point sits on a grid line. SLS mil
+sits on six map lines, and 2900 R is a gas-table line. Rust returns the
+derivative for the table cells the solver used and emits
+`studio.TableKnotWarning` once per axis. Which side it reports is unspecified,
+and pyCycle can report the other one. Move the point slightly (3099 R instead of
+3100 R) if you need a unique value. The check covers off-design map coordinates and commanded
+`Tt4`/`Tt7`; it does not cover other temperatures inside the engine.
 
 ## Gradient-assisted calibration (`#48`)
 
@@ -109,9 +157,9 @@ studio.save_calibration(res, 'studies/f404_cal')
   held targets documented (for example, `sls_max_ab_fn` in
   `docs/calibration/f404_targets.yml` pending `#8`/`#25` rating reconciliation).
 - **Units & paths:** Target `output` accepts deck column names (e.g. `Fn`,
-  `OPR`, `LP_Nmech`) or point-relative OpenMDAO paths (e.g. `hpc.Fl_O:stat:P`).
-  When `units` is specified on a path output, both values and analytic Jacobian
-  rows convert via OpenMDAO `convert_units`.
+  `OPR`, `LP_Nmech`), `Ps3` (HPC exit static pressure, psi), or, on pyCycle,
+  point-relative OpenMDAO paths (e.g. `hpc.Fl_O:stat:P`). When `units` is
+  specified, both values and analytic Jacobian rows are converted.
 - **Bounds & regularization:** Box bounds come from Pydantic field constraints
   intersected with optional `ParameterSpec` overrides. `regularization` adds
   a dimensionless L2 penalty toward `prior` (defaulting to the initial value)
@@ -122,7 +170,11 @@ studio.save_calibration(res, 'studies/f404_cal')
 - **Outputs:** `save_calibration()` writes `calibrated_design.yml`,
   `residuals.csv`, `history.csv`, and `summary.yml`.
 - **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
-  central finite differences instead of analytic `compute_totals()`.
+  central finite differences instead of analytic totals.
+- **Solver:** Pass `solver='rust'` to run the same fit on the Rust solver.
+  `f404_targets.yml` converges on neither solver, because A8 is fixed and the
+  1500 R idle point is close to the lowest power either can solve. The two stop
+  at different parameters for that file.
 
 ## Other cycle topologies
 

@@ -1,6 +1,6 @@
 # ADR-0017: Gradients, studio, and calibration on the Rust backend
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#8](https://github.com/Jhawk414/F404/issues/8), [#25](https://github.com/Jhawk414/F404/issues/25).
@@ -193,6 +193,6 @@ pyCycle lands on one side and Rust close to the other. At `Tt4 = 3099 R`, Rust m
 
 ## Action Items
 
-1. [ ] Review and accept this ADR (Wave 3a).
-2. [ ] Wave 3b: `cycle_solver` 0.3.0, traced inputs and stall margins, the backend method, studio and calibration on Rust, `Ps3`, portable `derived` functions, and the verification above. Also remove the `engine is None` branches in `sweep()` and `run_point()`.
+1. [x] Review and accept this ADR (Wave 3a).
+2. [x] Wave 3b: `cycle_solver` 0.3.0, traced inputs and stall margins, the backend method, studio and calibration on Rust, `Ps3`, portable `derived` functions, and the verification above. Also remove the `engine is None` branches in `sweep()` and `run_point()`.
 3. [ ] Wave 4: remove the remaining OpenMDAO imports from shared code.
