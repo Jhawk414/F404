@@ -8,6 +8,15 @@ on:
       - 'solver/**'
       - 'benchmarks/**'
       - 'MANIFEST.in'
+      - 'src/f404/backend.py'
+      - 'src/f404/config.py'
+      - 'src/f404/engine_model.py'
+      - 'src/f404/mp_cycle.py'
+      - 'src/f404/problems.py'
+      - 'src/f404/verify.py'
+      - 'src/f404/sweep_full_envelope.py'
+      - 'src/f404/sweep_utils.py'
+      - 'src/f404/compare_decks.py'
       - '.github/workflows/solver_ci.yml'
   pull_request:
     branches: [ main ]
@@ -15,6 +24,15 @@ on:
       - 'solver/**'
       - 'benchmarks/**'
       - 'MANIFEST.in'
+      - 'src/f404/backend.py'
+      - 'src/f404/config.py'
+      - 'src/f404/engine_model.py'
+      - 'src/f404/mp_cycle.py'
+      - 'src/f404/problems.py'
+      - 'src/f404/verify.py'
+      - 'src/f404/sweep_full_envelope.py'
+      - 'src/f404/sweep_utils.py'
+      - 'src/f404/compare_decks.py'
       - '.github/workflows/solver_ci.yml'
   workflow_dispatch:
 
@@ -75,6 +93,13 @@ jobs:
       - name: Build release abi3-py39 wheel
         run: maturin build --release --manifest-path solver/crates/cycle-py/Cargo.toml --out wheelhouse
 
+      - name: Upload built wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cycle-solver-wheel-${{ matrix.OS }}-py${{ matrix.PY }}
+          path: wheelhouse/*.whl
+          retention-days: 30
+
       - name: Clean-install wheel and run Python tests (no Rust)
         shell: bash
         run: |
@@ -88,13 +113,15 @@ jobs:
           env PATH="$PWD/$VENV_BIN:/usr/bin:/bin:/c/Windows/System32" \
             "$VENV_BIN/pytest" -c solver/pyproject.toml solver/tests -v
 
-      - name: Verify coarse pyCycle parity benchmark (Linux py3.12)
+      - name: Verify pyCycle parity benchmarks (Linux py3.12)
         if: matrix.OS == 'ubuntu-latest' && matrix.PY == '3.12'
         shell: bash
         run: |
-          .clean-venv/bin/python -m pip install "om-pycycle==4.4.1" "openmdao==3.45.2"
+          .clean-venv/bin/python -m pip install "om-pycycle==4.4.1" "openmdao==3.45.2" -e .
           .clean-venv/bin/python benchmarks/export_pycycle_data.py
           .clean-venv/bin/python benchmarks/simple_turbojet/benchmark.py --coarse
+          .clean-venv/bin/pytest tests/backend_test.py -v
+          .clean-venv/bin/python benchmarks/f404/benchmark.py --ci
 
   packaging-check:
     timeout-minutes: 5

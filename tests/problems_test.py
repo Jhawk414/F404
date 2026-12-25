@@ -481,7 +481,7 @@ def test_scale_w_bounds_scales_proportionally_and_fails_fast_on_degenerate_range
     with pytest.raises(ValueError, match='invalid scaled W bounds'):
         _scale_w_bounds(OD_BALANCE_BOUNDS, 1e-320)
 
-    eng = Engine(prob=None, inputs=DesignInputs(), anchor=None,
+    eng = Engine(_prob=None, inputs=DesignInputs(), anchor=None,
                  schedules=PlaSchedule())
     with pytest.raises(TypeError):
         eng.od_bounds['W'] = (1.0, 2.0)

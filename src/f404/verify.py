@@ -15,19 +15,17 @@ from f404.sweep_utils import DECK_COLUMNS, _scalar
 QUANTITIES = ('Fn', 'TSFC', 'BPR', 'W', 'A8', 'T4', 'T7')
 
 
-def _read(prob, pt):
-    return {q: _scalar(prob.get_val(f'{pt}.{DECK_COLUMNS[q][0]}',
-                                    units=DECK_COLUMNS[q][1]))
-            for q in QUANTITIES}
-
-
-def measure():
+def measure(*, solver='pycycle', data_dir=None, gas_table=None):
     """Solve the engine and return ``{point: {quantity: value}}``."""
-    mil = {}
-    prob = _solve(DesignInputs(), verbose=False, schedules=PlaSchedule(),
-                  on_mil=lambda p, od: mil.update(_read(p, od))).prob
-    return {'DESIGN': _read(prob, 'DESIGN'), 'SLS dry mil': mil,
-            'SLS max AB': _read(prob, prob.model.od_pt)}
+    engine = _solve(
+        DesignInputs(), verbose=False, schedules=PlaSchedule(),
+        solver=solver, data_dir=data_dir, gas_table=gas_table,
+    )
+    return {
+        'DESIGN': engine.backend.design_values(engine, QUANTITIES),
+        'SLS dry mil': engine.backend.mil_values(engine, QUANTITIES),
+        'SLS max AB': engine.backend.anchor_values(engine, QUANTITIES),
+    }
 
 
 def load_reference():

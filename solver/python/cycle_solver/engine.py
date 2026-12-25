@@ -382,6 +382,14 @@ class Engine:
         block: int = 0,
         return_values: bool = True,
     ):
+        """Solve a batch of operating points.
+
+        When ``chain=True``, points are solved in fixed-size blocks where each
+        converged point warm-starts the next point in the same block. If
+        ``block=0``, the core chooses a deterministic block size independent of
+        ``threads`` (``min(64, max(n, 1))``) so results do not depend on thread
+        count. Pass a positive ``block=k`` to override the chain length.
+        """
         n, inp_arr = self._pack_inputs(inp)
         x_arr = np.empty((n, len(self.unk)), dtype=float)
         x_arr[:] = self.x0 if x0 is None else x0

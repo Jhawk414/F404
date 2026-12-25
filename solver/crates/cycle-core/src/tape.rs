@@ -584,14 +584,17 @@ impl Program {
                 .iter()
                 .copied()
                 .chain(self.outputs.iter().copied())
-                .chain(check_inputs),
+                .chain(check_inputs.iter().copied()),
         );
         self.unused_inputs = self
             .inputs
             .iter()
             .copied()
             .filter(|&inp| {
-                if self.outputs.contains(&inp) || self.residuals.contains(&inp) {
+                if self.outputs.contains(&inp)
+                    || self.residuals.contains(&inp)
+                    || check_inputs.contains(&inp)
+                {
                     return false;
                 }
                 !self.ops.iter().enumerate().any(|(i, o)| {

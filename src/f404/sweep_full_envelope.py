@@ -82,31 +82,42 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     Parameters
     ----------
     engine : Engine
-        From ``design()``. Restored to its anchor state first, so earlier
-        calls don't steer the result. Afterwards ``engine.prob`` is solved at
-        the last point only if that point converged.
+        From ``design()``. Always uses the backend and tables stored on ``engine``.
     mode : str, optional
         One of ``engine.cycle.modes`` when sweeping ``throttle`` (may be
         omitted for single-mode cycles); must be None when sweeping ``pla``.
     mach, alt, dts, throttle, pla : list of float, float, or range string
         The axes, validated as for the CLI and YAML (``config.axis``):
-        Mach ascending, alt ascending, dts hot then cold, throttle/pla descending.
-        ``throttle`` and ``pla`` are mutually exclusive. ``throttle`` defaults
-        to ``engine.cycle.default_throttle(engine.inputs, mode)``. ``pla`` is
-        GE engine-level PLA in deg (ADR-0006) on cycles with ``supports_pla``.
+        Mach ascending, alt ascending, dts non-negative ascending then negative
+        descending, throttle/pla descending.
     out_dir : path-like, optional
-        Write ``cycle_deck_<mode>.csv`` (or ``cycle_deck_pla.csv`` for PLA)
-        here; nothing is written if None.
+        Write ``cycle_deck_<mode>.csv`` (or ``cycle_deck_pla.csv`` for PLA) here.
     verbose : bool
-        Print a line per point.
+        Print progress lines.
+    diagnostics : bool
+        Include solver diagnostic columns (``newton_iters``, ``final_residual``,
+        ``bound_clipped``, ``bridge_failed``).
 
     Returns
     -------
     Deck
-        One row per point, failed ones included:
-        ``engine.cycle.input_columns(mode)``, then ``engine.cycle.od_columns``
-        (blank where the point failed), then ``failure``.
+        One row per point, failed ones included.
     """
+    if engine is None:
+        from f404.backend import PyCycleBackend
+        return PyCycleBackend().sweep(
+            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
+            pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
+        )
+    return engine.backend.sweep(
+        engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
+        pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
+    )
+
+
+def _sweep_pycycle(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
+                   throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
+    """Internal pyCycle ``sweep()`` implementation."""
     if pla is not None:
         if throttle is not None:
             raise ValueError("throttle and pla are mutually exclusive")
@@ -193,11 +204,16 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
-    deck = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
-                 throttle=None if throttle is None else [throttle],
-                 pla=None if pla is None else [pla], verbose=verbose,
-                 diagnostics=diagnostics)
-    return deck[0]
+    if engine is None:
+        from f404.backend import PyCycleBackend
+        return PyCycleBackend().run_point(
+            engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
+            pla=pla, verbose=verbose, diagnostics=diagnostics,
+        )
+    return engine.backend.run_point(
+        engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
+        pla=pla, verbose=verbose, diagnostics=diagnostics,
+    )
 
 
 def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,

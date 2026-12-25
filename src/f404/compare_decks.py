@@ -176,7 +176,7 @@ def compare_decks(base, new, columns=None):
 
     if columns is not None:
         columns = list(columns)
-        inputs = [c for c in columns if c in key + ['mode', 'converged', 'failure']]
+        inputs = [c for c in columns if c in key + ['mode', 'converged', 'failure', 'off_table']]
         if inputs:
             raise ValueError(f"{inputs} are matched on or summarized, not compared; "
                              f"pass output columns")
@@ -214,7 +214,7 @@ def compare_decks(base, new, columns=None):
         if columns is not None:
             if col not in columns:
                 continue
-        elif (col not in n or col in key or col in ('converged', 'failure', 'PLA')
+        elif (col not in n or col in key or col in ('converged', 'failure', 'off_table', 'PLA')
               or not b.is_numeric(col)):
             continue
         if not both_keys:

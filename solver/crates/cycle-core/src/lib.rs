@@ -217,4 +217,45 @@ mod tests {
         let err = w.solve_point(&[], &mut [f64::NAN], true).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadInput);
     }
+
+    #[test]
+    fn rejects_non_monotonic_enthalpy_at_far_extrap_limit() {
+        let mut tb = synthetic_gas_table();
+        let (np, nt, n_props) = (tb.p.len(), tb.t.len(), tb.n_props);
+        let h_off = tb.prop_idx.h;
+        // Make h(T) strictly increasing on both FAR=0 and FAR=0.05 grid slices,
+        // but flatter on FAR=0.05 so linear extrapolation to FAR=0.068 reverses slope.
+        let base_f0 = 0;
+        let base_f1 = np * nt * n_props;
+        // At P[0], T[0]=200 and T[1]=600:
+        tb.values[base_f0 + 0 * n_props + h_off] = 100.0;
+        tb.values[base_f0 + 1 * n_props + h_off] = 200.0; // slope = +100
+        tb.values[base_f1 + 0 * n_props + h_off] = 500.0;
+        tb.values[base_f1 + 1 * n_props + h_off] = 501.0; // slope = +1 -> at w=1.36: 100 - 36 < 100
+        tb.header.far_extrap_limit = 0.068;
+        let bytes = tb.to_bytes().unwrap();
+        let err = GasTable::from_bytes(&bytes, "extrap_bad_h.gtgas").unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadInput);
+        assert!(
+            err.reason.contains("far_extrap_limit"),
+            "unexpected reason: {}",
+            err.reason
+        );
+    }
+
+    #[test]
+    fn input_used_only_by_check_is_not_unused() {
+        let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
+        let x = pg.add_var(1.0, "x").unwrap();
+        let c = pg.add_var(1.0, "c").unwrap();
+        let r = pg.add_var(0.0, "r").unwrap();
+        let checked = pg.add_var(0.5, "checked_input").unwrap();
+        pg.add_input(checked).unwrap();
+        pg.add_check(checked, 0.0, 1.0, "checked_input out of bounds", "chk")
+            .unwrap();
+        pg.add_unknown(x, 0.0, 5.0, 0.0).unwrap();
+        pg.add_op(Kind::Sub, 0, &[x, c], &[r], "eq").unwrap();
+        pg.add_residual(r).unwrap();
+        pg.finish().expect("input used only by Check should be accepted");
+    }
 }

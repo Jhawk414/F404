@@ -1,6 +1,6 @@
 # ADR-0016: Solver backend contract for F404
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#106](https://github.com/Jhawk414/F404/issues/106).

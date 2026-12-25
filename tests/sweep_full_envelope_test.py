@@ -108,7 +108,7 @@ def test_pla_argument_conflicts_fail_fast(call, match):
     (PlaSchedule(min_ab_Tt7=3700.0), 'min_ab_Tt7'),
 ])
 def test_pla_sweep_validates_schedule_temperatures_before_solving(schedules, match):
-    stub = Engine(prob=None, inputs=DesignInputs(), anchor=None,
+    stub = Engine(_prob=None, inputs=DesignInputs(), anchor=None,
                   schedules=schedules)
     with pytest.raises(ValueError, match=match):
         sweep(stub, pla=[87.0])
@@ -127,7 +127,7 @@ def _stub_sweep_runner(monkeypatch, handler):
     """Build a minimal stub Engine and intercept SweepRunner.run_sweep."""
     prob = SimpleNamespace(model=SimpleNamespace(od_pt='OD'),
                            set_solver_print=lambda **kw: None)
-    stub_engine = Engine(prob=prob, inputs=DesignInputs(mil_Tt4=3000.),
+    stub_engine = Engine(_prob=prob, inputs=DesignInputs(mil_Tt4=3000.),
                          anchor=None, schedules=PlaSchedule())
     monkeypatch.setattr(Engine, 'restore_anchor', lambda self: None)
 
@@ -162,7 +162,7 @@ def test_sweep_forwards_engine_od_bounds_to_sweep_runner(monkeypatch):
     prob = SimpleNamespace(model=SimpleNamespace(od_pt='OD'),
                            set_solver_print=lambda **kw: None)
     stub_engine = Engine(
-        prob=prob, inputs=DesignInputs(), anchor=None,
+        _prob=prob, inputs=DesignInputs(), anchor=None,
         schedules=PlaSchedule(), od_bounds=custom_bounds,
         od_unchecked_lower=custom_unchecked,
     )

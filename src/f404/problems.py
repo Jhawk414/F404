@@ -134,10 +134,22 @@ class InfeasibleDesignError(ValueError):
 class DesignConvergenceError(om.AnalysisError):
     """DESIGN Newton failed to converge without saturating any balance bound.
 
-    An ``openmdao.api.AnalysisError`` subclass, so existing ``AnalysisError``
-    handlers catch it and the CLI exits 1. Callers can retry with a closer
-    warm start or continuation rather than treating the design as infeasible.
+    Keeps ``openmdao.api.AnalysisError`` as its base through Wave 3 while
+    OpenMDAO is required; flips to ``RuntimeError`` in Wave 4 (ADR-0016).
     """
+
+
+class OffTableError(InfeasibleDesignError):
+    """Strict-mode lookup fell outside a gas table or component map bound.
+
+    A subclass of ``InfeasibleDesignError`` (and ``ValueError``) rather than
+    ``DesignConvergenceError`` because retrying with a closer guess cannot fix
+    an out-of-table lookup.
+    """
+
+
+class AnchorConvergenceError(DesignConvergenceError):
+    """SLS dry-mil or max-AB anchor solve failed after a converged ``DESIGN``."""
 
 
 class MaxTt7TooLowError(InfeasibleDesignError):
@@ -450,22 +462,22 @@ class F404CycleSpec:
 F404_CYCLE = F404CycleSpec()
 
 
+def _default_pycycle_backend():
+    from f404.backend import PyCycleBackend
+    return PyCycleBackend()
+
+
 @dataclass(frozen=True, eq=False)
 class Engine:
-    """A sized engine, as ``design()`` returns it.
-
-    ``prob`` is the solved Problem; its OD point is ``prob.model.od_pt``.
-    ``anchor`` is the OD output vector at SLS max AB. ``run_point()`` and
-    ``sweep()`` restore it before every call, so earlier calls don't steer
-    them.
+    """A sized cycle engine, returned by ``design()`` and passed to ``sweep()``.
 
     Treat an Engine as immutable: change the design through ``design()``.
     Setting a design value on ``prob`` would leave ``inputs`` and ``anchor``
     stale.
     """
-    prob: om.Problem
+    _prob: Optional[om.Problem]
     inputs: object
-    anchor: np.ndarray
+    anchor: object
     schedules: object
     od_bounds: Mapping[str, tuple[Optional[float], Optional[float]]] = field(
         default_factory=lambda: MappingProxyType(dict(OD_BALANCE_BOUNDS)),
@@ -476,6 +488,13 @@ class Engine:
         repr=False,
     )
     cycle: CycleSpec = field(default_factory=lambda: F404_CYCLE, repr=False)
+    backend: object = field(default_factory=_default_pycycle_backend, repr=False)
+    mil_snapshot: Optional[Mapping[str, float]] = field(default=None, repr=False)
+
+    @property
+    def prob(self) -> om.Problem:
+        """Underlying OpenMDAO ``Problem`` (pyCycle backend only)."""
+        return self.backend.get_prob(self)
 
     def restore_anchor(self):
         """Put the OD point back to SLS max AB, where ``design()`` left it.
@@ -484,7 +503,7 @@ class Engine:
         ``run_point()`` or ``sweep()``, OD Newton's ``maxiter`` stays at
         ``SWEEP_MAXITER`` (20).
         """
-        _od_outputs(self.prob)[:] = self.anchor
+        return self.backend.restore_anchor(self)
 
     def home(self, mode):
         """The anchor's flight condition, as a sweep point at ``mode``'s top
@@ -542,7 +561,7 @@ def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=Non
 
 
 def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
-                              *, verbose=False, on_mil=None):
+                              *, verbose=False):
     """Run DESIGN, check feasibility, prepare the OD anchor, and wrap in ``Engine``."""
     prob.set_solver_print(level=-1)
     if verbose:
@@ -593,20 +612,27 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
-    if on_mil is not None:
-        on_mil(prob, od)
+    mil_snapshot = None
+    if isinstance(cycle, F404CycleSpec):
+        mil_snapshot = MappingProxyType({
+            col: _scalar(prob.get_val(f'{od}.{spec[0]}', units=spec[1]))
+            if isinstance(spec, tuple) else _scalar(spec(prob, od))
+            for col, spec in cycle.od_columns.items()
+        })
 
     cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, od)
     return Engine(
-        prob, inputs, _od_outputs(prob).copy(),
-        schedules, MappingProxyType(dict(od_bounds)), cycle.od_unchecked_lower,
-        cycle,
+        _prob=prob, inputs=inputs, anchor=_od_outputs(prob).copy(),
+        schedules=schedules, od_bounds=MappingProxyType(dict(od_bounds)),
+        od_unchecked_lower=cycle.od_unchecked_lower, cycle=cycle,
+        mil_snapshot=mil_snapshot,
     )
 
 
-def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
+def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
+           solver='pycycle', data_dir=None, gas_table=None):
     """Size the engine and solve OD at its anchor condition.
 
     Parameters
@@ -622,6 +648,14 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
         Cycle topology specification (defaults to ``F404_CYCLE``).
     verbose : bool
         Print Newton iterations and the DESIGN/OD result tables.
+    solver : {'pycycle', 'rust'}, optional
+        Solver backend (default ``'pycycle'``; ADR-0016).
+    data_dir : path-like, optional
+        Directory holding ``air_jeta_full.gtgas``, ``atm_us1976.json``, and
+        ``f404_maps.json`` when ``solver='rust'`` (defaults to ``F404_DATA_DIR``).
+    gas_table : path-like, optional
+        Optional ``.gtgas`` override when ``solver='rust'`` (defaults to
+        ``F404_GAS_TABLE``).
 
     Returns
     -------
@@ -636,24 +670,42 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False):
         DESIGN saturated a balance bound, or a post-DESIGN anchor check failed
         (for F404, ``MaxTt7TooLowError`` when ``inputs.max_Tt7`` is at or below
         the SLS-mil augmentor inlet temperature).
+    OffTableError
+        Strict-mode lookup fell outside a gas table or component map bound.
     DesignConvergenceError
         DESIGN did not converge without saturating any balance bound (a
-        subclass of ``openmdao.api.AnalysisError``).
+        subclass of ``openmdao.api.AnalysisError`` through Wave 3).
+    AnchorConvergenceError
+        SLS dry-mil or max-AB anchor failed after a converged DESIGN.
     openmdao.api.AnalysisError
-        OD did not converge after a feasible DESIGN solve.
+        OD did not converge after a feasible DESIGN solve on pyCycle.
     """
+    from f404.backend import get_backend
+
+    backend = get_backend(solver, data_dir=data_dir, gas_table=gas_table)
     validated_inputs, validated_schedules = _validate_cycle_args(cycle, inputs, schedules)
-    return _solve(validated_inputs, verbose, validated_schedules, cycle=cycle)
+    return backend.design(
+        validated_inputs, schedules=validated_schedules, cycle=cycle, verbose=verbose,
+    )
 
 
-def _solve(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE):
-    """``design()``, plus ``on_mil(prob, od_pt)`` called once DESIGN and the
-    initial OD point have converged, before ``cycle.prepare_anchor()`` runs
-    (used by ``f404 verify``)."""
+def _solve_pycycle(inputs, verbose, schedules, *, cycle=F404_CYCLE):
+    """Internal pyCycle ``design()`` implementation (used by ``PyCycleBackend``)."""
     design_bounds = cycle.design_bounds(inputs)
     od_bounds = cycle.od_bounds(inputs)
     prob, od = _build_problem(cycle, inputs, design_bounds, od_bounds)
     return _solve_configured_problem(
         prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
-        verbose=verbose, on_mil=on_mil,
+        verbose=verbose,
+    )
+
+
+def _solve(inputs, verbose, schedules, *, cycle=F404_CYCLE,
+           solver='pycycle', data_dir=None, gas_table=None):
+    """Internal ``design()`` wrapper dispatching through ``get_backend()``."""
+    from f404.backend import get_backend
+
+    backend = get_backend(solver, data_dir=data_dir, gas_table=gas_table)
+    return backend.design(
+        inputs, schedules=schedules, cycle=cycle, verbose=verbose,
     )

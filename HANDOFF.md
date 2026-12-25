@@ -1,4 +1,4 @@
-# F404 handoff — 23 Dec 2026
+# F404 handoff — 25 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- HANDOFF.md` and `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -78,8 +78,40 @@ Architecture records:
   pyCycle/OpenMDAO as default with a pure-Rust core (`cycle-core`) and PyO3
   Python tracing API (`cycle-py`, `abi3-py39`). Wave 1b adds `solver/`,
   `benchmarks/simple_turbojet/`, and cross-platform CI (`solver_ci.yml`).
+- [ADR-0016](docs/adr/0016-solver-backend-contract.md): `Accepted` solver
+  backend contract (`SolverBackend` protocol, `PyCycleBackend`, `RustBackend`,
+  lazy `cycle_solver` import, explicit missing-wheel/version/table errors,
+  and `v0.11.0` parity gates).
 
 ## Latest work
+
+- **Wave 2a & 2b** ([ADR-0016](docs/adr/0016-solver-backend-contract.md)):
+  Added the selectable `solver="rust"` F404 backend while keeping `pycycle` as
+  default and `uv sync` pure Python.
+  - `solver/` bumped to `0.2.0`: added the `far_extrap_limit` monotonicity
+    check in `cycle-core/src/data.rs`, generic cycle components in
+    `cycle_solver.components`, `Kind::Check` handling in `unused_inputs`, and
+    `alpha_slice` preservation on `ComponentMap`.
+  - Added `benchmarks/n3_turbofan/` (4 coupled points, `air_jeta_full.gtgas`
+    vs. `om-pycycle==4.4.1`): Rust `1.26 ms` vs. pyCycle `6,946.6 ms` (5,527x),
+    worst value rel diff `2.10e-08`, 9×6 totals `1.95e-07`.
+  - Added `src/f404/backend.py` (`SolverBackend`, `PyCycleBackend`,
+    `RustBackend`) wired into `problems.py`, `sweep_full_envelope.py`,
+    `compare_decks.py`, and `verify.py`.
+  - F404 parity ([`benchmarks/f404/parity_summary.md`](benchmarks/f404/parity_summary.md)):
+    `v0.11.0` decks (1,584 rows) match at `1.51e-05` dry / `2.08e-05` wet
+    (`4.13e-05` / `5.45e-05` stall margins) in `128.7–138.5 ms` dry and
+    `175.9–192.5 ms` wet, `only_pyc=0`; 100-case `DesignInputs` grid
+    (`atol=1e-7`, seed `20261225`) `only_pyc=0`, `only_rust=1`, worst
+    `1.04e-07`; 192-point 6-design OD grid (`atol=1e-7`) `only_pyc=0`,
+    `only_rust=22`, worst `6.31e-08`; dry/wet totals (`HPX=150 hp`) match
+    within `8.09e-08` OM / `6.82e-08` FD; 6/6 source-patched equation breakage
+    checks caught. Pure-Python `pytest tests -m "not slow"` (411 passed,
+    2 skipped) and `f404 verify` (21/21 PASS, `0.0e+00`) are unchanged.
+  - CI (`solver_ci.yml`) now uploads built wheels as artifacts and runs the
+    parity job. Next (Wave 3): gradients, `f404.studio`, and the least-squares
+    fitter on `RustBackend`, plus deferred nits (`engine is None` cleanup in
+    `sweep()`/`run_point()` and a `cycle-core` pinned-bound error code).
 
 - **Wave 1b** ([ADR-0015](docs/adr/0015-rust-cycle-solver.md)): Added the
   generic, F404-free Rust workspace under `solver/` (`cycle-core` with
