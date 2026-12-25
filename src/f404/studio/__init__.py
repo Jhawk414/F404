@@ -14,7 +14,7 @@ from f404.studio.calibration import (
     save_calibration,
 )
 from f404.studio.plot import carpet_plot, plot
-from f404.studio.sensitivities import JacobianResult, jacobian, sensitivities
+from f404.studio.sensitivities import JacobianResult, TableKnotWarning, jacobian, sensitivities
 from f404.studio.session import ProblemSession
 from f404.studio.study import (
     DesignStudy,
@@ -32,6 +32,7 @@ __all__ = [
     'ParameterSpec',
     'ProblemSession',
     'SVDReport',
+    'TableKnotWarning',
     'TargetCondition',
     'calibrate',
     'carpet_plot',

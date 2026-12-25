@@ -2,17 +2,43 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import math
+import warnings
 
 import numpy as np
 from openmdao.utils.units import convert_units, valid_units
 
+from f404.backend import PointResult, _check_field_names
 from f404.deck import Deck
 from f404.engine_model import _scalar
 from f404.problems import F404CycleSpec, _zero_col
-from f404.studio.session import ProblemSession, _od_point_label
+from f404.studio.session import (
+    ProblemSession,
+    _bind_derived,
+    _check_derived,
+    _od_point_label,
+)
 from f404.sweep_full_envelope import run_point
+from f404.sweep_utils import F404_STUDIO_COLUMNS
 
 _STRICT_BOUND_MARGIN = 1e-6
+
+
+class TableKnotWarning(UserWarning):
+    """A Rust derivative was taken on a table grid line, where the slope jumps.
+
+    The result is exact for the table cells the solver used, but the two sides of
+    the line give different derivatives and which side applies is unspecified.
+    """
+
+
+def _warn_table_knots(knots):
+    """Warn once per table axis; ``knots`` maps axis -> ``(grid value, point label)``."""
+    for name, (value, label) in knots.items():
+        warnings.warn(
+            f"derivatives at point {label!r} are one-sided: {name} is on the grid line {value:g}, "
+            f"where the table slope changes",
+            TableKnotWarning, stacklevel=3,
+        )
 
 
 @dataclass(frozen=True)
@@ -86,6 +112,8 @@ def _resolve_output_spec(cycle, point_name, out_name, custom_outputs, target_uni
             )
         return ('callable', custom_outputs[out_name])
     cols = cycle.design_columns if point_name == 'DESIGN' else cycle.od_columns
+    if isinstance(cycle, F404CycleSpec):
+        cols = {**F404_STUDIO_COLUMNS, **cols}
     if out_name in cols:
         spec = cols[out_name]
         if callable(spec):
@@ -198,8 +226,9 @@ def _analytic_wrt_paths(cycle, point_spec, od_pt, in_name, inputs, schedules):
     return None  # schedule field or unknown; caller uses central FD
 
 
-def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step, *,
-               solve_counts=None, base_raw_overrides=None, param_bounds=None, y0=None):
+def _fd_column(session, base_engine, in_name, output_items, point_spec, fd_step, *,
+               custom_outputs=None, solve_counts=None, base_raw_overrides=None,
+               param_bounds=None, y0=None):
     """Finite-difference column for one input at one point, reusing ``session``.
 
     Uses central differences in the interior and falls back to one-sided
@@ -233,20 +262,10 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
         if solve_counts is not None:
             solve_counts['design'] += 1
         eng = session.solve_engine(upd_in, upd_sch, raw_overrides=raw)
-        if point_spec == 'DESIGN':
-            pt_name = 'DESIGN'
-        else:
-            rp_kw = {k: v for k, v in point_spec.items() if k != 'name'}
-            if solve_counts is not None:
-                solve_counts['od'] += 1
-            row = run_point(eng, **rp_kw)
-            if not row.get('converged'):
-                return None
-            pt_name = eng.prob.model.od_pt
-        return np.array(
-            [_read_output(eng.prob, pt_name, kind, spec) for kind, spec in output_specs],
-            dtype=np.float64,
-        )
+        if point_spec != 'DESIGN' and solve_counts is not None:
+            solve_counts['od'] += 1
+        res = eng.backend.evaluate_point(eng, point_spec, output_items, derived=custom_outputs)
+        return res.y if res.converged else None
 
     lo, hi = param_bounds if param_bounds is not None else (-math.inf, math.inf)
     can_plus = x0 + h <= hi
@@ -255,101 +274,50 @@ def _fd_column(session, base_engine, in_name, output_specs, point_spec, fd_step,
         y_plus = _eval_at(x0 + h)
         y_minus = _eval_at(x0 - h)
         if y_plus is None or y_minus is None:
-            return np.full(len(output_specs), np.nan, dtype=np.float64)
+            return np.full(len(output_items), np.nan, dtype=np.float64)
         return (y_plus - y_minus) / (2.0 * h)
     if can_plus:
         y_base = _eval_at(x0) if y0 is None else np.asarray(y0, dtype=np.float64)
         y_plus = _eval_at(x0 + h)
         if y_base is None or y_plus is None:
-            return np.full(len(output_specs), np.nan, dtype=np.float64)
+            return np.full(len(output_items), np.nan, dtype=np.float64)
         return (y_plus - y_base) / h
     if can_minus:
         y_base = _eval_at(x0) if y0 is None else np.asarray(y0, dtype=np.float64)
         y_minus = _eval_at(x0 - h)
         if y_base is None or y_minus is None:
-            return np.full(len(output_specs), np.nan, dtype=np.float64)
+            return np.full(len(output_items), np.nan, dtype=np.float64)
         return (y_base - y_minus) / h
-    return np.full(len(output_specs), np.nan, dtype=np.float64)
+    return np.full(len(output_items), np.nan, dtype=np.float64)
 
 
-def _evaluate_point(engine, inputs, output_items, pt_spec, *,
-                    custom_outputs=None, fd_step=1e-4, fd_session=None,
-                    compute_jacobian=True, gradient='analytic',
-                    units_cache=None, solve_counts=None,
-                    base_raw_overrides=None, param_bounds=None):
-    """Evaluate outputs (and optionally total derivatives) at one DESIGN or OD point.
-
-    Parameters
-    ----------
-    output_items : sequence of ``(out_name, target_units)``
-        Outputs to evaluate at ``pt_spec``.
-    gradient : ``'analytic'`` or ``'fd'``
-        Derivative mode when ``compute_jacobian=True``.
-
-    Returns
-    -------
-    tuple
-        ``(y_pt, J_pt, ok, failure_msg, fd_session)`` where ``J_pt`` is
-        ``None`` when ``compute_jacobian=False``.
-    """
-    if gradient not in ('analytic', 'fd'):
-        raise ValueError(f"gradient must be 'analytic' or 'fd', got {gradient!r}")
+def _evaluate_pycycle_point(engine, pt_spec, output_items, inputs, derived) -> PointResult:
+    """``PyCycleBackend.evaluate_point()``: ``run_point()`` plus ``compute_totals()``."""
     cycle = engine.cycle
-    custom = custom_outputs if custom_outputs is not None else {}
-    units_cache = units_cache if units_cache is not None else {}
     od_pt = engine.prob.model.od_pt
-
-    if pt_spec == 'DESIGN':
-        pt_name = 'DESIGN'
-        ok = True
-        failure_msg = None
-    else:
-        if not isinstance(pt_spec, Mapping):
-            raise TypeError(f"point must be 'DESIGN' or a mapping, got {pt_spec!r}")
-        rp_kw = {k: v for k, v in pt_spec.items() if k != 'name'}
-        if solve_counts is not None:
-            solve_counts['od'] += 1
-        row = run_point(engine, **rp_kw)
-        ok = bool(row.get('converged'))
-        failure_msg = row.get('failure') if not ok else None
-        pt_name = od_pt
-
+    custom = {name: _bind_derived(fn, cycle) for name, fn in derived.items()}
+    n_out = len(output_items)
+    pt_name = 'DESIGN' if pt_spec == 'DESIGN' else od_pt
     out_specs = [
         _resolve_output_spec(cycle, pt_name, o, custom, target_units=u)
         for o, u in output_items
     ]
-    n_out = len(output_items)
-    n_in = len(inputs)
-
-    if not ok:
-        y_nan = np.full(n_out, np.nan, dtype=np.float64)
-        J_nan = np.full((n_out, n_in), np.nan, dtype=np.float64) if compute_jacobian else None
-        return y_nan, J_nan, False, failure_msg, fd_session
-
+    if pt_spec != 'DESIGN':
+        row = run_point(engine, **{k: v for k, v in pt_spec.items() if k != 'name'})
+        if not row.get('converged'):
+            return PointResult(np.full(n_out, np.nan), converged=False, failure=row.get('failure'))
     prob = engine.prob
     y_pt = np.array(
         [_read_output(prob, pt_name, kind, spec) for kind, spec in out_specs],
         dtype=np.float64,
     )
-    if not compute_jacobian:
-        return y_pt, None, True, None, fd_session
+    if inputs is None:
+        return PointResult(y_pt)
 
+    n_in = len(inputs)
     J_pt = np.zeros((n_out, n_in), dtype=np.float64)
-    if gradient == 'fd':
-        if fd_session is None:
-            fd_session = ProblemSession(
-                engine.inputs, schedules=engine.schedules, cycle=cycle,
-            )
-        for j, in_name in enumerate(inputs):
-            bnds = param_bounds[j] if param_bounds is not None else None
-            J_pt[:, j] = _fd_column(
-                fd_session, engine, in_name, out_specs, pt_spec, fd_step,
-                solve_counts=solve_counts, base_raw_overrides=base_raw_overrides,
-                param_bounds=bnds, y0=y_pt,
-            )
-        return y_pt, J_pt, True, None, fd_session
-
-    # Analytic mode: OpenMDAO compute_totals() + FD fallback for schedule/derived entries.
+    units_cache = {}
+    # Schedule fields and callable outputs have no compute_totals() path: flag them for FD.
     of_paths = []
     opr_idx = []
     const_zero_idx = []
@@ -381,9 +349,9 @@ def _evaluate_point(engine, inputs, output_items, pt_spec, *,
                 if p not in all_wrt_paths:
                     all_wrt_paths.append(p)
 
+    linear_solves = 0
     if of_paths and all_wrt_paths:
-        if solve_counts is not None:
-            solve_counts['linear'] += 1
+        linear_solves = 1
         totals = prob.compute_totals(of=of_paths, wrt=all_wrt_paths)
         row_scales = [
             _derivative_unit_scale(prob, spec, units_cache) if kind == 'path' else 1.0
@@ -406,44 +374,96 @@ def _evaluate_point(engine, inputs, output_items, pt_spec, *,
                         val += scale * (hpc_pr * dfan + fan_pr * dhpc)
                     J_pt[i, j] = val
 
-    if fd_in_idx or fd_out_idx:
-        if fd_session is None:
-            fd_session = ProblemSession(
-                engine.inputs, schedules=engine.schedules, cycle=cycle,
-            )
-    for j in fd_in_idx:
-        bnds = param_bounds[j] if param_bounds is not None else None
-        J_pt[:, j] = _fd_column(
-            fd_session, engine, inputs[j], out_specs, pt_spec, fd_step,
-            solve_counts=solve_counts, base_raw_overrides=base_raw_overrides,
-            param_bounds=bnds, y0=y_pt,
-        )
-    for j in range(n_in):
-        if j in fd_in_idx or not fd_out_idx:
-            continue
-        bnds = param_bounds[j] if param_bounds is not None else None
-        col = _fd_column(
-            fd_session, engine, inputs[j], [out_specs[i] for i in fd_out_idx],
-            pt_spec, fd_step, solve_counts=solve_counts,
-            base_raw_overrides=base_raw_overrides, param_bounds=bnds,
-            y0=y_pt[fd_out_idx],
-        )
-        for k, i in enumerate(fd_out_idx):
-            J_pt[i, j] = col[k]
-    for i in const_zero_idx:
-        J_pt[i, :] = 0.0
+    needs_fd = np.zeros((n_out, n_in), dtype=bool)
+    needs_fd[:, fd_in_idx] = True
+    needs_fd[fd_out_idx, :] = True
+    needs_fd[const_zero_idx, :] = False
+    return PointResult(y_pt, J=J_pt, needs_fd=needs_fd, linear_solves=linear_solves)
 
-    return y_pt, J_pt, True, None, fd_session
+
+def _evaluate_point(engine, inputs, output_items, pt_spec, *,
+                    custom_outputs=None, fd_step=1e-4, fd_session=None,
+                    compute_jacobian=True, gradient='analytic',
+                    solve_counts=None, base_raw_overrides=None, param_bounds=None,
+                    knots=None):
+    """Evaluate outputs (and optionally total derivatives) at one DESIGN or OD point.
+
+    The engine's backend supplies the values and analytic derivatives. Entries it
+    cannot differentiate, or all of them with ``gradient='fd'``, come from
+    finite differences on ``fd_session``.
+
+    Parameters
+    ----------
+    output_items : sequence of ``(out_name, target_units)``
+        Outputs to evaluate at ``pt_spec``.
+    gradient : ``'analytic'`` or ``'fd'``
+        Derivative mode when ``compute_jacobian=True``.
+    knots : dict, optional
+        Collects ``{table axis: (grid value, point label)}`` for ``TableKnotWarning``.
+
+    Returns
+    -------
+    tuple
+        ``(y_pt, J_pt, ok, failure_msg, fd_session)`` where ``J_pt`` is
+        ``None`` when ``compute_jacobian=False``.
+    """
+    if gradient not in ('analytic', 'fd'):
+        raise ValueError(f"gradient must be 'analytic' or 'fd', got {gradient!r}")
+    if pt_spec != 'DESIGN':
+        if not isinstance(pt_spec, Mapping):
+            raise TypeError(f"point must be 'DESIGN' or a mapping, got {pt_spec!r}")
+        if solve_counts is not None:
+            solve_counts['od'] += 1
+
+    analytic = compute_jacobian and gradient == 'analytic'
+    res = engine.backend.evaluate_point(
+        engine, pt_spec, output_items, inputs if analytic else None, derived=custom_outputs,
+    )
+    shape = (len(output_items), len(inputs))
+    if not res.converged:
+        J_nan = np.full(shape, np.nan, dtype=np.float64) if compute_jacobian else None
+        return res.y, J_nan, False, res.failure, fd_session
+    if not compute_jacobian:
+        return res.y, None, True, None, fd_session
+
+    if analytic:
+        J_pt, needs_fd = res.J, res.needs_fd
+        if solve_counts is not None:
+            solve_counts['linear'] += res.linear_solves
+        if knots is not None:
+            label = 'DESIGN' if pt_spec == 'DESIGN' else _od_point_label(pt_spec, 0)
+            for name, value in res.knots.items():
+                knots.setdefault(name, (value, label))
+    else:
+        J_pt, needs_fd = np.zeros(shape, dtype=np.float64), np.ones(shape, dtype=bool)
+
+    if needs_fd.any() and fd_session is None:
+        fd_session = ProblemSession(
+            engine.inputs, schedules=engine.schedules, cycle=engine.cycle, _backend=engine.backend,
+        )
+    for j in np.flatnonzero(needs_fd.any(axis=0)):
+        rows = np.flatnonzero(needs_fd[:, j])
+        J_pt[rows, j] = _fd_column(
+            fd_session, engine, inputs[j], [output_items[i] for i in rows], pt_spec, fd_step,
+            custom_outputs=custom_outputs, solve_counts=solve_counts,
+            base_raw_overrides=base_raw_overrides,
+            param_bounds=None if param_bounds is None else param_bounds[j], y0=res.y[rows],
+        )
+    return res.y, J_pt, True, None, fd_session
 
 
 def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
              derived=None, fd_step=1e-4) -> JacobianResult:
     """Compute stacked total derivatives ``dy/dx`` across DESIGN and OD points.
 
-    Uses OpenMDAO ``compute_totals()`` for analytic paths (including F404's
-    coupled ``mil_Tt4`` at wet OD, ``max_Tt7``, and the ``OPR`` product rule),
-    and central finite differences for ``PlaSchedule`` fields or custom derived
-    callables, one-sided at a field's bound (such as ``HPX = 0``).
+    Uses the backend that sized ``engine``. On pyCycle, analytic paths come from
+    OpenMDAO ``compute_totals()`` (including F404's coupled ``mil_Tt4`` at wet OD,
+    ``max_Tt7``, and the ``OPR`` product rule), and ``PlaSchedule`` fields from
+    finite differences. On Rust, every named output is differentiated exactly with
+    respect to every ``DesignInputs`` and ``PlaSchedule`` field, and a point on a
+    table grid line emits ``TableKnotWarning``. Custom derived callables use
+    central differences on both, one-sided at a field's bound (such as ``HPX = 0``).
+
     Non-converged OD points produce ``converged=False`` and ``NaN`` rows so
     calibration loops (#48) never ingest poisoned gradients. A finite-difference
     entry is also ``NaN``, with ``converged=True``, if only a perturbed solve failed.
@@ -453,6 +473,9 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     output_items = [(o, None) for o in outputs]
     custom = dict(derived or {})
     points = list(points)
+    _check_derived(custom, engine.backend.name)
+    if engine.backend.name == 'rust':
+        _check_field_names(engine.cycle, inputs)
 
     param_bounds = [_input_bounds(engine.cycle, name) for name in inputs]
     x_vec = np.array([_resolve_input_value(engine, name) for name in inputs], dtype=np.float64)
@@ -462,7 +485,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
     conv_flags = []
 
     fd_session = None
-    units_cache = {}
+    knots = {}
     for idx, pt_spec in enumerate(points):
         if pt_spec == 'DESIGN':
             pt_label = 'DESIGN'
@@ -474,8 +497,8 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
         y_pt, J_pt, ok, _failure, fd_session = _evaluate_point(
             engine, inputs, output_items, pt_spec,
             custom_outputs=custom, fd_step=fd_step, fd_session=fd_session,
-            compute_jacobian=True, gradient='analytic', units_cache=units_cache,
-            param_bounds=param_bounds,
+            compute_jacobian=True, gradient='analytic',
+            param_bounds=param_bounds, knots=knots,
         )
         for o in outputs:
             row_labels.append((pt_label, o))
@@ -483,6 +506,7 @@ def jacobian(engine, inputs, outputs, points=('DESIGN',), *,
         y_rows.extend(y_pt.tolist())
         J_rows.append(J_pt)
 
+    _warn_table_knots(knots)
     J_mat = np.vstack(J_rows) if J_rows else np.zeros((0, len(inputs)), dtype=np.float64)
     return JacobianResult(
         J=J_mat,

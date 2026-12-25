@@ -8,6 +8,7 @@ import yaml
 from pydantic import Field, PositiveFloat
 
 from f404 import Deck, DesignInputs, design, studio
+from f404.backend import PointResult
 from f404.config import StrictModel
 from f404.problems import InfeasibleDesignError
 from f404.studio.calibration import (
@@ -137,7 +138,7 @@ def _patch_synthetic_session(monkeypatch, eval_fn, *, fail_if=None, drop_if=None
             self.cycle = FakeCycle()
 
     class FakeSession:
-        def __init__(self, base=None, *, schedules=None, cycle=None):
+        def __init__(self, base=None, *, schedules=None, cycle=None, **_solver):
             self.base_inputs = FakeInputs() if base is None else FakeInputs.model_validate(base)
             self.base_schedules = None
             self.cycle = cycle
@@ -283,7 +284,7 @@ def test_lm_rejects_trial_value_error(monkeypatch):
         return [a], [[1.0, 0.0]]
 
     class ValueErrSession:
-        def __init__(self, base=None, *, schedules=None, cycle=None):
+        def __init__(self, base=None, *, schedules=None, cycle=None, **_solver):
             self.base_inputs = base
             self.base_schedules = None
             self.cycle = cycle
@@ -389,7 +390,7 @@ def test_raw_overrides_saved_and_callable_units_rejected(monkeypatch, tmp_path):
                 state.update(raw)
 
     class FakeSession:
-        def __init__(self, base=None, *, schedules=None, cycle=None):
+        def __init__(self, base=None, *, schedules=None, cycle=None, **_solver):
             self.base_inputs = FakeInputs() if base is None else base
             self.base_schedules = None
             self.cycle = cycle
@@ -440,23 +441,27 @@ def test_fd_column_one_sided_at_bound_and_preserves_raw_overrides():
         inputs_model = FakeInputs
         schedules_model = None
 
-    class FakeProb:
-        def get_val(self, path, units=None):
-            return np.array([self.vals[path]])
-
     class FakeEngine:
         def __init__(self, inputs, raw):
             self.inputs = inputs
             self.schedules = None
             self.cycle = FakeCycle()
-            self.prob = FakeProb()
+            self.backend = self
             r1 = (raw or {}).get('DESIGN.r1', 2.0)
             r2 = (raw or {}).get('DESIGN.r2', 3.0)
-            self.prob.vals = {
+            self.vals = {
                 'DESIGN.r1': r1,
                 'DESIGN.r2': r2,
                 'DESIGN.y': inputs.a * 10.0 + r1 * 5.0 + r2 * 7.0,
             }
+
+        prob = property(lambda self: self)
+
+        def get_val(self, path):
+            return np.array([self.vals[path]])
+
+        def evaluate_point(self, _engine, _point, outputs, **_kwargs):
+            return PointResult(np.array([self.vals[name] for name, _units in outputs]))
 
     class FakeSession:
         def solve_engine(self, inputs, schedules=None, *, raw_overrides=None):
@@ -465,11 +470,11 @@ def test_fd_column_one_sided_at_bound_and_preserves_raw_overrides():
 
     base_raw = {'DESIGN.r1': 2.0, 'DESIGN.r2': 3.0}
     base_eng = FakeEngine(FakeInputs(a=1.0), base_raw)
-    out_specs = [('path', ('DESIGN.y', None, None))]
+    outputs = [('DESIGN.y', None)]
 
     # One-sided backward difference at upper bound a=1.0 (reusing y0)
     col_a = _fd_column(
-        FakeSession(), base_eng, 'a', out_specs, 'DESIGN', 1e-3,
+        FakeSession(), base_eng, 'a', outputs, 'DESIGN', 1e-3,
         base_raw_overrides=base_raw, param_bounds=(0.0, 1.0),
         y0=np.array([1.0 * 10.0 + 2.0 * 5.0 + 3.0 * 7.0]),
     )
@@ -479,7 +484,7 @@ def test_fd_column_one_sided_at_bound_and_preserves_raw_overrides():
     # Perturbing DESIGN.r1 must preserve DESIGN.r2=3.0
     seen.clear()
     col_r1 = _fd_column(
-        FakeSession(), base_eng, 'DESIGN.r1', out_specs, 'DESIGN', 1e-3,
+        FakeSession(), base_eng, 'DESIGN.r1', outputs, 'DESIGN', 1e-3,
         base_raw_overrides=base_raw,
     )
     assert col_r1[0] == pytest.approx(5.0, abs=1e-6)
