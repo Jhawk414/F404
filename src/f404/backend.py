@@ -25,8 +25,6 @@ from f404.sweep_utils import (
     DIAGNOSTIC_COLUMNS,
     F404_STUDIO_COLUMNS,
     FAILURE_COLUMN,
-    INPUT_COLUMNS,
-    PLA_INPUT_COLUMNS,
     STATIC_MN,
     _TARGET_TOL_DEGR,
     build_snake_sweep,
