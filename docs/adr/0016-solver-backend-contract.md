@@ -39,17 +39,17 @@ gas_table: Optional[Union[str, Path]] = None     # optional .gtgas override (or 
 ```
 
 - Any value of `solver` outside `("pycycle", "rust")` raises `ValueError`.
-- Passing `data_dir` or `gas_table` when `solver="pycycle"` raises `ValueError`.
+- Passing `data_dir` or `gas_table` arguments when `solver="pycycle"` raises `ValueError`. Exported `F404_DATA_DIR` and `F404_GAS_TABLE` environment variables are ignored when `solver="pycycle"` so they never break the default solver.
 - **Lazy import.** Import `cycle_solver` only when `solver="rust"` is requested. `uv sync` and the default `pycycle` path stay pure Python with no Rust requirement through Wave 3.
 - **Version check.** Wave 2b bumps `cycle_solver` to `0.2.0` when adding bleeds, mixer, splitter, and multi-point tracing. `RustBackend` requires `cycle_solver.__version__` in `>=0.2.0,<0.3.0`, rejecting Wave 1b `0.1.0` wheels immediately. A missing package or incompatible version raises `ImportError` (missing) or `RuntimeError` (incompatible) with instructions to install either:
   1. a prebuilt wheel downloaded from the `solver_ci.yml` workflow artifact, or
   2. a local build from `solver/` using `maturin`.
   Errors never suggest `pip install cycle-solver` (that name is not published) and never fall back silently to `pycycle`.
-- **Data directory and gas table resolution.** When `solver="rust"`, resolve `data_dir` from the explicit argument first, then `F404_DATA_DIR`. That directory supplies:
-  - the `.gtgas` gas table (overridable alone via `gas_table` or `F404_GAS_TABLE` for [#106](https://github.com/Jhawk414/F404/issues/106) table comparisons),
-  - `atmosphere_us1976.json`, and
-  - the component map JSON files required for F404 (`AXI5`, `HPCMap`, `HPTMap`, `LPTMap`).
-  `benchmarks/export_pycycle_data.py` currently writes `AXI5` and `LPT2269`; Wave 2b extends it to export `HPCMap`, `HPTMap`, and `LPTMap`. Because `benchmarks/` is excluded from the root wheel and sdist, missing-file `FileNotFoundError` messages state that running `benchmarks/export_pycycle_data.py` requires a repository checkout. Never fall back silently to the small test-only fixture in `solver/tests/` or to `pycycle`.
+- **Data directory and gas table resolution.** When `solver="rust"`, resolve `data_dir` from the explicit argument first, then `F404_DATA_DIR`. That directory supplies these exact filenames (never selected by globbing):
+  - `air_jeta_full.gtgas` (default gas table; overridable alone via `gas_table` or `F404_GAS_TABLE` for [#106](https://github.com/Jhawk414/F404/issues/106) table comparisons; `air_jeta_coarse.gtgas` is never chosen automatically),
+  - `atm_us1976.json`, and
+  - `f404_maps.json` containing the component maps required for F404 (`AXI5`, `HPCMap`, `HPTMap`, `LPTMap`).
+  `benchmarks/export_pycycle_data.py` currently writes `air_jeta_full.gtgas`, `air_jeta_coarse.gtgas`, `atm_us1976.json`, and `turbojet_maps.json` (`AXI5` and `LPT2269`); Wave 2b extends it to write `f404_maps.json`. Because `benchmarks/` is excluded from the root wheel and sdist, missing-file `FileNotFoundError` messages state that running `benchmarks/export_pycycle_data.py` requires a repository checkout. Never fall back silently to the small test-only fixture in `solver/tests/` or to `pycycle`.
 - **Gas table monotonicity check in extrapolation band.** Because `FAR` extrapolation past `far_table_max` uses a negative weight, monotonicity at the tabulated grid points alone does not guarantee monotonicity up to `far_extrap_limit`. Wave 2b adds a `.gtgas` loader check verifying that `h` and `S` also strictly increase with `T` at `FAR = far_extrap_limit`.
 - **Internal names stay isolated.** `solver/`, `cycle-core`, `cycle-py`, and `cycle_solver` remain replaceable internal names (`publish = false`). Error messages reference the workflow artifact or `solver/` build step rather than baking internal crate names into user-facing data formats.
 
@@ -100,11 +100,11 @@ Both backends enforce the same feasibility, bounds, and target checks and map fa
 
 | Condition | Design-time exception | Off-design representation |
 |---|---|---|
-| Physically infeasible inputs, `require()` violation, or hard domain error (`P`/`T`/`h`/`S` outside gas table, `FAR > far_extrap_limit`, choked statics, altitude/mach/dts limits) | `InfeasibleDesignError` | Row `failure` tag + NaN numeric outputs |
+| Physically infeasible inputs rejected before solve, a violated limit in a converged solution, or a balance pinned at its bound | `InfeasibleDesignError` | Row `failure` tag + NaN numeric outputs |
 | `max_Tt7 <= Tt6` (augmentor inlet total temperature at SLS dry mil, ~1,502 R by default; not `Tt4`) | `MaxTt7TooLowError` (subclass of `InfeasibleDesignError`) | Row `failure` tag + NaN numeric outputs |
-| Soft extrapolation under `strict=True` | `OffTableError` (subclass of `ValueError`, not `DesignConvergenceError`, because retrying with a closer guess cannot fix an out-of-table lookup) | Row `failure` tag (`off_map`) |
-| `DESIGN` Newton iteration limit, singular Jacobian, or line-search failure | `DesignConvergenceError` | Row `failure` tag + NaN numeric outputs |
-| SLS max-AB anchor failure after a converged `DESIGN` | `AnchorConvergenceError` (subclass of `DesignConvergenceError`, replacing bare `om.AnalysisError` on `RustBackend`) | N/A |
+| Soft extrapolation under `strict=True` | `OffTableError` (subclass of `InfeasibleDesignError` and `ValueError`, not `DesignConvergenceError`, so `studio/session.py` catches it without telling callers to retry with a closer guess) | Row `failure` tag (`off_map`) |
+| `DESIGN` Newton iteration limit, singular Jacobian, line-search failure, or hard domain error raised during Newton iteration (`P`/`T`/`h`/`S` outside gas table, `FAR > far_extrap_limit`, choked statics) | `DesignConvergenceError` (preserves `SolveError` fields) | Row `failure` tag + NaN numeric outputs |
+| SLS dry-mil or max-AB anchor failure after a converged `DESIGN` | `AnchorConvergenceError` (subclass of `DesignConvergenceError`, replacing bare `om.AnalysisError` on `RustBackend`) | N/A |
 | Converged OD balance state at a bound | N/A | `bound:<state>` |
 | OD burner or afterburner exit temperature misses target | N/A | `target` |
 | OD `positive_checks` violation (e.g., `burner_eff.eta`, `ab_eff.eta`) | N/A | `eff_range` (or check's declared tag) |
@@ -167,7 +167,7 @@ Wave 2b implements this contract after ADR-0016 is accepted:
 | Backend selection site | `design()` and `verify` only; stored on `Engine` | Also accept `solver=` / `gas_table=` on `run_point()` / `sweep()` | Lets callers contradict the engine that was already sized |
 | `Engine.prob` on Rust | `@property` raising `AttributeError` | Return `None` or a fake shim object | `None` causes confusing downstream errors; a shim recreates OpenMDAO coupling |
 | `Deck.off_table` on pyCycle decks | Omit column on pyCycle; treat missing as `"unchecked"` | Write `off_table="unchecked"` to pyCycle decks | Changes existing pyCycle deck output and breaks "zero behavior change" |
-| Strict `off_map` exception | `OffTableError(ValueError)` | Wrap in `DesignConvergenceError` | Tells callers to retry with a closer guess, which cannot fix an out-of-table lookup |
+| Strict `off_map` exception | `OffTableError(InfeasibleDesignError)` | Wrap in `DesignConvergenceError` | Tells callers to retry with a closer guess, which cannot fix an out-of-table lookup |
 | Dependency handling | Keep `uv sync` pure Python through Wave 3 | Require Rust or bundle wheel in Wave 2 | Breaks pure-Python contributors before the Wave 4 default switch |
 
 ## Trade-off Analysis
@@ -191,6 +191,6 @@ Wave 2b implements this contract after ADR-0016 is accepted:
 ## Action Items
 
 1. [ ] Review and accept ADR-0016 (Wave 2a, this PR).
-2. [ ] Open Wave 2b PR after acceptance: bump `cycle_solver` to `0.2.0`, add `far_extrap_limit` monotonicity check, extend `benchmarks/export_pycycle_data.py` with `HPCMap`/`HPTMap`/`LPTMap`, fix 3 deferred PR #109 nits, add generic components, `src/f404/backend.py`, `Engine` + `verify.py` migration, `benchmarks/n3_turbofan/`, `benchmarks/f404/` (`v0.11.0` + expanded `DesignInputs`/OD grid + totals + deliberate breakage), and `solver_ci.yml` wheel artifact upload and parity job.
+2. [ ] Open Wave 2b PR after acceptance: bump `cycle_solver` to `0.2.0`, add `far_extrap_limit` monotonicity check, extend `benchmarks/export_pycycle_data.py` to write `f404_maps.json` (`AXI5`/`HPCMap`/`HPTMap`/`LPTMap`), fix 3 deferred PR #109 nits, add generic components, `src/f404/backend.py`, `Engine` + `verify.py` migration, `benchmarks/n3_turbofan/`, `benchmarks/f404/` (`v0.11.0` + expanded `DesignInputs`/OD grid + totals + deliberate breakage), and `solver_ci.yml` wheel artifact upload and parity job.
 3. [ ] Wave 3: move `f404.studio` and ADR-0012 calibration onto `SolverBackend`, add `totals()` / `through_design()` to the protocol, and replace `openmdao.utils.units` in `src/f404/studio/sensitivities.py`.
 4. [ ] Wave 4: CLI/sweeps/decks on Rust, flip default solver, switch `DesignConvergenceError` base from `om.AnalysisError` to `RuntimeError`, embed `_cycle_core` in platform-specific `f404` wheels, and make `om-pycycle` optional (`f404[pycycle]`).
