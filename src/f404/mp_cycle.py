@@ -14,6 +14,7 @@ from f404.engine_model import MixedFlowTurbofan
 AB_K_M = 0.5
 AB_CD = 0.65
 AB_ETA = 1.0
+DUCT_MN = 0.4463
 
 _D = DesignInputs()
 
@@ -45,7 +46,7 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
         # pressures at mixer inlet. The actual BPR falls out of the thermodynamics.
         self.set_input_defaults('DESIGN.balance.rhs:BPR', 1.0, units=None)
         self.set_input_defaults('DESIGN.inlet.MN', 0.751)
-        self.set_input_defaults('DESIGN.inlet_duct.MN', 0.4463)
+        self.set_input_defaults('DESIGN.inlet_duct.MN', DUCT_MN)
         self.set_input_defaults('DESIGN.fan.MN', 0.4578)
         self.set_input_defaults('DESIGN.splitter.MN1', 0.3104)
         self.set_input_defaults('DESIGN.splitter.MN2', 0.4518)
@@ -58,9 +59,9 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
         self.set_input_defaults('DESIGN.hpt.MN', 0.3650)
         self.set_input_defaults('DESIGN.hpt_duct.MN', 0.3063)
         self.set_input_defaults('DESIGN.lpt.MN', 0.4127)
-        self.set_input_defaults('DESIGN.lpt_duct.MN', 0.4463)
-        self.set_input_defaults('DESIGN.bypass_duct.MN', 0.4463)
-        self.set_input_defaults('DESIGN.mixer_duct.MN', 0.4463)
+        self.set_input_defaults('DESIGN.lpt_duct.MN', DUCT_MN)
+        self.set_input_defaults('DESIGN.bypass_duct.MN', DUCT_MN)
+        self.set_input_defaults('DESIGN.mixer_duct.MN', DUCT_MN)
         self.set_input_defaults('DESIGN.afterburner.MN', 0.1025)
         self.set_input_defaults('DESIGN.LP_Nmech', _D.LP_Nmech, units='rpm')
         self.set_input_defaults('DESIGN.HP_Nmech', _D.HP_Nmech, units='rpm')

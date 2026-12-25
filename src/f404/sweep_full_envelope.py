@@ -77,14 +77,33 @@ def configure_runtime():
 
 def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
           throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
-    """Sweep a sized engine over flight conditions and throttle or PLA."""
-    backend = getattr(engine, 'backend', None)
-    if backend is not None and getattr(backend, 'name', 'pycycle') == 'rust':
-        return backend.sweep(
-            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
-            pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
-        )
-    return _sweep_pycycle(
+    """Sweep a sized engine over flight conditions and throttle or PLA.
+
+    Parameters
+    ----------
+    engine : Engine
+        From ``design()``. Always uses the backend and tables stored on ``engine``.
+    mode : str, optional
+        One of ``engine.cycle.modes`` when sweeping ``throttle`` (may be
+        omitted for single-mode cycles); must be None when sweeping ``pla``.
+    mach, alt, dts, throttle, pla : list of float, float, or range string
+        The axes, validated as for the CLI and YAML (``config.axis``):
+        Mach ascending, alt ascending, dts non-negative ascending then negative
+        descending, throttle/pla descending.
+    out_dir : path-like, optional
+        Write ``cycle_deck_<mode>.csv`` (or ``cycle_deck_pla.csv`` for PLA) here.
+    verbose : bool
+        Print progress lines.
+    diagnostics : bool
+        Include solver diagnostic columns (``newton_iters``, ``final_residual``,
+        ``bound_clipped``, ``bridge_failed``).
+
+    Returns
+    -------
+    Deck
+        One row per point, failed ones included.
+    """
+    return engine.backend.sweep(
         engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
         pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
     )
@@ -92,6 +111,7 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
 
 def _sweep_pycycle(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
                    throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
+    """Internal pyCycle ``sweep()`` implementation."""
     """Sweep a sized engine over flight conditions and throttle or PLA.
 
     Parameters
@@ -208,17 +228,10 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
-    backend = getattr(engine, 'backend', None)
-    if backend is not None and getattr(backend, 'name', 'pycycle') == 'rust':
-        return backend.run_point(
-            engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
-            pla=pla, verbose=verbose, diagnostics=diagnostics,
-        )
-    deck = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
-                 throttle=None if throttle is None else [throttle],
-                 pla=None if pla is None else [pla], verbose=verbose,
-                 diagnostics=diagnostics)
-    return deck[0]
+    return engine.backend.run_point(
+        engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
+        pla=pla, verbose=verbose, diagnostics=diagnostics,
+    )
 
 
 def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,

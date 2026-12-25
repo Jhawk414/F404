@@ -462,25 +462,12 @@ class F404CycleSpec:
 F404_CYCLE = F404CycleSpec()
 
 
-@dataclass(frozen=True, eq=False)
-class Engine:
-    """A sized engine, as ``design()`` returns it.
-
-    ``prob`` is the solved Problem; its OD point is ``prob.model.od_pt``.
-    ``anchor`` is the OD output vector at SLS max AB. ``run_point()`` and
-    ``sweep()`` restore it before every call, so earlier calls don't steer
-    them.
-
-    Treat an Engine as immutable: change the design through ``design()``.
-    Setting a design value on ``prob`` would leave ``inputs`` and ``anchor``
-    stale.
-    """
 def _default_pycycle_backend():
     from f404.backend import PyCycleBackend
     return PyCycleBackend()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Engine:
     """A sized cycle engine, returned by ``design()`` and passed to ``sweep()``.
 
@@ -507,12 +494,7 @@ class Engine:
     @property
     def prob(self) -> om.Problem:
         """Underlying OpenMDAO ``Problem`` (pyCycle backend only)."""
-        if getattr(self.backend, 'name', 'pycycle') == 'rust':
-            raise AttributeError(
-                "RustBackend does not expose an OpenMDAO Problem via Engine.prob; "
-                "use engine.backend.design_values(), mil_values(), or anchor_values()."
-            )
-        return self._prob
+        return self.backend.get_prob(self)
 
     def restore_anchor(self):
         """Put the OD point back to SLS max AB, where ``design()`` left it.
@@ -521,9 +503,7 @@ class Engine:
         ``run_point()`` or ``sweep()``, OD Newton's ``maxiter`` stays at
         ``SWEEP_MAXITER`` (20).
         """
-        if getattr(self.backend, 'name', 'pycycle') == 'rust':
-            return
-        _od_outputs(self._prob)[:] = self.anchor
+        return self.backend.restore_anchor(self)
 
     def home(self, mode):
         """The anchor's flight condition, as a sweep point at ``mode``'s top
@@ -581,7 +561,7 @@ def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=Non
 
 
 def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
-                              *, verbose=False, on_mil=None):
+                              *, verbose=False):
     """Run DESIGN, check feasibility, prepare the OD anchor, and wrap in ``Engine``."""
     prob.set_solver_print(level=-1)
     if verbose:
@@ -632,9 +612,6 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
-    if on_mil is not None:
-        on_mil(prob, od)
-
     mil_snapshot = None
     if isinstance(cycle, F404CycleSpec):
         mil_snapshot = MappingProxyType({
@@ -684,6 +661,24 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
     -------
     Engine
         Left at the cycle's OD anchor state.
+
+    Raises
+    ------
+    pydantic.ValidationError
+        ``inputs`` or ``schedules`` is invalid or has an unknown field.
+    InfeasibleDesignError
+        DESIGN saturated a balance bound, or a post-DESIGN anchor check failed
+        (for F404, ``MaxTt7TooLowError`` when ``inputs.max_Tt7`` is at or below
+        the SLS-mil augmentor inlet temperature).
+    OffTableError
+        Strict-mode lookup fell outside a gas table or component map bound.
+    DesignConvergenceError
+        DESIGN did not converge without saturating any balance bound (a
+        subclass of ``openmdao.api.AnalysisError`` through Wave 3).
+    AnchorConvergenceError
+        SLS dry-mil or max-AB anchor failed after a converged DESIGN.
+    openmdao.api.AnalysisError
+        OD did not converge after a feasible DESIGN solve on pyCycle.
     """
     from f404.backend import get_backend
 
@@ -694,23 +689,23 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
     )
 
 
-def _solve_pycycle(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE):
+def _solve_pycycle(inputs, verbose, schedules, *, cycle=F404_CYCLE):
     """Internal pyCycle ``design()`` implementation (used by ``PyCycleBackend``)."""
     design_bounds = cycle.design_bounds(inputs)
     od_bounds = cycle.od_bounds(inputs)
     prob, od = _build_problem(cycle, inputs, design_bounds, od_bounds)
     return _solve_configured_problem(
         prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
-        verbose=verbose, on_mil=on_mil,
+        verbose=verbose,
     )
 
 
-def _solve(inputs, verbose, schedules, on_mil=None, *, cycle=F404_CYCLE,
+def _solve(inputs, verbose, schedules, *, cycle=F404_CYCLE,
            solver='pycycle', data_dir=None, gas_table=None):
-    """``design()``, plus optional ``on_mil(prob, od_pt)`` callback on pyCycle."""
+    """Internal ``design()`` wrapper dispatching through ``get_backend()``."""
     from f404.backend import get_backend
 
     backend = get_backend(solver, data_dir=data_dir, gas_table=gas_table)
     return backend.design(
-        inputs, schedules=schedules, cycle=cycle, verbose=verbose, on_mil=on_mil,
+        inputs, schedules=schedules, cycle=cycle, verbose=verbose,
     )

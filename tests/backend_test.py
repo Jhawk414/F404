@@ -131,3 +131,33 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
 
     # Verify OffTableError is a subclass of InfeasibleDesignError.
     assert issubclass(OffTableError, InfeasibleDesignError)
+
+    # Engine is hashable by identity on RustBackend (eq=False).
+    assert isinstance(hash(eng), int)
+
+    # SMW stall margins are populated and finite.
+    import math
+    assert math.isfinite(p1["fan_SMW"])
+    assert math.isfinite(p1["hpc_SMW"])
+
+    # diagnostics=True emits the standard diagnostic columns.
+    diag_deck = sweep(
+        eng, mode="dry", mach=[0.8], alt=[5000.0], dts=[0.0], throttle=[3100.0],
+        diagnostics=True,
+    )
+    for col in ("newton_iters", "final_residual", "bound_clipped", "bridge_failed"):
+        assert col in diag_deck
+
+    # W saturation inside 1% margin raises InfeasibleDesignError (matches pyCycle).
+    with pytest.raises(InfeasibleDesignError):
+        design(DesignInputs(fan_PR=2.65), solver="rust", data_dir=CACHE_DIR)
+
+    # Pinned balance bound raises InfeasibleDesignError with saturated populated.
+    with pytest.raises(InfeasibleDesignError) as excinfo:
+        design(DesignInputs(mil_Tt4=2000.0), solver="rust", data_dir=CACHE_DIR)
+    assert excinfo.value.saturated
+
+    # Wet T7 below Tt6 reports 'target' (matching pyCycle).
+    row_low_t7 = run_point(eng, mode="wet", alt=0.0, mach=0.001, dts=0.0, throttle=1200.0)
+    assert not row_low_t7["converged"]
+    assert row_low_t7["failure"] == "target"

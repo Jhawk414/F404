@@ -18,7 +18,10 @@ import numpy as np
 
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
+from f404.engine_model import BOUND_TOL_FRAC
+from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, DUCT_MN
 from f404.sweep_utils import (
+    DIAGNOSTIC_COLUMNS,
     FAILURE_COLUMN,
     INPUT_COLUMNS,
     PLA_INPUT_COLUMNS,
@@ -36,12 +39,6 @@ DEFAULT_GAS_TABLE_NAME = "air_jeta_full.gtgas"
 ATMOSPHERE_FILENAME = "atm_us1976.json"
 F404_MAPS_FILENAME = "f404_maps.json"
 
-# F404 fixed station Mach numbers and augmentor loss parameters (engine_model.py).
-_BYPASS_MN = 0.4463
-_MIXER_MN = 0.4463
-_AB_KM = 0.5
-_AB_CD = 0.65
-_AB_ETA = 1.0
 _R_CONV = 5.380320456  # J/(kg*K) per ft*lbf/(lbm*degR)
 _TSTD_DEGR = 518.67
 _PSTD_PSI = 14.696
@@ -78,11 +75,13 @@ _RUST_VAR_MAP = {
     "fan_Wc": "fan.Wc",
     "fan_eff": "fan.eff",
     "fan_SMN": "fan.SMN",
+    "fan_SMW": "fan.SMW",
     "hpc_Rline": "hpc.Rline",
     "hpc_Nc": "hpc.Nc",
     "hpc_Wc": "hpc.Wc",
     "hpc_eff": "hpc.eff",
     "hpc_SMN": "hpc.SMN",
+    "hpc_SMW": "hpc.SMW",
     "Tt3": "hpc.Tt",
     "Pt3": "hpc.Pt",
     "Tt45": "hpt.Tt",
@@ -384,26 +383,26 @@ def _build_f404_rust_program(
     f55 = c.duct("lpt_duct", f5, lpt_dp)
 
     f16 = c.duct("bypass_duct", f_byp, byp_dp)
-    s16 = c.statics("bypass_duct", f16, _BYPASS_MN)
+    s16 = c.statics("bypass_duct", f16, DUCT_MN)
     A16 = Var(e, e.names["bypass_duct.area"])
     Pm_val = Pm if des else (Pm_ratio * f16.P / PSI)
 
     fm, _sm = c.mixer("mixer", f55, f16, s16, A16, Pm_val)
     f6 = c.duct("mixer_duct", fm, mix_dp)
-    _s6 = c.statics("mixer_duct", f6, _MIXER_MN)
+    _s6 = c.statics("mixer_duct", f6, DUCT_MN)
     r6 = _ref("ab", f6) if (des or wet) else None
 
     e.scope = "afterburner"
     mn6 = Var(e, e.names["mixer_duct.MN"])
     g6, r6_gas = e.props(f6.far, f6.P, f6.T, GAM, RGAS)
-    q_dyn = _dynamic_head(cs, g6, _AB_KM * mn6)
-    loss_dry = q_dyn * _AB_CD
+    q_dyn = _dynamic_head(cs, g6, AB_K_M * mn6)
+    loss_dry = q_dyn * AB_CD
     wfa = e.const(0.0)
     if wet:
         t7_cmd = e.input("T7", float(inputs.max_Tt7))
         fa_ab = e.unknown("FAR_ab", 0.04, 0.0, 0.06, 1e-3)
         tt7_eff = maximum(t7_cmd * DEGR, f6.T)
-        loss = q_dyn * (_AB_CD + _AB_ETA * (tt7_eff / f6.T - 1.0))
+        loss = q_dyn * (AB_CD + AB_ETA * (tt7_eff / f6.T - 1.0))
         eta_a = _eta_comb(cs, f6, r6, ab_eta_ref, ab_b)
         f7, wfa = c.burner("afterburner", f6, fa_ab, loss, eta_a)
         e.residual("T7 target", f7.T / tt7_eff - 1.0)
@@ -462,7 +461,47 @@ def _build_f404_rust_program(
     return e.finish(), c
 
 
-def _extract_canonical(sol) -> dict[str, float]:
+def _compute_smw(cmap, nc_map: float, rline: float) -> float:
+    """Constant-flow stall margin SMW matching pyCycle ``StallCalcs``."""
+    x = np.asarray(cmap.x, dtype=float)
+    y = np.asarray(cmap.y, dtype=float)
+    z_wc = np.asarray(cmap.z[:, :, 0], dtype=float)
+    z_pr = np.asarray(cmap.z[:, :, 2], dtype=float)
+    r_stall = float(cmap.rline_stall if cmap.rline_stall is not None else 1.0)
+
+    def _interp_1d(arr, val):
+        if val <= arr[0]:
+            idx = 0
+        elif val >= arr[-1]:
+            idx = len(arr) - 2
+        else:
+            idx = int(np.searchsorted(arr, val) - 1)
+        w = (val - arr[idx]) / (arr[idx + 1] - arr[idx])
+        return idx, w
+
+    def _eval_row(z, r_val):
+        iy, wy = _interp_1d(y, r_val)
+        return z[:, iy] + wy * (z[:, iy + 1] - z[:, iy])
+
+    wc_stall = _eval_row(z_wc, r_stall)
+    pr_stall = _eval_row(z_pr, r_stall)
+
+    ix, wx = _interp_1d(x, nc_map)
+    wc_row = _eval_row(z_wc, rline)
+    pr_row = _eval_row(z_pr, rline)
+    wc_act = float(wc_row[ix] + wx * (wc_row[ix + 1] - wc_row[ix]))
+    pr_act = float(pr_row[ix] + wx * (pr_row[ix + 1] - pr_row[ix]))
+
+    # Invert wc_stall(NcMap) = wc_act (piecewise linear with linear extrapolation).
+    order = np.argsort(wc_stall)
+    ws = wc_stall[order]
+    ps = pr_stall[order]
+    i_s, w_s = _interp_1d(ws, wc_act)
+    pr_smw = float(ps[i_s] + w_s * (ps[i_s + 1] - ps[i_s]))
+    return (pr_smw - pr_act) / pr_act * 100.0
+
+
+def _extract_canonical(sol, maps: Optional[Mapping[str, Any]] = None) -> dict[str, float]:
     """Read canonical F404 deck columns from a ``cycle_solver.Solution``."""
     out: dict[str, float] = {}
     for col, rname in _RUST_VAR_MAP.items():
@@ -470,6 +509,11 @@ def _extract_canonical(sol) -> dict[str, float]:
             out[col] = float(sol[rname])
         else:
             out[col] = float("nan")
+    if maps is not None:
+        if "fan.NcMap" in sol.names and "fan.Rline" in sol.names:
+            out["fan_SMW"] = _compute_smw(maps["AXI5"], sol["fan.NcMap"], sol["fan.Rline"])
+        if "hpc.NcMap" in sol.names and "hpc.Rline" in sol.names:
+            out["hpc_SMW"] = _compute_smw(maps["HPCMap"], sol["hpc.NcMap"], sol["hpc.Rline"])
     return out
 
 
@@ -478,7 +522,7 @@ class SolverBackend(Protocol):
 
     name: str
 
-    def design(self, inputs, *, schedules=None, cycle=None, verbose=False, on_mil=None): ...
+    def design(self, inputs, *, schedules=None, cycle=None, verbose=False): ...
 
     def sweep(
         self,
@@ -515,17 +559,21 @@ class SolverBackend(Protocol):
 
     def anchor_values(self, engine, keys: Sequence[str]) -> dict[str, float]: ...
 
+    def get_prob(self, engine): ...
+
+    def restore_anchor(self, engine) -> None: ...
+
 
 class PyCycleBackend:
     """Thin wrapper over the existing OpenMDAO/pyCycle solver (zero behavior change)."""
 
     name = "pycycle"
 
-    def design(self, inputs, *, schedules=None, cycle=None, verbose=False, on_mil=None):
+    def design(self, inputs, *, schedules=None, cycle=None, verbose=False):
         from f404.problems import F404_CYCLE, _solve_pycycle
 
         cyc = F404_CYCLE if cycle is None else cycle
-        return _solve_pycycle(inputs, verbose, schedules, on_mil=on_mil, cycle=cyc)
+        return _solve_pycycle(inputs, verbose, schedules, cycle=cyc)
 
     def sweep(
         self,
@@ -613,6 +661,14 @@ class PyCycleBackend:
             for k in keys
         }
 
+    def get_prob(self, engine):
+        return engine._prob
+
+    def restore_anchor(self, engine) -> None:
+        from f404.problems import _od_outputs
+
+        _od_outputs(engine._prob)[:] = engine.anchor
+
 
 class RustBackend:
     """Selectable Rust F404 solver backend implementing ADR-0016."""
@@ -644,14 +700,22 @@ class RustBackend:
 
         code = getattr(err, "code", "")
         msg = str(err)
+        reason = getattr(err, "reason", "") or ""
+        var = getattr(err, "variable", "") or ""
         if code == "off_map":
             return _attach_solve_error_attrs(OffTableError(msg), err)
         if stage in ("mil", "anchor"):
+            label = "SLS dry-mil anchor" if stage == "mil" else "SLS max-AB anchor"
             return _attach_solve_error_attrs(
-                AnchorConvergenceError(f"SLS {stage} anchor failed: {msg}"), err
+                AnchorConvergenceError(f"{label} failed: {msg}"), err
             )
         if code == "bad_input":
             return _attach_solve_error_attrs(InfeasibleDesignError(msg), err)
+        if "pinned at its bound" in reason or "pinned at its bound" in msg:
+            sat = (f"balance.{var}",) if var else ()
+            return _attach_solve_error_attrs(
+                InfeasibleDesignError(msg, saturated=sat), err
+            )
         return _attach_solve_error_attrs(DesignConvergenceError(msg), err)
 
     def _size_state_from_design(self, c_des, sol_des) -> dict[str, Any]:
@@ -672,7 +736,7 @@ class RustBackend:
         }
         return sizes
 
-    def design(self, inputs, *, schedules=None, cycle=None, verbose=False, on_mil=None):
+    def design(self, inputs, *, schedules=None, cycle=None, verbose=False):
         from f404.problems import (
             Engine,
             F404CycleSpec,
@@ -681,6 +745,7 @@ class RustBackend:
             MaxTt7TooLowError,
             MAX_AB_FN,
             MAX_Tt7,
+            _DESIGN_CLIP_TOL,
         )
 
         cyc = F404_CYCLE if cycle is None else cycle
@@ -725,8 +790,17 @@ class RustBackend:
         if sol_des is None:
             raise self._map_design_error(last_err, stage="design") from last_err
 
-        des_vals = _extract_canonical(sol_des)
-        des_hits = _check_saturated(des_vals, design_bounds, tol_frac=1e-4)
+        des_vals = _extract_canonical(sol_des, self._maps)
+        des_check_vals = dict(des_vals)
+        des_check_vals["FAR_core"] = sol_des["FAR"]
+        if "W" in design_bounds:
+            non_w = {k: v for k, v in design_bounds.items() if k != "W"}
+            des_hits = (
+                _check_saturated(des_check_vals, {"W": design_bounds["W"]}, tol_frac=BOUND_TOL_FRAC)
+                + _check_saturated(des_check_vals, non_w, tol_frac=_DESIGN_CLIP_TOL)
+            )
+        else:
+            des_hits = _check_saturated(des_check_vals, design_bounds, tol_frac=_DESIGN_CLIP_TOL)
         if des_hits:
             details = ", ".join(
                 f"balance.{name} = {val:.4g} ({side} bound {bnd:g})"
@@ -775,7 +849,7 @@ class RustBackend:
         except self._cs.SolveError as err:
             raise self._map_design_error(err, stage="mil") from err
 
-        mil_vals = _extract_canonical(sol_mil)
+        mil_vals = _extract_canonical(sol_mil, self._maps)
         tt6 = mil_vals["Tt6"]
         if inputs.max_Tt7 <= tt6:
             raise MaxTt7TooLowError(
@@ -799,7 +873,12 @@ class RustBackend:
         except self._cs.SolveError as err:
             raise self._map_design_error(err, stage="anchor") from err
 
-        ab_vals = _extract_canonical(sol_ab)
+        ab_vals = _extract_canonical(sol_ab, self._maps)
+        if verbose:
+            print(
+                f"Rust F404 design: Fn_mil={mil_vals['Fn']:.1f} lbf  "
+                f"Fn_maxAB={ab_vals['Fn']:.1f} lbf  W={des_vals['W']:.2f} lbm/s"
+            )
         anchor_state = {
             "sizes": sizes,
             "design_values": des_vals,
@@ -835,7 +914,7 @@ class RustBackend:
         tt4: float,
         tt7: float,
         strict: bool,
-    ) -> tuple[bool, dict[str, float], Optional[str], Optional[str]]:
+    ) -> tuple[bool, dict[str, float], Optional[str], Optional[str], dict[str, Any]]:
         state = engine.anchor
         eng = state["e_wet"] if mode == "wet" else state["e_dry"]
         x_start = state["x_wet"] if mode == "wet" else state["x_dry"]
@@ -852,34 +931,67 @@ class RustBackend:
         # Always start from fixed anchor/design guess (order-independent per ADR-0016 §2).
         try:
             sol = eng.solve(x0=x_start, **kwargs)
-        except self._cs.SolveError as first_err:
+        except self._cs.SolveError:
             # Retry from the design-point guess if the anchor guess failed.
             try:
                 sol = eng.solve(x0=eng.x0, **kwargs)
             except self._cs.SolveError as err:
-                tag = getattr(err, "code", None) or "SolveError"
-                return False, {}, None, tag
-            del first_err
+                code = getattr(err, "code", None) or "SolveError"
+                comp = getattr(err, "component", "") or ""
+                var = getattr(err, "variable", "") or ""
+                if mode == "wet":
+                    try:
+                        sol_d = state["e_dry"].solve(
+                            x0=state["x_dry"],
+                            alt=float(alt),
+                            MN=float(mach),
+                            dTs=float(dts),
+                            T4=float(tt4),
+                            strict=False,
+                        )
+                        if tt7 <= float(sol_d["mixer_duct.Tt"]):
+                            return False, {}, None, "target", {
+                                "newton_iters": getattr(err, "iterations", None),
+                                "final_residual": float(getattr(err, "residual", math.nan)),
+                                "bound_clipped": None,
+                                "bridge_failed": False,
+                            }
+                    except self._cs.SolveError:
+                        pass
+                tag = f"{code}:{comp}.{var}" if (comp and var) else code
+                return False, {}, None, tag, {
+                    "newton_iters": getattr(err, "iterations", None),
+                    "final_residual": float(getattr(err, "residual", math.nan)),
+                    "bound_clipped": None,
+                    "bridge_failed": False,
+                }
 
-        vals = _extract_canonical(sol)
+        vals = _extract_canonical(sol, self._maps)
+        diag = {
+            "newton_iters": int(sol.iterations),
+            "final_residual": float(sol.residual),
+            "bound_clipped": None,
+            "bridge_failed": False,
+        }
         hits = _check_saturated(
             vals, engine.od_bounds, unchecked_lower=engine.od_unchecked_lower
         )
         if hits:
-            return False, {}, None, f"bound:{hits[0][0]}"
+            diag["bound_clipped"] = ",".join(f"balance.{h[0]}" for h in hits)
+            return False, {}, None, f"bound:{hits[0][0]}", diag
 
         if abs(vals["T4"] - tt4) > _TARGET_TOL_DEGR:
-            return False, {}, None, "target"
+            return False, {}, None, "target", diag
         if mode == "wet":
             if abs(vals["T7"] - tt7) > _TARGET_TOL_DEGR:
-                return False, {}, None, "target"
+                return False, {}, None, "target", diag
         if not (0.0 < vals["eta_burner"] <= 1.0):
-            return False, {}, None, "eff_range"
+            return False, {}, None, "eff_range", diag
         if mode == "wet" and tt7 > vals["Tt6"]:
             if not (0.0 < vals["eta_ab"] <= 1.0):
-                return False, {}, None, "eff_range"
+                return False, {}, None, "eff_range", diag
 
-        return True, vals, _off_table_token(sol.off_map), None
+        return True, vals, _off_table_token(sol.off_map), None, diag
 
     def sweep(
         self,
@@ -902,7 +1014,6 @@ class RustBackend:
         alt = DEFAULT_ALTS if alt is None else alt
         dts = DEFAULT_DTS if dts is None else dts
 
-        del verbose, diagnostics
         cycle = engine.cycle
         if pla is not None:
             if throttle is not None:
@@ -935,15 +1046,19 @@ class RustBackend:
             in_cols = list(INPUT_COLUMNS)
 
         out_cols = list(_RUST_OD_OUTPUT_COLUMNS)
-        all_cols = in_cols + out_cols + ["off_table", FAILURE_COLUMN]
+        diag_cols = list(DIAGNOSTIC_COLUMNS) if diagnostics else []
+        all_cols = in_cols + out_cols + ["off_table", FAILURE_COLUMN] + diag_cols
         rows: dict[str, list[Any]] = {c: [] for c in all_cols}
+
+        if verbose:
+            print(f"Rust sweep matrix: {len(points)} points ({cycle_mode})")
 
         for pt in points:
             cmd = cycle.resolve_command(pt["power"], engine.inputs, cycle_mode, engine.schedules)
             pt_mode = cmd.mode
             tt4 = float(cmd.row_fields["T4_cmd"])
             tt7 = float(cmd.row_fields["T7_cmd"])
-            ok, vals, off_tok, fail_tag = self._solve_od_one(
+            ok, vals, off_tok, fail_tag, diag = self._solve_od_one(
                 engine,
                 mode=pt_mode,
                 alt=pt["alt"],
@@ -953,6 +1068,8 @@ class RustBackend:
                 tt7=tt7,
                 strict=strict,
             )
+            if verbose and not ok:
+                print(f"  FAIL alt={pt['alt']} dTs={pt['dTs']} MN={pt['MN']} {fail_tag}")
             rows["mode"].append(pt_mode)
             rows["converged"].append(bool(ok))
             rows["alt"].append(float(pt["alt"]))
@@ -966,6 +1083,8 @@ class RustBackend:
                 rows[c].append(float(vals[c]) if ok and c in vals else math.nan)
             rows["off_table"].append(off_tok if ok else None)
             rows[FAILURE_COLUMN].append(None if ok else fail_tag)
+            for dc in diag_cols:
+                rows[dc].append(diag[dc])
 
         deck = Deck(all_cols, rows)
         if out_dir is not None:
@@ -1014,6 +1133,16 @@ class RustBackend:
     def anchor_values(self, engine, keys: Sequence[str]) -> dict[str, float]:
         avals = engine.anchor["anchor_values"]
         return {k: float(avals[k]) for k in keys}
+
+    def get_prob(self, engine):
+        raise AttributeError(
+            "RustBackend does not expose an OpenMDAO Problem via Engine.prob; "
+            "use engine.backend.design_values(), mil_values(), or anchor_values()."
+        )
+
+    def restore_anchor(self, engine) -> None:
+        # RustBackend solves every point from fixed anchor/design guesses.
+        return None
 
 
 def get_backend(
