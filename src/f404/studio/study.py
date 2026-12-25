@@ -198,6 +198,7 @@ class DesignStudy:
 
         self.cycle = cycle
         self.solver = solver
+        self._gas_table_sha256 = None
         self._backend_args = {'solver': solver, 'data_dir': data_dir, 'gas_table': gas_table}
         self.base, self.schedules = _validate_cycle_args(cycle, base, schedules)
 
@@ -274,6 +275,10 @@ class DesignStudy:
                         f"when workers > 1 ({type(exc).__name__}: {exc})"
                     ) from exc
 
+        backend = get_backend(**self._backend_args)
+        if self.solver == 'rust':
+            self._gas_table_sha256 = backend.gas_table_sha256
+
         payloads = [
             (
                 idx,
@@ -291,7 +296,7 @@ class DesignStudy:
         all_rows = []
         if workers == 1:
             session = ProblemSession(
-                self.base, schedules=self.schedules, cycle=self.cycle, **self._backend_args,
+                self.base, schedules=self.schedules, cycle=self.cycle, _backend=backend,
             )
             for (idx, new_in, new_sched, in_row, raw_upd, od_pts, drv, diag) in payloads:
                 all_rows.extend(session.solve_case(
@@ -357,7 +362,7 @@ class DesignStudy:
         }
         if self.solver != 'pycycle':
             payload['solver'] = self.solver
-            payload['gas_table_sha256'] = get_backend(**self._backend_args).gas_table_sha256
+            payload['gas_table_sha256'] = self._gas_table_sha256   # None before run()
         if self.schedules is not None:
             payload['schedules'] = self.schedules.model_dump(mode='json')
         return payload
