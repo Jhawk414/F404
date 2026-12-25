@@ -245,8 +245,6 @@ class Engine:
         self._require_mutable()
         for k, v in kwargs.items():
             full = f"{self.scope}.{k}" if self.scope != self.title else k
-            if full in self.names:
-                raise ValueError(f"duplicate variable name {full!r}")
             var = self.const(v)
             self._register_name(full, var.idx)
             self._prog.set_name(var.idx, full)
@@ -259,7 +257,7 @@ class Engine:
         self._prog.add_input(v.idx)
         self.inputs.append(name)
         self.defaults.append(float(default))
-        self._register_name(name, v.idx)
+        self.names[name] = v.idx
         return v
 
     def unknown(
@@ -277,16 +275,17 @@ class Engine:
         self._prog.add_unknown(v.idx, float(lo), float(hi), float(scale))
         self.unk.append(name)
         self.x0.append(float(guess))
-        self._register_name(name, v.idx)
+        self.names[name] = v.idx
         return v
 
     def residual(self, name: str, v: Var) -> None:
         self._require_mutable()
-        if ("r:" + name) in self.names:
-            raise ValueError(f"duplicate variable name {'r:' + name!r}")
+        key = "r:" + name
+        if key in self.names:
+            raise ValueError(f"duplicate variable name {key!r}")
         v = self.const(v)
         self._prog.add_residual(v.idx)
-        self._register_name("r:" + name, v.idx)
+        self.names[key] = v.idx
         self._prog.set_name(v.idx, name)
 
     def require(self, v, lo: float, hi: float, why: str) -> None:

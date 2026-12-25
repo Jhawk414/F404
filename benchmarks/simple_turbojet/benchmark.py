@@ -197,6 +197,10 @@ def run_benchmark(data_dir: Path, *, coarse: bool = False) -> None:
             ("W", s["comp.W"], _scalar(prob[f"{name}.balance.W"])),
             ("A8", s["nozz.A8"], _scalar(prob[f"{name}.nozz.Throat:stat:area"])),
             ("SMN", s["comp.SMN"], _scalar(prob[f"{name}.comp.SMN"])),
+            ("comp.Wc", s["comp.Wc"], _scalar(prob[f"{name}.comp.Wc"])),
+            ("comp.Nc", s["comp.Nc"], _scalar(prob[f"{name}.comp.Nc"])),
+            ("turb.Wp", s["turb.Wp"], _scalar(prob[f"{name}.turb.Wp"])),
+            ("turb.Np", s["turb.Np"], _scalar(prob[f"{name}.turb.Np"])),
         ]
         for comp in ("comp", "burner", "turb"):
             pairs.append((f"{comp}.Tt", s[f"{comp}.Tt"], _scalar(prob[f"{name}.{comp}.Fl_O:tot:T"])))

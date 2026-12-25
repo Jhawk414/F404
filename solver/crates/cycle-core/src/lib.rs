@@ -143,7 +143,7 @@ mod tests {
         assert!((sol_x[0] - 3.0).abs() < 1e-11);
 
         let mut jac = vec![0.0];
-        totals_batch(&pg, &[9.0], &sol_x, vec![x], vec![u], &mut jac, 1).unwrap();
+        totals_batch(&pg, 1, &[9.0], &sol_x, vec![x], vec![u], &mut jac, 1).unwrap();
         assert!((jac[0] - 1.0 / 6.0).abs() < 1e-12);
     }
 

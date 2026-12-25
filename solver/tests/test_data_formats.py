@@ -183,4 +183,35 @@ def test_load_maps_rejects_bad_version_nan_axis_and_3d(tmp_path):
     with pytest.raises(SolveError) as exc:
         load_maps(p4)
     assert exc.value.code == "bad_input"
-    assert "3-D" in exc.value.reason
+
+    bad_stall = json.loads(json.dumps(base))
+    bad_stall["maps"]["AXI5"]["rline_stall"] = 50.0
+    p5 = tmp_path / "bad_stall.json"
+    p5.write_text(json.dumps(bad_stall), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p5)
+    assert exc.value.code == "bad_input"
+    assert "rline_stall" in exc.value.variable
+
+    empty_maps = dict(base, maps={})
+    p6 = tmp_path / "empty_maps.json"
+    p6.write_text(json.dumps(empty_maps), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p6)
+    assert exc.value.code == "bad_input"
+
+    extra_key = dict(base, unexpected=123)
+    p7 = tmp_path / "extra_key.json"
+    p7.write_text(json.dumps(extra_key), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p7)
+    assert exc.value.code == "bad_input"
+
+    axi_json = json.dumps(base["maps"]["AXI5"])
+    dup_json = f'{{"format_version": 1, "maps": {{"AXI5": {axi_json}, "AXI5": {axi_json}}}}}'
+    p8 = tmp_path / "dup_key.json"
+    p8.write_text(dup_json, encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p8)
+    assert exc.value.code == "bad_input"
+    assert "duplicate" in exc.value.reason

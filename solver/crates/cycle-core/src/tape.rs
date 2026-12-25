@@ -139,6 +139,7 @@ pub struct Program {
     pub tables: Vec<Table1D>,
     pub limits: Vec<Limit>,
     pub inputs: Vec<usize>,
+    pub outputs: Vec<usize>,
     pub residuals: Vec<usize>,
     pub unk: Vec<Unknown>,
     pub active: Vec<bool>,
@@ -162,6 +163,7 @@ impl Program {
             tables: Vec::new(),
             limits: Vec::new(),
             inputs: Vec::new(),
+            outputs: Vec::new(),
             residuals: Vec::new(),
             unk: Vec::new(),
             active: Vec::new(),
@@ -210,6 +212,9 @@ impl Program {
             );
         }
         self.names[var] = name.into();
+        if !self.outputs.contains(&var) {
+            self.outputs.push(var);
+        }
         Ok(())
     }
 
@@ -568,11 +573,31 @@ impl Program {
         self.report = report_ops;
         self.chunks = self.plan(&seeds, &need);
 
+        let check_inputs: Vec<usize> = self
+            .ops
+            .iter()
+            .filter(|o| o.kind == Kind::Check)
+            .map(|o| o.ins[0] as usize)
+            .collect();
+        let need_all = self.needed(
+            self.residuals
+                .iter()
+                .copied()
+                .chain(self.outputs.iter().copied())
+                .chain(check_inputs),
+        );
         self.unused_inputs = self
             .inputs
             .iter()
             .copied()
-            .filter(|&inp| self.reach(&[inp]).1.is_empty())
+            .filter(|&inp| {
+                if self.outputs.contains(&inp) || self.residuals.contains(&inp) {
+                    return false;
+                }
+                !self.ops.iter().enumerate().any(|(i, o)| {
+                    need_all[i] && o.inputs().iter().any(|&k| k as usize == inp)
+                })
+            })
             .collect();
         if !self.unused_inputs.is_empty() {
             let names: Vec<&str> = self
@@ -587,7 +612,7 @@ impl Program {
                 self.unused_inputs.len() as f64,
                 0.0,
                 0.0,
-                &format!("input(s) do not affect any operation: {}", names.join(", ")),
+                &format!("input(s) do not affect any residual, check, or named output: {}", names.join(", ")),
             );
         }
         self.finished = true;

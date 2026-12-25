@@ -350,35 +350,21 @@ impl PyProgram {
             None
         };
 
-        let statuses = py
-            .allow_threads(|| {
-                catch_unwind(AssertUnwindSafe(|| {
-                    solve_batch(
-                        &self.inner,
-                        &inp_vec,
-                        &mut x_vec,
-                        v_vec.as_deref_mut(),
-                        chain,
-                        strict,
-                        threads.max(1),
-                        block,
-                    )
-                }))
-            })
-            .map_err(|_| {
-                solve_err_to_py(
-                    py,
-                    SolveError::new(
-                        ErrorCode::InvalidModel,
-                        "core",
-                        "",
-                        f64::NAN,
-                        f64::NAN,
-                        f64::NAN,
-                        "internal panic in solver core",
-                    ),
+        let statuses = guard(py, || {
+            Ok(py.allow_threads(|| {
+                solve_batch(
+                    &self.inner,
+                    n,
+                    &inp_vec,
+                    &mut x_vec,
+                    v_vec.as_deref_mut(),
+                    chain,
+                    strict,
+                    threads.max(1),
+                    block,
                 )
-            })?;
+            }))
+        })?;
 
         let flags: Vec<u64> = statuses.iter().map(|s| s.flags).collect();
         let iters: Vec<usize> = statuses.iter().map(|s| s.iterations).collect();
@@ -441,6 +427,7 @@ impl PyProgram {
         guard(py, || {
             totals_batch(
                 &self.inner,
+                n,
                 &inp_vec,
                 &x_vec,
                 of,

@@ -18,8 +18,8 @@ pub const GAS_FORMAT_VERSION: u32 = 1;
 const REQUIRED_PROPS: [&str; 5] = ["h", "S", "gamma", "rho", "R"];
 
 #[cold]
-fn bad_data<T>(comp: &str, var: &str, reason: impl Into<String>) -> Result<T> {
-    Err(Box::new(SolveError::new(
+fn bad_data_err(comp: &str, var: &str, reason: impl Into<String>) -> Box<SolveError> {
+    Box::new(SolveError::new(
         ErrorCode::BadInput,
         comp,
         var,
@@ -27,7 +27,12 @@ fn bad_data<T>(comp: &str, var: &str, reason: impl Into<String>) -> Result<T> {
         f64::NAN,
         f64::NAN,
         reason,
-    )))
+    ))
+}
+
+#[cold]
+fn bad_data<T>(comp: &str, var: &str, reason: impl Into<String>) -> Result<T> {
+    Err(bad_data_err(comp, var, reason))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -175,8 +180,7 @@ impl GasTable {
             .and_then(|s| s.to_str())
             .unwrap_or("gas_table");
         let bytes = fs::read(path_ref)
-            .map_err(|e| SolveError::new(ErrorCode::BadInput, "data", "gas_table", f64::NAN, f64::NAN, f64::NAN, format!("cannot read gas table '{label}': {e}")))
-            .map_err(Box::new)?;
+            .map_err(|e| bad_data_err("data", "gas_table", format!("cannot read gas table '{label}': {e}")))?;
         Self::from_bytes(&bytes, label)
     }
 
@@ -224,7 +228,7 @@ impl GasTable {
             );
         }
         let header: GasHeader = serde_json::from_slice(&bytes[12..header_end])
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "gas_table.header", f64::NAN, f64::NAN, f64::NAN, format!("{label}: invalid JSON header: {e}"))))?;
+            .map_err(|e| bad_data_err("data", "gas_table.header", format!("{label}: invalid JSON header: {e}")))?;
 
         let payload = &bytes[header_end..];
         let actual_sha = sha256_hex(payload);
@@ -245,15 +249,15 @@ impl GasTable {
             .checked_mul(np)
             .and_then(|v| v.checked_mul(nt))
             .and_then(|v| v.checked_mul(n_props))
-            .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, "data", "gas_table.grid_sizes", f64::NAN, f64::NAN, f64::NAN, format!("{label}: grid size overflows usize"))))?;
+            .ok_or_else(|| bad_data_err("data", "gas_table.grid_sizes", format!("{label}: grid size overflows usize")))?;
         let total_f64 = nf
             .checked_add(np)
             .and_then(|v| v.checked_add(nt))
             .and_then(|v| v.checked_add(n_data))
-            .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, "data", "gas_table.grid_sizes", f64::NAN, f64::NAN, f64::NAN, format!("{label}: total element count overflows usize"))))?;
+            .ok_or_else(|| bad_data_err("data", "gas_table.grid_sizes", format!("{label}: total element count overflows usize")))?;
         let expected_bytes = total_f64
             .checked_mul(8)
-            .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, "data", "gas_table.payload", f64::NAN, f64::NAN, f64::NAN, format!("{label}: payload byte count overflows usize"))))?;
+            .ok_or_else(|| bad_data_err("data", "gas_table.payload", format!("{label}: payload byte count overflows usize")))?;
         if payload.len() != expected_bytes {
             return fail(
                 ErrorCode::BadInput,
@@ -315,17 +319,7 @@ impl GasTable {
                 .properties
                 .iter()
                 .position(|p| p == name)
-                .ok_or_else(|| {
-                    Box::new(SolveError::new(
-                        ErrorCode::BadInput,
-                        "data",
-                        "gas_table.properties",
-                        f64::NAN,
-                        f64::NAN,
-                        f64::NAN,
-                        format!("{label}: missing required property '{name}'"),
-                    ))
-                })
+                .ok_or_else(|| bad_data_err("data", "gas_table.properties", format!("{label}: missing required property '{name}'")))
         };
         let prop_idx = PropIndex {
             h: find_prop(REQUIRED_PROPS[0])?,
@@ -394,7 +388,7 @@ impl GasTable {
         header.grid_sizes = [self.far.len(), self.p.len(), self.t.len()];
         header.payload_sha256 = sha256_hex(&payload);
         let header_bytes = serde_json::to_vec(&header)
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "gas_table.header", f64::NAN, f64::NAN, f64::NAN, format!("cannot serialize gas table header: {e}"))))?;
+            .map_err(|e| bad_data_err("data", "gas_table.header", format!("cannot serialize gas table header: {e}")))?;
         let header_len: u32 = header_bytes
             .len()
             .try_into()
@@ -445,13 +439,13 @@ impl AtmosphereTable {
             .and_then(|s| s.to_str())
             .unwrap_or("atmosphere");
         let text = fs::read_to_string(path_ref)
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "atmosphere", f64::NAN, f64::NAN, f64::NAN, format!("cannot read atmosphere file '{label}': {e}"))))?;
+            .map_err(|e| bad_data_err("data", "atmosphere", format!("cannot read atmosphere file '{label}': {e}")))?;
         Self::from_json(&text, label)
     }
 
     pub fn from_json(text: &str, label: &str) -> Result<Self> {
         let raw: AtmosphereFile = serde_json::from_str(text)
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "atmosphere", f64::NAN, f64::NAN, f64::NAN, format!("{label}: invalid atmosphere JSON: {e}"))))?;
+            .map_err(|e| bad_data_err("data", "atmosphere", format!("{label}: invalid atmosphere JSON: {e}")))?;
         if raw.format_version != 1 {
             return fail(
                 ErrorCode::BadInput,
@@ -498,24 +492,57 @@ impl AtmosphereTable {
     }
 }
 
+fn deserialize_unique_maps<'de, D>(
+    deserializer: D,
+) -> std::result::Result<HashMap<String, RawComponentMap>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct UniqueMapVisitor;
+    impl<'de> serde::de::Visitor<'de> for UniqueMapVisitor {
+        type Value = HashMap<String, RawComponentMap>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a map collection object with unique map names")
+        }
+        fn visit_map<A>(self, mut access: A) -> std::result::Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut out = HashMap::new();
+            while let Some((k, v)) = access.next_entry::<String, RawComponentMap>()? {
+                if out.contains_key(&k) {
+                    return Err(serde::de::Error::custom(format!("duplicate map name '{k}'")));
+                }
+                out.insert(k, v);
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_map(UniqueMapVisitor)
+}
+
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MapCollectionFile {
     format_version: Option<u32>,
     #[serde(default)]
     attribution: String,
+    #[serde(deserialize_with = "deserialize_unique_maps")]
     maps: HashMap<String, RawComponentMap>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawComponentMap {
+    kind: String,
     #[serde(default)]
-    kind: Option<String>,
+    alpha_slice: Option<usize>,
     #[serde(default)]
     attribution: Option<String>,
     #[serde(default)]
     defaults: HashMap<String, f64>,
     axes: HashMap<String, Vec<f64>>,
-    tables: HashMap<String, serde_json::Value>,
+    tables: HashMap<String, Vec<Vec<f64>>>,
     #[serde(default)]
     rline_stall: Option<f64>,
 }
@@ -564,18 +591,18 @@ impl ComponentMap {
         let x = self
             .axes
             .get(x_name)
-            .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, &self.name, x_name, f64::NAN, f64::NAN, f64::NAN, "missing map x axis")))?;
+            .ok_or_else(|| bad_data_err(&self.name, x_name, "missing map x axis"))?;
         let y = self
             .axes
             .get(y_name)
-            .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, &self.name, y_name, f64::NAN, f64::NAN, f64::NAN, "missing map y axis")))?;
+            .ok_or_else(|| bad_data_err(&self.name, y_name, "missing map y axis"))?;
         validate_strictly_increasing(x, x_name, &self.name)?;
         validate_strictly_increasing(y, y_name, &self.name)?;
         for &tbl in req_tables {
             let grid = self
                 .tables
                 .get(tbl)
-                .ok_or_else(|| Box::new(SolveError::new(ErrorCode::BadInput, &self.name, tbl, f64::NAN, f64::NAN, f64::NAN, "missing required map table")))?;
+                .ok_or_else(|| bad_data_err(&self.name, tbl, "missing required map table"))?;
             if grid.len() != x.len() {
                 return fail(
                     ErrorCode::BadInput,
@@ -603,8 +630,17 @@ impl ComponentMap {
             }
         }
         if let Some(rs) = self.rline_stall {
-            if !rs.is_finite() {
-                return bad_data(&self.name, "rline_stall", "rline_stall must be finite");
+            let (lo, hi) = (y[0], y[y.len() - 1]);
+            if !rs.is_finite() || (self.kind == "compressor" && (rs < lo || rs > hi)) {
+                return fail(
+                    ErrorCode::BadInput,
+                    &self.name,
+                    "rline_stall",
+                    rs,
+                    lo,
+                    hi,
+                    "rline_stall must be finite and lie inside the RlineMap axis",
+                );
             }
         }
         Ok(())
@@ -618,25 +654,17 @@ impl ComponentMap {
             .and_then(|s| s.to_str())
             .unwrap_or("maps.json");
         let text = fs::read_to_string(path_ref)
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "maps", f64::NAN, f64::NAN, f64::NAN, format!("cannot read maps file '{label}': {e}"))))?;
+            .map_err(|e| bad_data_err("data", "maps", format!("cannot read maps file '{label}': {e}")))?;
         Self::load_maps_json(&text, label)
     }
 
-    /// Parse and validate a JSON map collection, rejecting 3-D tables and bad versions.
+    /// Parse and validate a JSON map collection, rejecting 3-D tables, duplicates, and bad versions.
     pub fn load_maps_json(text: &str, label: &str) -> Result<Vec<ComponentMap>> {
         let collection: MapCollectionFile = serde_json::from_str(text)
-            .map_err(|e| Box::new(SolveError::new(ErrorCode::BadInput, "data", "maps", f64::NAN, f64::NAN, f64::NAN, format!("{label}: invalid maps JSON: {e}"))))?;
-        let fmt_ver = collection.format_version.ok_or_else(|| {
-            Box::new(SolveError::new(
-                ErrorCode::BadInput,
-                "data",
-                "format_version",
-                f64::NAN,
-                f64::NAN,
-                f64::NAN,
-                format!("{label}: missing format_version field"),
-            ))
-        })?;
+            .map_err(|e| bad_data_err("data", "maps", format!("{label}: invalid maps JSON: {e}")))?;
+        let fmt_ver = collection
+            .format_version
+            .ok_or_else(|| bad_data_err("data", "format_version", format!("{label}: missing format_version field")))?;
         if fmt_ver != 1 {
             return fail(
                 ErrorCode::BadInput,
@@ -648,82 +676,27 @@ impl ComponentMap {
                 &format!("{label}: unsupported maps format_version {fmt_ver}"),
             );
         }
+        if collection.maps.is_empty() {
+            return bad_data("data", "maps", format!("{label}: maps collection is empty"));
+        }
 
         let mut names: Vec<String> = collection.maps.keys().cloned().collect();
         names.sort();
         let mut out = Vec::with_capacity(names.len());
         for name in names {
             let raw = &collection.maps[&name];
-            let kind = match raw.kind.as_deref() {
-                Some(k) => k.to_string(),
-                None => {
-                    return bad_data(&name, "kind", format!("{label}: missing map kind for '{name}'"));
-                }
-            };
-            let mut tables_2d: HashMap<String, Vec<Vec<f64>>> = HashMap::new();
-            for (tname, val) in &raw.tables {
-                let rows = val.as_array().ok_or_else(|| {
-                    Box::new(SolveError::new(
-                        ErrorCode::BadInput,
-                        &name,
-                        tname,
-                        f64::NAN,
-                        f64::NAN,
-                        f64::NAN,
-                        "map table must be a 2-D array of finite numbers",
-                    ))
-                })?;
-                let mut parsed_rows = Vec::with_capacity(rows.len());
-                for row_val in rows {
-                    let cols = row_val.as_array().ok_or_else(|| {
-                        Box::new(SolveError::new(
-                            ErrorCode::BadInput,
-                            &name,
-                            tname,
-                            f64::NAN,
-                            f64::NAN,
-                            f64::NAN,
-                            "map table must be a 2-D array of finite numbers",
-                        ))
-                    })?;
-                    let mut parsed_cols = Vec::with_capacity(cols.len());
-                    for cell in cols {
-                        if cell.is_array() {
-                            return bad_data(
-                                &name,
-                                tname,
-                                "3-D map tables are not supported; export a single 2-D alpha slice",
-                            );
-                        }
-                        let num = cell.as_f64().ok_or_else(|| {
-                            Box::new(SolveError::new(
-                                ErrorCode::BadInput,
-                                &name,
-                                tname,
-                                f64::NAN,
-                                f64::NAN,
-                                f64::NAN,
-                                "map table entry is not a finite number",
-                            ))
-                        })?;
-                        parsed_cols.push(num);
-                    }
-                    parsed_rows.push(parsed_cols);
-                }
-                tables_2d.insert(tname.clone(), parsed_rows);
-            }
-
+            let _ = raw.alpha_slice;
             let map = ComponentMap {
                 format_version: fmt_ver,
                 name,
-                kind,
+                kind: raw.kind.clone(),
                 attribution: raw
                     .attribution
                     .clone()
                     .unwrap_or_else(|| collection.attribution.clone()),
                 defaults: raw.defaults.clone(),
                 axes: raw.axes.clone(),
-                tables: tables_2d,
+                tables: raw.tables.clone(),
                 rline_stall: raw.rline_stall,
             };
             map.validate()?;

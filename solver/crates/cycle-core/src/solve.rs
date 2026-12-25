@@ -504,6 +504,7 @@ pub struct PointStatus {
 #[allow(clippy::too_many_arguments)]
 pub fn solve_batch(
     pg: &Program,
+    n: usize,
     inputs: &[f64],
     x: &mut [f64],
     mut all_vars: Option<&mut [f64]>,
@@ -515,13 +516,9 @@ pub fn solve_batch(
     let ni = pg.inputs.len();
     let nu = pg.unk.len();
     let nv = pg.init.len();
-    let n = if ni > 0 { inputs.len() / ni } else { x.len() / nu.max(1) };
+    // Default block depends only on n (never threads) so chain=True is thread-count invariant.
     let blk = if block == 0 {
-        if threads <= 1 || n <= 1 {
-            n.max(1)
-        } else {
-            ((n + threads * 4 - 1) / (threads * 4)).clamp(1, 64)
-        }
+        64.min(n.max(1))
     } else {
         block
     };
@@ -773,6 +770,7 @@ impl TotalsPlan {
 /// Evaluate total derivatives across `n` converged points.
 pub fn totals_batch(
     pg: &Program,
+    n: usize,
     inputs: &[f64],
     x: &[f64],
     of: Vec<usize>,
@@ -784,7 +782,6 @@ pub fn totals_batch(
     let ni = pg.inputs.len();
     let nu = pg.unk.len();
     let stride_j = plan.of.len() * plan.nw;
-    let n = if ni > 0 { inputs.len() / ni } else { x.len() / nu.max(1) };
     if x.len() != n * nu {
         return fail(
             ErrorCode::BadInput,

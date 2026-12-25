@@ -211,3 +211,38 @@ def test_python_api_guardrails(turbojet):
     with pytest.raises(SolveError) as exc:
         od.totals(["Fn"], ["cmd"], np.zeros((1, len(od.unk) + 1)), inp)
     assert exc.value.code == "bad_input"
+
+    # Zero-input, zero-unknown engine solves cleanly
+    e_empty = Engine("empty", gas, atm)
+    e_empty.name(val=42.0)
+    e_empty.finish()
+    assert e_empty.solve()["val"] == pytest.approx(42.0)
+
+    # Dead input feeding only an unnamed op rejected
+    e_dead_op = Engine("dead_op", gas, atm)
+    d1 = e_dead_op.input("d1", 1.0)
+    d2 = e_dead_op.input("d2", 2.0)
+    _ = d2 * 2.0  # unnamed, unused result
+    e_dead_op.name(out=d1 * 3.0)
+    with pytest.raises(SolveError) as exc:
+        e_dead_op.finish()
+    assert exc.value.code == "invalid_model"
+    assert "d2" in exc.value.reason
+
+    # Input exposed directly as a named output is accepted
+    e_pass = Engine("pass", gas, atm)
+    p1 = e_pass.input("p1", 7.0)
+    e_pass.name(echo=p1)
+    e_pass.finish()
+    assert e_pass.solve(p1=9.0)["echo"] == pytest.approx(9.0)
+
+
+def test_chain_is_thread_count_invariant(turbojet):
+    _des, _sd, od, *_ = turbojet
+    cmds = np.linspace(11000.0, 4000.0, 150)
+    x1, v1, f1, _i1, _r1, e1 = od.solve_many(dict(cmd=cmds), chain=True, threads=1)
+    x4, v4, f4, _i4, _r4, e4 = od.solve_many(dict(cmd=cmds), chain=True, threads=4)
+    assert np.array_equal(f1, f4)
+    assert np.array_equal(x1, x4)
+    assert np.array_equal(v1, v4)
+    assert [e is None for e in e1] == [e is None for e in e4]
