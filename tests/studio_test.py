@@ -667,10 +667,10 @@ def test_rust_totals_match_central_differences_for_every_input():
 
 @needs_rust
 def test_rust_warns_once_per_table_grid_line(rust_engine):
-    def knots(engine, wrt, points):
+    def knots(engine, wrt, points, of=('Fn', 'W'), derived=None):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
-            studio.sensitivities(engine, wrt, ['Fn', 'W'], points)
+            studio.sensitivities(engine, wrt, of, points, derived=derived)
         return [str(w.message) for w in caught if w.category is studio.TableKnotWarning]
 
     # SLS mil sits on six map grid lines. The second point repeats them.
@@ -690,6 +690,8 @@ def test_rust_warns_once_per_table_grid_line(rust_engine):
     # No warning when nothing requested depends on the tables.
     assert knots(rust_engine, [], [sls_mil]) == []
     assert knots(rust_engine, ['ab_eff_ref'], [sls_mil]) == []
+    # A finite-differenced output spans the grid lines too.
+    assert len(knots(rust_engine, ['hpc_PR'], [sls_mil], ['fuel'], {'fuel': _spec_fuel})) == 6
 
     # 2900 R is a gas-table line: it matters when the command moves with an input.
     dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': 2900.0}
@@ -729,5 +731,6 @@ def test_rust_study_deck_columns():
     assert list(dk['converged']) == [True, True, False]
     assert dk['newton_iters'][0] > 0 and dk['final_residual'][0] < 1e-9
     assert dk['bound_clipped'][2].startswith('balance.')
+    study._backend_args = None   # the hash comes from the run, not from reading the file again
     config = study.resolved_config()
     assert config['solver'] == 'rust' and len(config['gas_table_sha256']) == 64

@@ -1316,7 +1316,8 @@ class RustBackend:
                 if name in od_in and slopes[:, k].any():
                     knots.update(self._gas_knot(f"T{name.lower()}", od_in[name]))
             knots.update(self._map_knots(sol))
-        if not J[rows].any():  # no derivative passes through the tables
+        # Zero derivatives do not depend on the tables. Derived ones are differenced later, so keep them.
+        if not (J[rows].any() or (wrt and is_derived.any())):
             knots = {}
         needs_fd = np.repeat(is_derived[:, None], len(wrt), axis=1)
         return PointResult(y, J=J * scales[:, None], needs_fd=needs_fd, linear_solves=1, knots=knots)
