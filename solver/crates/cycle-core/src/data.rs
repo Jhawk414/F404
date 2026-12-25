@@ -358,6 +358,51 @@ impl GasTable {
             }
         }
 
+        // Check linear FAR extrapolation at far_extrap_limit (negative weight can flip slopes).
+        if header.far_extrap_limit > far_max {
+            let f0 = far[nf - 2];
+            let f1 = far[nf - 1];
+            let w = (header.far_extrap_limit - f0) / (f1 - f0);
+            for pi in 0..np {
+                let base0 = ((nf - 2) * np + pi) * nt * n_props;
+                let base1 = ((nf - 1) * np + pi) * nt * n_props;
+                for ti in 1..nt {
+                    let prev_h0 = values[base0 + (ti - 1) * n_props + prop_idx.h];
+                    let prev_h1 = values[base1 + (ti - 1) * n_props + prop_idx.h];
+                    let curr_h0 = values[base0 + ti * n_props + prop_idx.h];
+                    let curr_h1 = values[base1 + ti * n_props + prop_idx.h];
+                    let prev_h = prev_h0 + w * (prev_h1 - prev_h0);
+                    let curr_h = curr_h0 + w * (curr_h1 - curr_h0);
+                    if curr_h <= prev_h {
+                        return bad_data(
+                            "data",
+                            "gas_table.h",
+                            format!(
+                                "{label}: enthalpy h(T) is not strictly increasing at FAR=far_extrap_limit ({}), P[{pi}], T[{ti}]",
+                                header.far_extrap_limit
+                            ),
+                        );
+                    }
+                    let prev_s0 = values[base0 + (ti - 1) * n_props + prop_idx.s];
+                    let prev_s1 = values[base1 + (ti - 1) * n_props + prop_idx.s];
+                    let curr_s0 = values[base0 + ti * n_props + prop_idx.s];
+                    let curr_s1 = values[base1 + ti * n_props + prop_idx.s];
+                    let prev_s = prev_s0 + w * (prev_s1 - prev_s0);
+                    let curr_s = curr_s0 + w * (curr_s1 - curr_s0);
+                    if curr_s <= prev_s {
+                        return bad_data(
+                            "data",
+                            "gas_table.S",
+                            format!(
+                                "{label}: entropy S(T) is not strictly increasing at FAR=far_extrap_limit ({}), P[{pi}], T[{ti}]",
+                                header.far_extrap_limit
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+
         Ok(Self {
             header,
             far,

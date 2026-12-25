@@ -31,6 +31,7 @@ class ComponentMap:
     x_name: str
     y_name: str
     defaults: Mapping[str, float]
+    alpha_slice: int = 0
     rline_stall: Optional[float] = None
     attribution: str = DEFAULT_ATTRIBUTION
 
@@ -138,6 +139,7 @@ def load_maps(path: os.PathLike) -> Dict[str, ComponentMap]:
             x_name=x_name,
             y_name=y_name,
             defaults=dict(entry.get("defaults", {})),
+            alpha_slice=int(entry.get("alpha_slice", 0)),
             rline_stall=entry.get("rline_stall"),
             attribution=entry.get("attribution", DEFAULT_ATTRIBUTION),
         )
