@@ -31,8 +31,8 @@ from f404.sweep_utils import (
 )
 
 SUPPORTED_SOLVERS = ("pycycle", "rust")
-REQUIRED_SOLVER_MIN = (0, 2, 0)
-REQUIRED_SOLVER_MAX = (0, 3, 0)
+REQUIRED_SOLVER_MIN = (0, 3, 0)
+REQUIRED_SOLVER_MAX = (0, 4, 0)
 
 # Exact filenames inside data_dir (ADR-0016 §1; never selected by globbing).
 DEFAULT_GAS_TABLE_NAME = "air_jeta_full.gtgas"
@@ -700,7 +700,6 @@ class RustBackend:
 
         code = getattr(err, "code", "")
         msg = str(err)
-        reason = getattr(err, "reason", "") or ""
         var = getattr(err, "variable", "") or ""
         if code == "off_map":
             return _attach_solve_error_attrs(OffTableError(msg), err)
@@ -711,7 +710,7 @@ class RustBackend:
             )
         if code == "bad_input":
             return _attach_solve_error_attrs(InfeasibleDesignError(msg), err)
-        if "pinned at its bound" in reason or "pinned at its bound" in msg:
+        if code == "at_bound":
             rev_map = {rname: cname for cname, rname in _RUST_VAR_MAP.items()}
             rev_map["fan.W"] = "W"
             canon = rev_map.get(var)
@@ -788,7 +787,7 @@ class RustBackend:
                 break
             except self._cs.SolveError as err:
                 last_err = err
-                if getattr(err, "code", "") not in ("domain", "not_converged", "singular"):
+                if getattr(err, "code", "") not in ("domain", "at_bound", "not_converged", "singular"):
                     raise self._map_design_error(err, stage="design") from err
         if sol_des is None:
             raise self._map_design_error(last_err, stage="design") from last_err

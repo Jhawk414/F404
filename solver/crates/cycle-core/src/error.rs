@@ -12,6 +12,8 @@ pub enum ErrorCode {
     OffMap = 4,
     Singular = 5,
     InvalidModel = 6,
+    /// Newton stopped short with an unknown clamped at its bound.
+    AtBound = 7,
 }
 
 impl ErrorCode {
@@ -23,6 +25,7 @@ impl ErrorCode {
             ErrorCode::OffMap => "off_map",
             ErrorCode::Singular => "singular",
             ErrorCode::InvalidModel => "invalid_model",
+            ErrorCode::AtBound => "at_bound",
         }
     }
 }
