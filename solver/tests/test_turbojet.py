@@ -137,12 +137,77 @@ def test_bad_inputs_raise_structured_errors(turbojet, label, target, kwargs, exp
 
 
 def test_python_api_guardrails(turbojet):
-    _des, sd, od, gas, atm, _maps = turbojet
+    des, sd, od, gas, atm, _maps = turbojet
     with pytest.raises(KeyError, match="unknown input"):
         od.solve(altt=0.0)
     with pytest.raises(KeyError, match="close names"):
         _ = sd["comp.Tt3"]
+    with pytest.raises(ValueError, match="single point"):
+        od.solve(cmd=[8000.0, 9000.0])
+    # Solution behaves as a proper Mapping
+    assert "Fn" in sd
+    assert sd.get("Fn") == pytest.approx(11800.0)
+    assert sd.get("missing_var") is None
+    assert len(sd) == len(sd.names)
+
+    # Guard __bool__, __lt__, __eq__, __ne__
+    e = Engine("guard", gas, atm)
+    a = e.input("a", 1.0)
     with pytest.raises(TypeError, match="truth value"):
-        e = Engine("guard", gas, atm)
-        a = e.input("a", 1.0)
         _ = bool(a > 0.0)
+    with pytest.raises(TypeError, match="truth value"):
+        _ = bool(a == 0.0)
+    with pytest.raises(TypeError, match="truth value"):
+        _ = bool(a != 0.0)
+
+    # Cross-engine Var rejected
+    e2 = Engine("other", gas, atm)
+    b = e2.input("b", 5.0)
+    with pytest.raises(ValueError, match="cannot mix"):
+        _ = a + b
+
+    # Duplicate names rejected
+    with pytest.raises(ValueError, match="duplicate"):
+        e.input("a", 2.0)
+    e.name(out=a * 2.0)
+    e.finish()
+
+    # Mutating after finish() rejected
+    with pytest.raises(RuntimeError, match="after finish"):
+        e.name(late=a * 3.0)
+
+    # Zero-unknown engine solves cleanly
+    sol0 = e.solve(a=4.0)
+    assert sol0["out"] == pytest.approx(8.0)
+
+    # Dead input rejected at finish()
+    e_dead = Engine("dead", gas, atm)
+    x = e_dead.input("x", 1.0)
+    e_dead.input("unused", 2.0)
+    e_dead.name(y=x * 2.0)
+    with pytest.raises(SolveError) as exc:
+        e_dead.finish()
+    assert exc.value.code == "invalid_model"
+
+    # Overflowing output raises Domain instead of returning inf
+    from cycle_solver import exp
+    e_inf = Engine("inf", gas, atm)
+    z = e_inf.input("z", 1000.0)
+    e_inf.name(big=exp(z))
+    e_inf.finish()
+    with pytest.raises(SolveError) as exc:
+        e_inf.solve(z=1000.0)
+    assert exc.value.code == "domain"
+
+    # through_design rejects typos and colliding names
+    inp = dict(alt=5000.0, MN=0.2, dTs=0.0, cmd=8000.0)
+    so = od.solve(**inp)
+    with pytest.raises(KeyError, match="T4_tagret"):
+        through_design(des, od, ["TSFC"], ["T4_tagret"], sd.x, so.x, None, inp)
+    with pytest.raises(ValueError, match="colliding"):
+        through_design(des, od, ["TSFC"], ["OD:alt", "alt"], sd.x, so.x, None, inp)
+
+    # totals() rejects wrong x shape
+    with pytest.raises(SolveError) as exc:
+        od.totals(["Fn"], ["cmd"], np.zeros((1, len(od.unk) + 1)), inp)
+    assert exc.value.code == "bad_input"

@@ -1,11 +1,12 @@
 """Python tracing API over the Rust cycle core."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from cycle_solver._cycle_core import AtmosphereTable, GasTable, Program, SolveError
+from cycle_solver._cycle_core import AtmosphereTable, GasTable, Program
 
 # Unit conversion constants matching pyCycle / OpenMDAO
 DEGR = 1.0 / 1.8
@@ -97,7 +98,7 @@ class Var:
             "freeze at trace time. Use maximum() or a schedule table instead."
         )
 
-    __lt__ = __gt__ = __le__ = __ge__ = lambda self, other: self.__bool__()
+    __lt__ = __gt__ = __le__ = __ge__ = __eq__ = __ne__ = lambda self, other: self.__bool__()
 
 
 def sqrt(x):
@@ -141,8 +142,8 @@ class Static:
     a: Var
 
 
-class Solution(dict):
-    """Converged point mapping variable names to float values, with metadata."""
+class Solution(Mapping):
+    """Immutable converged point mapping variable names to float values, with metadata."""
 
     def __init__(
         self,
@@ -153,7 +154,6 @@ class Solution(dict):
         iterations: int,
         residual: float,
     ) -> None:
-        super().__init__()
         self.names = names
         self.values = values
         self.x = x
@@ -161,12 +161,21 @@ class Solution(dict):
         self.iterations = iterations
         self.residual = residual
 
-    def __missing__(self, key: str) -> float:
+    def __getitem__(self, key: str) -> float:
         if key not in self.names:
             tail = key.split(".")[-1]
             close = [n for n in self.names if tail in n][:8]
             raise KeyError(f"{key!r}; close names: {close}")
         return float(self.values[self.names[key]])
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+    def __repr__(self) -> str:
+        return f"Solution(vars={len(self.names)}, iters={self.iterations}, res={self.residual:.2e}, off_map={self.off_map!r})"
 
 
 class Engine:
@@ -196,14 +205,29 @@ class Engine:
         idx_to_name = {v: k for k, v in self.names.items()}
         return [idx_to_name.get(i, str(i)) for i in self._prog.unused_inputs]
 
+    def _require_mutable(self) -> None:
+        if self.done:
+            raise RuntimeError("cannot modify an Engine after finish() has been called")
+
+    def _register_name(self, full: str, idx: int) -> None:
+        if full in self.names:
+            raise ValueError(f"duplicate variable name {full!r}")
+        self.names[full] = idx
+
     # -- tracing
     def var(self, init: float = 0.0, name: str = "") -> Var:
+        self._require_mutable()
         idx = self._prog.add_var(float(init), name)
         return Var(self, idx)
 
     def const(self, x) -> Var:
         if isinstance(x, Var):
+            if x.engine is not self:
+                raise ValueError(
+                    f"cannot mix a Var from engine {x.engine.title!r} into {self.title!r}"
+                )
             return x
+        self._require_mutable()
         fx = float(x)
         key = fx.hex()
         if key not in self._const:
@@ -211,24 +235,31 @@ class Engine:
         return self._const[key]
 
     def op(self, kind: int, *args, param: int = 0, nout: int = 1):
+        self._require_mutable()
         in_idx = [self.const(a).idx for a in args]
         outs = [self.var(0.0, f"{self.scope} intermediate") for _ in range(nout)]
         self._prog.add_op(kind, int(param), in_idx, [o.idx for o in outs], self.scope)
         return outs[0] if nout == 1 else outs
 
     def name(self, **kwargs) -> None:
+        self._require_mutable()
         for k, v in kwargs.items():
             full = f"{self.scope}.{k}" if self.scope != self.title else k
+            if full in self.names:
+                raise ValueError(f"duplicate variable name {full!r}")
             var = self.const(v)
-            self.names[full] = var.idx
+            self._register_name(full, var.idx)
             self._prog.set_name(var.idx, full)
 
     def input(self, name: str, default: float) -> Var:
+        self._require_mutable()
+        if name in self.names:
+            raise ValueError(f"duplicate variable name {name!r}")
         v = self.var(default, name)
         self._prog.add_input(v.idx)
         self.inputs.append(name)
         self.defaults.append(float(default))
-        self.names[name] = v.idx
+        self._register_name(name, v.idx)
         return v
 
     def unknown(
@@ -239,19 +270,27 @@ class Engine:
         hi: float = 1e30,
         scale: float = 0.0,
     ) -> Var:
+        self._require_mutable()
+        if name in self.names:
+            raise ValueError(f"duplicate variable name {name!r}")
         v = self.var(guess, name)
         self._prog.add_unknown(v.idx, float(lo), float(hi), float(scale))
         self.unk.append(name)
         self.x0.append(float(guess))
-        self.names[name] = v.idx
+        self._register_name(name, v.idx)
         return v
 
     def residual(self, name: str, v: Var) -> None:
+        self._require_mutable()
+        if ("r:" + name) in self.names:
+            raise ValueError(f"duplicate variable name {'r:' + name!r}")
+        v = self.const(v)
         self._prog.add_residual(v.idx)
-        self.names["r:" + name] = v.idx
+        self._register_name("r:" + name, v.idx)
         self._prog.set_name(v.idx, name)
 
     def require(self, v, lo: float, hi: float, why: str) -> None:
+        self._require_mutable()
         var = self.const(v)
         self._prog.add_check(var.idx, float(lo), float(hi), why, self.scope)
 
@@ -359,6 +398,11 @@ class Engine:
         )
 
     def solve(self, x0=None, *, strict: bool = False, **inp) -> Solution:
+        n, _ = self._pack_inputs(inp)
+        if n != 1:
+            raise ValueError(
+                f"solve() accepts a single point, got {n}; use solve_many() for batches"
+            )
         X, V, F, iters, resids, errs = self.solve_many(
             inp, x0=x0, strict=strict, return_values=True
         )
@@ -413,19 +457,48 @@ def through_design(
     oin: Optional[Dict[str, object]] = None,
 ) -> np.ndarray:
     """Compute d(od[of]) / d(wrt) including re-sizing through every ``size:*`` input."""
-    sizes = [name for name in od.inputs if name.startswith("size:")]
-    shared = [w for w in wrt if w in des.inputs]
-    od_map = {
-        (w[3:] if w.startswith("OD:") else w): w
-        for w in wrt
-        if (w[3:] if w.startswith("OD:") else w) in od.inputs
-    }
+    unknown_of = [name for name in of if name not in od.names]
+    if unknown_of:
+        raise KeyError(f"unknown output(s) in through_design: {unknown_of}")
 
+    wrt_list = list(wrt)
+    if len(set(wrt_list)) != len(wrt_list):
+        raise ValueError(f"duplicate input(s) in through_design wrt: {wrt_list}")
+
+    shared: List[str] = []
+    od_map: Dict[str, str] = {}
+    for w in wrt_list:
+        if w.startswith("OD:"):
+            od_name = w[3:]
+            if od_name not in od.inputs:
+                raise KeyError(f"unknown off-design input {w!r}; valid: {od.inputs}")
+            if od_name in od_map:
+                raise ValueError(
+                    f"colliding wrt entries {od_map[od_name]!r} and {w!r} map to {od_name!r}"
+                )
+            od_map[od_name] = w
+        else:
+            in_des = w in des.inputs
+            in_od = w in od.inputs
+            if not (in_des or in_od):
+                raise KeyError(
+                    f"unknown input {w!r}; valid design inputs: {des.inputs}; "
+                    f"off-design inputs: {od.inputs}"
+                )
+            if in_des:
+                shared.append(w)
+            if in_od:
+                if w in od_map:
+                    raise ValueError(
+                        f"colliding wrt entries {od_map[w]!r} and {w!r} map to {w!r}"
+                    )
+                od_map[w] = w
+
+    sizes = [name for name in od.inputs if name.startswith("size:")]
     j_od = od.totals(of, sizes + list(od_map.keys()), xo, oin)[0]
     j_des = des.totals(sizes, shared, xd, din)[0] if (sizes and shared) else np.zeros((len(sizes), 0))
 
-    out = np.zeros((len(of), len(wrt)), dtype=float)
-    wrt_list = list(wrt)
+    out = np.zeros((len(of), len(wrt_list)), dtype=float)
     for j, w in enumerate(shared):
         out[:, wrt_list.index(w)] += j_od[:, : len(sizes)] @ j_des[:, j]
     for j, orig in enumerate(od_map.values()):

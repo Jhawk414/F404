@@ -19,7 +19,6 @@ from cycle_solver.engine import (
     TSTD,
     Engine,
     Flow,
-    log,
     maximum,
     sqrt,
 )
@@ -76,7 +75,6 @@ class Cycle:
         return f
 
     def _check_turbo(self, eff, PR) -> None:
-        self.e.name(eff=eff, PR=PR)
         self.e.require(eff, 1e-3, 1.0, "efficiency out of range")
         self.e.require(PR, 1.0, 1e3, "pressure ratio must exceed 1")
 
@@ -148,7 +146,8 @@ class Cycle:
         P_out = f.P * PR
         h_out = (e.h_isen(f.far, P_out, f.s) - f.h) / eff + f.h
         pw = f.W * (f.h - h_out)
-        stall = e.map2(m, NcM, e.const(1.0), flag=False)
+        rline_stall = m.rline_stall if m.rline_stall is not None else 1.0
+        stall = e.map2(m, NcM, e.const(rline_stall), flag=False)
         smn = ((c[0] / stall[0]) / (c[2] / stall[2]) - 1.0) * 100.0
         pwr_hp = pw / BTU * HP
         e.name(

@@ -45,6 +45,9 @@ def test_gtgas_round_trip_bit_exact(tmp_path):
     props = ["h", "S", "gamma", "Cp", "Cv", "rho", "R"]
     rng = np.random.default_rng(7)
     values = rng.uniform(1.0, 100.0, size=(len(far), len(p), len(t), len(props)))
+    # Ensure h(T) and S(T) are strictly increasing along T so validation passes.
+    values[:, :, :, 0] = np.cumsum(values[:, :, :, 0], axis=2)
+    values[:, :, :, 1] = np.cumsum(values[:, :, :, 1], axis=2)
 
     out = tmp_path / "roundtrip.gtgas"
     write_gtgas(
@@ -144,3 +147,40 @@ def test_atmosphere_and_maps_load_and_validate(tmp_path):
     assert "AXI5" in maps and "LPT2269" in maps
     assert maps["AXI5"].kind == "compressor"
     assert maps["LPT2269"].kind == "turbine"
+
+
+def test_load_maps_rejects_bad_version_nan_axis_and_3d(tmp_path):
+    base = json.loads(TEST_MAPS.read_text(encoding="utf-8"))
+
+    bad_ver = dict(base, format_version=99)
+    p = tmp_path / "bad_ver.json"
+    p.write_text(json.dumps(bad_ver), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p)
+    assert exc.value.code == "bad_input"
+
+    bad_axis = json.loads(json.dumps(base))
+    nc = bad_axis["maps"]["AXI5"]["axes"]["NcMap"]
+    nc[0], nc[1] = nc[1], nc[0]
+    p2 = tmp_path / "bad_axis.json"
+    p2.write_text(json.dumps(bad_axis), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p2)
+    assert exc.value.code == "bad_input"
+
+    bad_nan = json.loads(json.dumps(base))
+    bad_nan["maps"]["AXI5"]["tables"]["effMap"][0][0] = None
+    p3 = tmp_path / "bad_nan.json"
+    p3.write_text(json.dumps(bad_nan), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p3)
+    assert exc.value.code == "bad_input"
+
+    bad_3d = json.loads(json.dumps(base))
+    bad_3d["maps"]["AXI5"]["tables"]["effMap"] = [bad_3d["maps"]["AXI5"]["tables"]["effMap"]]
+    p4 = tmp_path / "bad_3d.json"
+    p4.write_text(json.dumps(bad_3d), encoding="utf-8")
+    with pytest.raises(SolveError) as exc:
+        load_maps(p4)
+    assert exc.value.code == "bad_input"
+    assert "3-D" in exc.value.reason

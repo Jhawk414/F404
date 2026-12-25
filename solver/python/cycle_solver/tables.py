@@ -10,7 +10,7 @@ from typing import Dict, Mapping, Optional, Sequence
 
 import numpy as np
 
-from cycle_solver._cycle_core import AtmosphereTable, GasTable
+from cycle_solver._cycle_core import AtmosphereTable, GasTable, load_maps_file
 
 GAS_MAGIC = b"GTGA"
 GAS_FORMAT_VERSION = 1
@@ -115,36 +115,20 @@ def load_atmosphere(path: os.PathLike) -> AtmosphereTable:
 
 
 def load_maps(path: os.PathLike) -> Dict[str, ComponentMap]:
-    """Load validated 2-D turbomachinery maps from JSON."""
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(raw, dict) and "maps" in raw:
-        items = raw["maps"]
-        top_attr = raw.get("attribution", DEFAULT_ATTRIBUTION)
-    else:
-        items = raw
-        top_attr = DEFAULT_ATTRIBUTION
-
+    """Load validated 2-D turbomachinery maps from JSON via the Rust validator."""
+    raw_maps = load_maps_file(str(Path(path)))
     out: Dict[str, ComponentMap] = {}
-    for name, entry in items.items():
+    for name, entry in raw_maps.items():
+        kind = entry["kind"]
         axes = entry["axes"]
         tables = entry["tables"]
-        kind = entry.get("kind") or ("compressor" if "RlineMap" in axes else "turbine")
         if kind == "compressor":
             x_name, y_name = "NcMap", "RlineMap"
             keys = ("WcMap", "effMap", "PRmap")
-        elif kind == "turbine":
+        else:
             x_name, y_name = "NpMap", "PRmap"
             keys = ("WpMap", "effMap")
-        else:
-            raise ValueError(f"unsupported map kind {kind!r} for map {name!r}")
-
-        slices = []
-        for k in keys:
-            arr = np.asarray(tables[k], dtype=float)
-            if arr.ndim == 3:
-                arr = arr[0]
-            slices.append(arr)
-        z = np.ascontiguousarray(np.stack(slices, axis=-1), dtype=float)
+        z = np.ascontiguousarray(np.stack([tables[k] for k in keys], axis=-1), dtype=float)
         out[name] = ComponentMap(
             name=name,
             kind=kind,
@@ -155,6 +139,6 @@ def load_maps(path: os.PathLike) -> Dict[str, ComponentMap]:
             y_name=y_name,
             defaults=dict(entry.get("defaults", {})),
             rline_stall=entry.get("rline_stall"),
-            attribution=entry.get("attribution", top_attr),
+            attribution=entry.get("attribution", DEFAULT_ATTRIBUTION),
         )
     return out

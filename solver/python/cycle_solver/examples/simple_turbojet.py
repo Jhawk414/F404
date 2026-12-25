@@ -9,22 +9,13 @@ from cycle_solver.components import Cycle
 from cycle_solver.engine import DEGR, FT, GC, Engine, Flow
 
 
-def _core(c: Cycle, W, N, FAR, PRt, fc, maps, *, Rline=None):
+def _core(c: Cycle, W, N, FAR, PRt, fc, maps):
     f2, ram = c.inlet("inlet", fc, W, 1.0)
-    if c.design:
-        comp_kw = dict(PR=c.e.input("PRc", 13.5), eff=c.e.input("eff_c", 0.83))
-    else:
-        comp_kw = dict(Rline=Rline, W_from_map=W is None)
-    f3, pc = c.compressor("comp", f2, N, maps["AXI5"], **comp_kw)
-    f4, wf = c.burner("burner", f3, FAR, dPqP=0.03)
-    f5, pt = c.turbine(
-        "turb",
-        f4,
-        N,
-        maps["LPT2269"],
-        PRt,
-        eff=c.e.input("eff_t", 0.86) if c.design else None,
+    f3, pc = c.compressor(
+        "comp", f2, N, maps["AXI5"], PR=c.e.input("PRc", 13.5), eff=c.e.input("eff_c", 0.83)
     )
+    f4, wf = c.burner("burner", f3, FAR, dPqP=0.03)
+    f5, pt = c.turbine("turb", f4, N, maps["LPT2269"], PRt, eff=c.e.input("eff_t", 0.86))
     Fg, A8 = c.nozzle("nozz", f5, fc[0], Cv=0.99)
     return f2, f3, f4, f5, pc, pt, wf, Fg, A8, ram
 
