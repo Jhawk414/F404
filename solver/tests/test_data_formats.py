@@ -45,9 +45,13 @@ def test_gtgas_round_trip_bit_exact(tmp_path):
     props = ["h", "S", "gamma", "Cp", "Cv", "rho", "R"]
     rng = np.random.default_rng(7)
     values = rng.uniform(1.0, 100.0, size=(len(far), len(p), len(t), len(props)))
-    # Ensure h(T) and S(T) are strictly increasing along T so validation passes.
-    values[:, :, :, 0] = np.cumsum(values[:, :, :, 0], axis=2)
-    values[:, :, :, 1] = np.cumsum(values[:, :, :, 1], axis=2)
+    # Ensure h(T) and S(T) are strictly increasing along T on grid slices
+    # and in the FAR extrapolation band (far_extrap_limit = 0.068).
+    dh = np.cumsum(values[0:1, :, :, 0], axis=2)
+    ds = np.cumsum(values[0:1, :, :, 1], axis=2)
+    far_scale = (1.0 + 0.05 * far)[:, None, None]
+    values[:, :, :, 0] = dh * far_scale
+    values[:, :, :, 1] = ds * far_scale
 
     out = tmp_path / "roundtrip.gtgas"
     write_gtgas(

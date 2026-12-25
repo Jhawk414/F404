@@ -15,10 +15,13 @@ from cycle_solver.engine import (
     LBM,
     PSI,
     PSTD,
+    RGAS,
     SENG,
     TSTD,
     Engine,
     Flow,
+    Var,
+    log,
     maximum,
     sqrt,
 )
@@ -44,9 +47,12 @@ class Cycle:
         if self.design:
             val = self.e.const(make())
             self.out[key] = val
-            self.e.names["size:" + key] = val.idx
+            self.e.names[self.pre + "size:" + key] = val.idx
             return val
-        return self.e.input("size:" + key, float(self.size[key]))
+        v = self.size[key]
+        if isinstance(v, Var):
+            return v
+        return self.e.input("size:" + key, float(v))
 
     def begin(self, name: str) -> Engine:
         self.e.scope = self.pre + name
@@ -94,10 +100,42 @@ class Cycle:
         e.name(F_ram=fram)
         return f, fram
 
-    def duct(self, name: str, f: Flow, dPqP, MN=None):
+    def duct(self, name: str, f: Flow, dPqP, MN=None, expMN=None):
+        """Isenthalpic duct with optional Mach-exponent pressure loss scaling."""
         e = self.begin(name)
+        if expMN:
+            dPqP = (
+                self.scale(name + ".s_dPqP", lambda: dPqP / f.MN ** expMN)
+                * f.MN ** expMN
+            )
         e.require(dPqP, 0.0, 0.999, "pressure loss fraction out of range")
         return self.show(e.total_h(f.W, f.far, f.P * (1.0 - dPqP), f.h), MN, name)
+
+    def split(self, name: str, f: Flow, BPR, MN1=None, MN2=None):
+        """Split flow into primary (``O1``) and bypass (``O2``) streams by ``BPR = W2 / W1``."""
+        W1 = f.W / (1.0 + BPR)
+        out = []
+        for k, W, MN in (("1", W1, MN1), ("2", f.W - W1, MN2)):
+            self.begin(f"{name}.O{k}")
+            out.append(self.show(Flow(W, f.far, f.P, f.T, f.h, f.s), MN, f"{name}.O{k}"))
+        return out
+
+    def bleed_out(self, name: str, f: Flow, frac: Dict[str, object], MN=None):
+        """Extract named bleed fractions ``{name: frac_W}`` from ``f``."""
+        self.begin(name)
+        bl = {k: (f.W * v, f.far, f.h) for k, v in frac.items()}
+        W = f.W
+        for q in bl.values():
+            W = W - q[0]
+        return self.show(Flow(W, f.far, f.P, f.T, f.h, f.s), MN, name), bl
+
+    @staticmethod
+    def mix_flows(a, b):
+        """Mass-average two ``(W, far, h)`` streams (pyCycle ``ThermoAdd`` flow mode)."""
+        w1 = a[0] / (1.0 + a[1])
+        w2 = b[0] / (1.0 + b[1])
+        W = a[0] + b[0]
+        return W, (w1 * a[1] + w2 * b[1]) / (w1 + w2), (a[0] * a[2] + b[0] * b[2]) / W
 
     def compressor(
         self,
@@ -109,9 +147,12 @@ class Cycle:
         Rline=None,
         PR=None,
         eff=None,
+        poly=None,
         Nc0=None,
         R0=None,
+        bleed: Optional[Dict[str, tuple]] = None,
         W_from_map: bool = False,
+        vane=None,
         MN=None,
     ):
         Nc0 = Nc0 or m.defaults["NcMap"]
@@ -123,6 +164,13 @@ class Cycle:
         Nc = N / rt
 
         if self.design:
+            if poly is not None:
+                R = e.props(f.far, f.P, f.T, RGAS)
+                Pe = f.P * PR
+                eff = (e.h_isen(f.far, Pe, f.s) - f.h) / (
+                    e.h_isen(f.far, Pe, f.s + R * log(e.const(PR)) * (1.0 / poly - 1.0))
+                    - f.h
+                )
             c = e.map2(m, e.const(Nc0), e.const(R0))
             Wc = f.W * rt / de
             NcM, RlM = e.const(Nc0), e.const(R0)
@@ -137,6 +185,8 @@ class Cycle:
             Wc = c[0] * self.scale(name + ".s_Wc")
             PR = (c[2] - 1.0) * self.scale(name + ".s_PR") + 1.0
             eff = c[1] * self.scale(name + ".s_eff")
+            if vane is not None:
+                Wc = Wc * vane(e, NcM)
             if W_from_map:
                 f.W = Wc * de / rt
             else:
@@ -146,6 +196,15 @@ class Cycle:
         P_out = f.P * PR
         h_out = (e.h_isen(f.far, P_out, f.s) - f.h) / eff + f.h
         pw = f.W * (f.h - h_out)
+        W = f.W
+        bl = {}
+        if bleed:
+            for k, (fw, fh) in bleed.items():
+                Wb = f.W * fw
+                hb = f.h + fh * (h_out - f.h)
+                pw = pw - Wb * (hb - h_out)
+                W = W - Wb
+                bl[k] = (Wb, f.far, hb)
         rline_stall = m.rline_stall if m.rline_stall is not None else 1.0
         stall = e.map2(m, NcM, e.const(rline_stall), flag=False)
         smn = ((c[0] / stall[0]) / (c[2] / stall[2]) - 1.0) * 100.0
@@ -162,7 +221,10 @@ class Cycle:
             SMN=smn,
             pwr=pwr_hp,
         )
-        return self.show(e.total_h(f.W, f.far, P_out, h_out), MN, name), pwr_hp
+        out_flow = self.show(e.total_h(W, f.far, P_out, h_out), MN, name)
+        if bleed is not None:
+            return out_flow, pwr_hp, bl
+        return out_flow, pwr_hp
 
     def burner(self, name: str, f: Flow, FAR, dPqP=0.0, eff=1.0, MN=None):
         e = self.begin(name)
@@ -190,8 +252,10 @@ class Cycle:
         PR,
         *,
         eff=None,
+        poly=None,
         Np0=None,
         PR0=None,
+        bleed=(),
         MN=None,
     ):
         Np0 = Np0 or m.defaults["NpMap"]
@@ -202,6 +266,12 @@ class Cycle:
         Np = N / rt
 
         if self.design:
+            if poly is not None:
+                R = e.props(f.far, f.P, f.T, RGAS)
+                Pe = f.P / PR
+                eff = (f.h - e.h_isen(f.far, Pe, f.s + R * log(e.const(PR)) * (1.0 - poly))) / (
+                    f.h - e.h_isen(f.far, Pe, f.s)
+                )
             c = e.map2(m, e.const(Np0), e.const(PR0))
             NpM, PRM = e.const(Np0), e.const(PR0)
             self.scale(name + ".s_Np", lambda: Np / Np0)
@@ -220,9 +290,57 @@ class Cycle:
         hi = e.h_isen(f.far, P_out, f.s)
         pw = f.W * eff * (f.h - hi)
         h_out = f.h * (1.0 - eff) + hi * eff
+        W, far, h = f.W, f.far, h_out
+        for Wb, fb, hb, fP in bleed:
+            if fP:
+                p_in = f.P if fP == 1 else P_out + fP * (f.P - P_out)
+                b = e.total_h(Wb, fb, p_in, hb)
+                hbi = e.h_isen(fb, P_out, b.s)
+                pw = pw + Wb * eff * (hb - hbi)
+                hb = hb * (1.0 - eff) + hbi * eff
+            W, far, h = self.mix_flows((W, far, h), (Wb, fb, hb))
         pwr_hp = pw / BTU * HP
         e.name(PR=PR, eff=eff, NpMap=NpM, PRmap=PRM, Np=Np, Wp=Wp, pwr=pwr_hp)
-        return self.show(e.total_h(f.W, f.far, P_out, h_out), MN, name), pwr_hp
+        return self.show(e.total_h(W, far, P_out, h), MN, name), pwr_hp
+
+    def mixer(self, name: str, f1: Flow, f2: Flow, st2, A2, Pmix):
+        """Constant-area momentum mixer; ``f1`` area is sized to match static pressure."""
+        e = self.begin(name)
+        if self.design:
+            st1 = e.static_ps(f1, st2.P)
+            A1 = f1.W * LBM / (st1.rho * st1.V) / IN2
+            self.scale(name + ".area1", lambda: A1)
+            A = A1 + A2
+            self.scale(name + ".area", lambda: A)
+        else:
+            A1 = self.scale(name + ".area1")
+            A = self.scale(name + ".area")
+            st1 = e.static_area(f1, A1)
+            e.residual(name + " static pressure", st1.P / st2.P - 1.0)
+        W, far, h = self.mix_flows((f1.W, f1.far, f1.h), (f2.W, f2.far, f2.h))
+        o = e.total_h(W, far, Pmix * PSI, h)
+        st = e.static_area(o, A)
+
+        def _imp(q, a, w):
+            return q.P * a * IN2 + w * LBM * q.V
+
+        e.residual(
+            name + " impulse",
+            _imp(st, A, W) / (_imp(st1, A1, f1.W) + _imp(st2, A2, f2.W)) - 1.0,
+        )
+        e.name(ER=f1.P / f2.P)
+        return self.show(o), st
+
+    def perf(self, Fg, ram, Wf, P2, P3, power=None):
+        e = self.begin("perf")
+        Fn = sum(Fg[1:], Fg[0]) - ram
+        e.name(Fn=Fn, Fg=Fn + ram, OPR=P3 / P2)
+        if Wf:
+            w = sum(Wf[1:], Wf[0])
+            e.name(TSFC=w * 3600.0 / Fn, Wfuel=w)
+            if power is not None:
+                e.name(PSFC=w * 3600.0 / power)
+        return Fn
 
     def shaft(self, name: str, turb_pw, comp_pw, HPX=0.0, loss=0.0) -> None:
         self.begin(name)
