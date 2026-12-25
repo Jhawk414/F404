@@ -9,7 +9,6 @@ import hashlib
 import json
 from pathlib import Path
 import pickle
-import sys
 
 import numpy as np
 
@@ -122,11 +121,21 @@ def export_all(out_dir: Path, *, allow_version_mismatch: bool = False) -> None:
         "maps": {},
     }
     for name, m in (("AXI5", pyc.AXI5), ("LPT2269", pyc.LPT2269)):
+        def _to_2d(values):
+            arr = np.asarray(values, dtype=float)
+            if arr.ndim == 3:
+                # Select default alphaMap slice (index 0) explicitly.
+                arr = arr[0]
+            if arr.ndim != 2:
+                raise ValueError(f"expected 2-D or 3-D map table for {name}, got shape {arr.shape}")
+            return arr.tolist()
+
         entry = {
             "kind": "compressor" if name == "AXI5" else "turbine",
+            "alpha_slice": 0,
             "defaults": {k: float(v) for k, v in m.defaults.items()},
             "axes": {p["name"]: np.asarray(p["values"], dtype=float).tolist() for p in m.param_data},
-            "tables": {p["name"]: np.asarray(p["values"], dtype=float).tolist() for p in m.output_data},
+            "tables": {p["name"]: _to_2d(p["values"]) for p in m.output_data},
         }
         if hasattr(m, "RlineStall"):
             entry["rline_stall"] = float(m.RlineStall)

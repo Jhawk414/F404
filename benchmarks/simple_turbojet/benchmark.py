@@ -108,6 +108,41 @@ def _build_pycycle_turbojet(points, *, gas_spec=None, pr_c=13.5):
     return prob
 
 
+def _cpu_model() -> str:
+    try:
+        if platform.system() == "Darwin":
+            import subprocess
+            return subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], text=True
+            ).strip()
+        if platform.system() == "Linux":
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _rustc_version() -> str:
+    import subprocess
+    candidates = [
+        ["rustc", "--version"],
+        [str(REPO_ROOT / ".toolchains" / "cargo" / "bin" / "rustc"), "--version"],
+    ]
+    env = dict(os.environ)
+    toolchain_dir = REPO_ROOT / ".toolchains"
+    if toolchain_dir.is_dir():
+        env["RUSTUP_HOME"] = str(toolchain_dir / "rustup")
+        env["CARGO_HOME"] = str(toolchain_dir / "cargo")
+    for cmd in candidates:
+        try:
+            return subprocess.check_output(cmd, env=env, text=True, stderr=subprocess.DEVNULL).strip()
+        except Exception:
+            continue
+    return "unknown (wheel install)"
+
+
 def _scalar(val):
     return float(np.asarray(val).ravel()[0])
 
@@ -286,7 +321,10 @@ def run_benchmark(data_dir: Path, *, coarse: bool = False) -> None:
             f"- {label}: median **{statistics.median(samples):.1f} us/3-pt**, "
             f"min **{min(samples):.1f} us/3-pt** (7 repeats x {n_batch} points, 1 thread)"
         )
-    print(f"- Machine: {platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}\n")
+    print(
+        f"- Machine: {platform.system()} {platform.release()} ({platform.machine()}), "
+        f"CPU: {_cpu_model()}, Python {platform.python_version()}, Rust: {_rustc_version()}\n"
+    )
 
     # Failure showcase
     print("## Structured failure examples\n")
