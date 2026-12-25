@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 from types import MappingProxyType, SimpleNamespace
-from typing import Any, Mapping, Optional, Protocol, Sequence, Union
+from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
 import numpy as np
 
@@ -21,6 +21,7 @@ from f404.deck import Deck
 from f404.engine_model import BOUND_TOL_FRAC
 from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, DUCT_MN, HPC_MN
 from f404.sweep_utils import (
+    DECK_COLUMNS,
     DIAGNOSTIC_COLUMNS,
     F404_STUDIO_COLUMNS,
     FAILURE_COLUMN,
@@ -105,6 +106,52 @@ _RUST_VAR_MAP = {
     "V9": "nozz.V9",
     "Ps3": "hpc.Ps",
 }
+
+# Default units of each named output, and the units RustBackend can convert to:
+# unit -> (dimension, SI scale, zero offset).
+_COLUMN_UNITS = {
+    **{c: spec[1] for c, spec in {**DECK_COLUMNS, **F404_STUDIO_COLUMNS}.items() if not callable(spec)},
+    "TSFC": "lbm/h/lbf",
+}
+_LBF = 4.4482216152605
+_LBM = 0.45359237
+_UNITS = {
+    "lbf": ("force", _LBF, 0.0),
+    "N": ("force", 1.0, 0.0),
+    "kN": ("force", 1e3, 0.0),
+    "lbm/s": ("mass flow", _LBM, 0.0),
+    "lbm/h": ("mass flow", _LBM / 3600.0, 0.0),
+    "kg/s": ("mass flow", 1.0, 0.0),
+    "kg/h": ("mass flow", 1.0 / 3600.0, 0.0),
+    "lbm/h/lbf": ("TSFC", _LBM / 3600.0 / _LBF, 0.0),
+    "kg/h/N": ("TSFC", 1.0 / 3600.0, 0.0),
+    "kg/s/N": ("TSFC", 1.0, 0.0),
+    "psi": ("pressure", _LBF / 0.0254**2, 0.0),
+    "Pa": ("pressure", 1.0, 0.0),
+    "kPa": ("pressure", 1e3, 0.0),
+    "bar": ("pressure", 1e5, 0.0),
+    "degR": ("temperature", 5.0 / 9.0, 0.0),
+    "degF": ("temperature", 5.0 / 9.0, 459.67),
+    "degK": ("temperature", 1.0, 0.0),
+    "degC": ("temperature", 1.0, 273.15),
+    "rpm": ("speed", math.pi / 30.0, 0.0),
+    "rad/s": ("speed", 1.0, 0.0),
+    "inch**2": ("area", 0.0254**2, 0.0),
+    "ft**2": ("area", 0.3048**2, 0.0),
+    "cm**2": ("area", 1e-4, 0.0),
+    "m**2": ("area", 1.0, 0.0),
+    "ft/s": ("velocity", 0.3048, 0.0),
+    "m/s": ("velocity", 1.0, 0.0),
+}
+
+# Map coordinates per component: (component, map name, x variable, y variable).
+_MAP_AXES = (
+    ("fan", "AXI5", "NcMap", "Rline"),
+    ("hpc", "HPCMap", "NcMap", "Rline"),
+    ("hpt", "HPTMap", "NpMap", "PRmap"),
+    ("lpt", "LPTMap", "NpMap", "PRmap"),
+)
+_KNOT_RTOL = 1e-9
 
 _RUST_OD_OUTPUT_COLUMNS = tuple(c for c in _RUST_VAR_MAP if c not in F404_STUDIO_COLUMNS)
 
@@ -500,6 +547,93 @@ def _extract_canonical(sol) -> dict[str, float]:
     }
 
 
+def _check_field_names(cycle, names: Sequence[str]) -> None:
+    """Reject inputs that Rust cannot vary: it has no raw OpenMDAO paths."""
+    models = (cycle.inputs_model, cycle.schedules_model)
+    fields = {name for model in models if model is not None for name in model.model_fields}
+    unknown = [name for name in names if name not in fields]
+    if unknown:
+        raise ValueError(
+            f"unknown input(s) {unknown} with solver='rust', which has no OpenMDAO paths; "
+            f"supported: {sorted(fields)}"
+        )
+
+
+def _unit_conversion(column: str, units: Optional[str]) -> tuple[float, float]:
+    """``(scale, shift)`` such that ``scale * value + shift`` is ``column`` in ``units``."""
+    default = _COLUMN_UNITS.get(column)
+    if units is None or units == default:
+        return 1.0, 0.0
+    if units not in _UNITS:
+        raise ValueError(
+            f"unknown units {units!r} for output {column!r} with solver='rust'; "
+            f"supported: {sorted(_UNITS)}"
+        )
+    if default not in _UNITS or _UNITS[default][0] != _UNITS[units][0]:
+        raise ValueError(f"cannot convert output {column!r} from {default!r} to {units!r}")
+    _, from_si, from_zero = _UNITS[default]
+    _, to_si, to_zero = _UNITS[units]
+    scale = from_si / to_si
+    return scale, scale * from_zero - to_zero
+
+
+def _interior_knot(grid, x: float) -> Optional[int]:
+    """Index of the interior grid line that ``x`` sits on, if any."""
+    i = int(np.argmin(np.abs(grid - x)))
+    on_line = abs(grid[i] - x) <= _KNOT_RTOL * abs(x)
+    return i if on_line and 0 < i < len(grid) - 1 else None
+
+
+def _slope_changes(grid, z, i: int) -> bool:
+    """Whether the table ``z`` (first axis ``grid``) changes slope at line ``i``."""
+    below = (z[i] - z[i - 1]) / (grid[i] - grid[i - 1])
+    above = (z[i + 1] - z[i]) / (grid[i + 1] - grid[i])
+    return not np.allclose(below, above, rtol=1e-9, atol=0.0)
+
+
+def _command_slopes(engine, mode: str, power: float, name: str) -> tuple[float, float]:
+    """``(dT4_cmd, dT7_cmd) / d(name)`` from ``resolve_command()``, without a solve.
+
+    A PLA difference stays in the schedule segment of the unperturbed point, so it
+    is one-sided at a landmark (ADR-0017 §1).
+    """
+    models = {"inputs": engine.inputs, "schedules": engine.schedules}
+    owner = "inputs" if name in type(engine.inputs).model_fields else "schedules"
+    x0 = float(getattr(models[owner], name))
+    h = 1e-6 * max(abs(x0), 1.0)
+
+    def segment(sch):
+        return mode == "pla" and (power <= sch.mil_pla, power < sch.min_ab_pla)
+
+    def command(x):
+        m = {**models, owner: models[owner].model_copy(update={name: x})}
+        if segment(m["schedules"]) != segment(engine.schedules):
+            return None
+        try:
+            cmd = engine.cycle.resolve_command(power, m["inputs"], mode, m["schedules"])
+        except ValueError:  # the step left the schedule's PLA range
+            return None
+        return np.array([cmd.row_fields["T4_cmd"], cmd.row_fields["T7_cmd"]])
+
+    lo, mid, hi = command(x0 - h), command(x0), command(x0 + h)
+    if lo is None and hi is None:
+        raise ValueError(f"cannot differentiate the power command with respect to {name!r}")
+    slope = (mid - lo) / h if hi is None else (hi - mid) / h if lo is None else (hi - lo) / (2.0 * h)
+    return float(slope[0]), float(slope[1])
+
+
+class PointResult(NamedTuple):
+    """Outputs, and optional derivatives, of one ``DESIGN`` or off-design point."""
+
+    y: np.ndarray
+    converged: bool = True
+    failure: Optional[str] = None
+    J: Optional[np.ndarray] = None  # [output, input]
+    needs_fd: Optional[np.ndarray] = None  # entries of J the backend has no derivative for
+    linear_solves: int = 0
+    knots: Mapping[str, float] = MappingProxyType({})  # table axis -> grid line under the point
+
+
 class SolverBackend(Protocol):
     """Contract shared by ``PyCycleBackend`` and ``RustBackend`` (ADR-0016)."""
 
@@ -535,6 +669,21 @@ class SolverBackend(Protocol):
         verbose=False,
         diagnostics=False,
     ) -> dict[str, Any]: ...
+
+    def evaluate_point(
+        self,
+        engine,
+        point,
+        outputs: Sequence[tuple[str, Optional[str]]],
+        wrt: Optional[Sequence[str]] = None,
+        *,
+        derived: Optional[Mapping[str, Any]] = None,
+    ) -> PointResult:
+        """Evaluate ``(name, units)`` outputs at ``point``, with derivatives if ``wrt`` is given.
+
+        ``point`` is ``"DESIGN"`` or a mapping of ``run_point()`` arguments.
+        """
+        ...
 
     def design_values(self, engine, keys: Sequence[str]) -> dict[str, float]: ...
 
@@ -620,8 +769,13 @@ class PyCycleBackend:
         )
         return deck[0]
 
+    def evaluate_point(self, engine, point, outputs, wrt=None, *, derived=None) -> PointResult:
+        from f404.studio.sensitivities import _evaluate_pycycle_point
+
+        return _evaluate_pycycle_point(engine, point, outputs, wrt, derived or {})
+
     def design_values(self, engine, keys: Sequence[str]) -> dict[str, float]:
-        from f404.sweep_utils import DECK_COLUMNS, _scalar
+        from f404.sweep_utils import _scalar
 
         prob = engine.prob
         return {
@@ -635,7 +789,7 @@ class PyCycleBackend:
         return {k: float(engine.mil_snapshot[k]) for k in keys}
 
     def anchor_values(self, engine, keys: Sequence[str]) -> dict[str, float]:
-        from f404.sweep_utils import DECK_COLUMNS, _scalar
+        from f404.sweep_utils import _scalar
 
         prob = engine.prob
         od = prob.model.od_pt
@@ -871,6 +1025,12 @@ class RustBackend:
             "design_off_map": tuple(sol_des.off_map),
             "mil_off_map": tuple(sol_mil.off_map),
             "anchor_off_map": tuple(sol_ab.off_map),
+            "design_diagnostics": {
+                "newton_iters": int(sol_des.iterations),
+                "final_residual": float(sol_des.residual),
+            },
+            "e_design": e_des,
+            "x_design": np.array(sol_des.x, copy=True),
             "e_dry": e_dry,
             "e_wet": e_wet,
             "x_dry": np.array(sol_mil.x, copy=True),
@@ -888,30 +1048,62 @@ class RustBackend:
             mil_snapshot=MappingProxyType(mil_vals),
         )
 
+    @staticmethod
+    def _od_inputs(cmd, pt: Mapping[str, float]) -> dict[str, float]:
+        """Off-design inputs of the traced program for one point."""
+        od_in = {
+            "alt": float(pt["alt"]),
+            "MN": float(pt["MN"]),
+            "dTs": float(pt["dTs"]),
+            "T4": float(cmd.row_fields["T4_cmd"]),
+        }
+        if cmd.mode == "wet":
+            od_in["T7"] = float(cmd.row_fields["T7_cmd"])
+        return od_in
+
+    @staticmethod
+    def _resolve_points(engine, *, mode, mach, alt, dts, throttle, pla):
+        """Validate sweep axes and return ``(mode or "pla", points)``."""
+        cycle = engine.cycle
+        if pla is not None:
+            if throttle is not None:
+                raise ValueError("throttle and pla are mutually exclusive")
+            if mode is not None:
+                raise ValueError("mode cannot be combined with pla; pla selects dry/wet automatically")
+            if not cycle.supports_pla:
+                raise ValueError(f"cycle {cycle.name!r} does not support PLA sweeps")
+            mode, powers = "pla", axis(pla, "pla")
+            for angle in powers:
+                cycle.resolve_command(angle, engine.inputs, "pla", engine.schedules)
+        else:
+            if mode is None and len(cycle.modes) == 1:
+                mode = cycle.modes[0]
+            if mode not in cycle.modes:
+                raise ValueError(f"mode must be one of {cycle.modes}, got {mode!r}")
+            powers = axis(
+                cycle.default_throttle(engine.inputs, mode) if throttle is None else throttle,
+                "throttle",
+            )
+        return mode, build_snake_sweep(axis(alt, "alt"), axis(dts, "dts"), powers, axis(mach, "mach"))
+
     def _solve_od_one(
         self,
         engine,
+        cmd,
+        pt: Mapping[str, float],
         *,
-        mode: str,
-        alt: float,
-        mach: float,
-        dts: float,
-        tt4: float,
-        tt7: float,
-        strict: bool,
-    ) -> tuple[bool, dict[str, float], Optional[str], Optional[str], dict[str, Any]]:
+        strict: bool = False,
+    ) -> tuple[bool, dict[str, float], Optional[str], Optional[str], dict[str, Any], Any]:
+        """Solve one ``build_snake_sweep()`` point at the resolved power command ``cmd``.
+
+        Returns ``(ok, values, off_table, failure, diagnostics, solution)``.
+        """
+        mode = cmd.mode
+        tt4, tt7 = cmd.row_fields["T4_cmd"], cmd.row_fields["T7_cmd"]
         state = engine.anchor
         eng = state["e_wet"] if mode == "wet" else state["e_dry"]
         x_start = state["x_wet"] if mode == "wet" else state["x_dry"]
-        kwargs: dict[str, Any] = {
-            "alt": float(alt),
-            "MN": float(mach),
-            "dTs": float(dts),
-            "T4": float(tt4),
-            "strict": strict,
-        }
-        if mode == "wet":
-            kwargs["T7"] = float(tt7)
+        kwargs: dict[str, Any] = {**self._od_inputs(cmd, pt), "strict": strict}
 
         # Always start from fixed anchor/design guess (order-independent per ADR-0016 §2).
         try:
@@ -928,10 +1120,7 @@ class RustBackend:
                     try:
                         sol_d = state["e_dry"].solve(
                             x0=state["x_dry"],
-                            alt=float(alt),
-                            MN=float(mach),
-                            dTs=float(dts),
-                            T4=float(tt4),
+                            **{k: v for k, v in kwargs.items() if k not in ("T7", "strict")},
                             strict=False,
                         )
                         if tt7 <= float(sol_d["mixer_duct.Tt"]):
@@ -940,7 +1129,7 @@ class RustBackend:
                                 "final_residual": float(getattr(err, "residual", math.nan)),
                                 "bound_clipped": None,
                                 "bridge_failed": False,
-                            }
+                            }, None
                     except self._cs.SolveError:
                         pass
                 tag = f"{code}:{comp}.{var}" if (comp and var) else code
@@ -949,7 +1138,7 @@ class RustBackend:
                     "final_residual": float(getattr(err, "residual", math.nan)),
                     "bound_clipped": None,
                     "bridge_failed": False,
-                }
+                }, None
 
         vals = _extract_canonical(sol)
         diag = {
@@ -963,20 +1152,20 @@ class RustBackend:
         )
         if hits:
             diag["bound_clipped"] = ",".join(f"balance.{h[0]}" for h in hits)
-            return False, {}, None, f"bound:{hits[0][0]}", diag
+            return False, {}, None, f"bound:{hits[0][0]}", diag, sol
 
         if abs(vals["T4"] - tt4) > _TARGET_TOL_DEGR:
-            return False, {}, None, "target", diag
+            return False, {}, None, "target", diag, sol
         if mode == "wet":
             if abs(vals["T7"] - tt7) > _TARGET_TOL_DEGR:
-                return False, {}, None, "target", diag
+                return False, {}, None, "target", diag, sol
         if not (0.0 < vals["eta_burner"] <= 1.0):
-            return False, {}, None, "eff_range", diag
+            return False, {}, None, "eff_range", diag, sol
         if mode == "wet" and tt7 > vals["Tt6"]:
             if not (0.0 < vals["eta_ab"] <= 1.0):
-                return False, {}, None, "eff_range", diag
+                return False, {}, None, "eff_range", diag, sol
 
-        return True, vals, _off_table_token(sol.off_map), None, diag
+        return True, vals, _off_table_token(sol.off_map), None, diag, sol
 
     def sweep(
         self,
@@ -999,37 +1188,10 @@ class RustBackend:
         alt = DEFAULT_ALTS if alt is None else alt
         dts = DEFAULT_DTS if dts is None else dts
 
-        cycle = engine.cycle
-        if pla is not None:
-            if throttle is not None:
-                raise ValueError("throttle and pla are mutually exclusive")
-            if mode is not None:
-                raise ValueError("mode cannot be combined with pla; pla selects dry/wet automatically")
-            if not cycle.supports_pla:
-                raise ValueError(f"cycle {cycle.name!r} does not support PLA sweeps")
-            pla_vals = axis(pla, "pla")
-            for angle in pla_vals:
-                cycle.resolve_command(angle, engine.inputs, "pla", engine.schedules)
-            cycle_mode = "pla"
-            points = build_snake_sweep(axis(alt, "alt"), axis(dts, "dts"), pla_vals, axis(mach, "mach"))
-            deck_name = "cycle_deck_pla.csv"
-            in_cols = list(PLA_INPUT_COLUMNS)
-        else:
-            if mode is None and len(cycle.modes) == 1:
-                mode = cycle.modes[0]
-            if mode not in cycle.modes:
-                raise ValueError(f"mode must be one of {cycle.modes}, got {mode!r}")
-            cycle_mode = mode
-            powers = cycle.default_throttle(engine.inputs, cycle_mode) if throttle is None else throttle
-            points = build_snake_sweep(
-                axis(alt, "alt"),
-                axis(dts, "dts"),
-                axis(powers, "throttle"),
-                axis(mach, "mach"),
-            )
-            deck_name = f"cycle_deck_{cycle_mode}.csv"
-            in_cols = list(INPUT_COLUMNS)
-
+        cycle_mode, points = self._resolve_points(
+            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle, pla=pla,
+        )
+        in_cols = engine.cycle.input_columns(cycle_mode)
         out_cols = list(_RUST_OD_OUTPUT_COLUMNS)
         diag_cols = list(DIAGNOSTIC_COLUMNS) if diagnostics else []
         all_cols = in_cols + out_cols + ["off_table", FAILURE_COLUMN] + diag_cols
@@ -1039,31 +1201,19 @@ class RustBackend:
             print(f"Rust sweep matrix: {len(points)} points ({cycle_mode})")
 
         for pt in points:
-            cmd = cycle.resolve_command(pt["power"], engine.inputs, cycle_mode, engine.schedules)
-            pt_mode = cmd.mode
-            tt4 = float(cmd.row_fields["T4_cmd"])
-            tt7 = float(cmd.row_fields["T7_cmd"])
-            ok, vals, off_tok, fail_tag, diag = self._solve_od_one(
-                engine,
-                mode=pt_mode,
-                alt=pt["alt"],
-                mach=pt["MN"],
-                dts=pt["dTs"],
-                tt4=tt4,
-                tt7=tt7,
-                strict=strict,
-            )
+            cmd = engine.cycle.resolve_command(pt["power"], engine.inputs, cycle_mode, engine.schedules)
+            ok, vals, off_tok, fail_tag, diag, _sol = self._solve_od_one(engine, cmd, pt, strict=strict)
             if verbose and not ok:
                 print(f"  FAIL alt={pt['alt']} dTs={pt['dTs']} MN={pt['MN']} {fail_tag}")
-            rows["mode"].append(pt_mode)
+            rows["mode"].append(cmd.mode)
             rows["converged"].append(bool(ok))
             rows["alt"].append(float(pt["alt"]))
             rows["dTs"].append(float(pt["dTs"]))
             rows["MN"].append(float(pt["MN"]))
             if "PLA" in rows:
                 rows["PLA"].append(float(cmd.row_fields["PLA"]))
-            rows["T4_cmd"].append(tt4)
-            rows["T7_cmd"].append(tt7)
+            rows["T4_cmd"].append(float(cmd.row_fields["T4_cmd"]))
+            rows["T7_cmd"].append(float(cmd.row_fields["T7_cmd"]))
             for c in out_cols:
                 rows[c].append(float(vals[c]) if ok and c in vals else math.nan)
             rows["off_table"].append(off_tok if ok else None)
@@ -1073,7 +1223,7 @@ class RustBackend:
 
         deck = Deck(all_cols, rows)
         if out_dir is not None:
-            write_deck_csv(deck, Path(out_dir) / deck_name)
+            write_deck_csv(deck, Path(out_dir) / f"cycle_deck_{cycle_mode}.csv")
         return deck
 
     def run_point(
@@ -1105,6 +1255,123 @@ class RustBackend:
             strict=strict,
         )
         return deck[0]
+
+    def evaluate_point(self, engine, point, outputs, wrt=None, *, derived=None) -> PointResult:
+        derived = derived or {}
+        state = engine.anchor
+        columns = {**engine.cycle.od_columns, **F404_STUDIO_COLUMNS}
+        scales = np.ones(len(outputs))
+        shifts = np.zeros(len(outputs))
+        for i, (name, units) in enumerate(outputs):
+            if name in derived:
+                if units is not None:
+                    raise ValueError(f"units {units!r} cannot be specified for callable output {name!r}")
+            elif name in columns:
+                scales[i], shifts[i] = _unit_conversion(name, units)
+            else:
+                raise ValueError(
+                    f"unknown output {name!r} with solver='rust', which has no OpenMDAO paths; "
+                    f"supported: {sorted(columns)}"
+                )
+
+        cmd = pt = sol = None
+        if point == "DESIGN":
+            vals = state["design_values"]
+        else:
+            spec = {"mode": None, "throttle": None, "pla": None, **point}
+            spec.pop("name", None)
+            if (spec["throttle"] is None) == (spec["pla"] is None):
+                raise ValueError("pass exactly one of throttle or pla")
+            mode, (pt,) = self._resolve_points(engine, **spec)
+            cmd = engine.cycle.resolve_command(pt["power"], engine.inputs, mode, engine.schedules)
+            ok, vals, _off, failure, _diag, sol = self._solve_od_one(engine, cmd, pt)
+            if not ok:
+                nan = np.full(len(outputs), np.nan)
+                return PointResult(nan, converged=False, failure=failure)
+
+        named = MappingProxyType(vals)
+        y = scales * [float(derived[n](named)) if n in derived else vals[n] for n, _ in outputs] + shifts
+        if wrt is None:
+            return PointResult(y)
+
+        _check_field_names(engine.cycle, wrt)
+        # Outputs absent at this point, such as eta_ab when dry, are NaN with NaN derivatives.
+        is_derived = np.array([n in derived for n, _ in outputs], dtype=bool)
+        J = np.full((len(outputs), len(wrt)), np.nan)
+        J[is_derived] = 0.0
+        e_pt = state["e_design"] if sol is None else state["e_wet" if cmd.mode == "wet" else "e_dry"]
+        rows = [i for i, (n, _) in enumerate(outputs) if n not in derived and _RUST_VAR_MAP[n] in e_pt.names]
+        of = [_RUST_VAR_MAP[outputs[i][0]] for i in rows]
+        knots = self._gas_knot("Tt4", engine.inputs.mil_Tt4) if "mil_Tt4" in wrt else {}
+        if sol is None:
+            J[rows] = self._design_totals(engine, of, wrt)
+        else:
+            slopes = np.array(
+                [_command_slopes(engine, mode, pt["power"], name) for name in wrt]
+            ).reshape(-1, 2)
+            od_in = self._od_inputs(cmd, pt)
+            J[rows] = self._od_totals(engine, e_pt, of, wrt, slopes, sol.x, od_in)
+            for k, name in enumerate(("T4", "T7")):
+                if name in od_in and slopes[:, k].any():
+                    knots.update(self._gas_knot(f"T{name.lower()}", od_in[name]))
+            knots.update(self._map_knots(sol))
+        needs_fd = np.repeat(is_derived[:, None], len(wrt), axis=1)
+        return PointResult(y, J=J * scales[:, None], needs_fd=needs_fd, linear_solves=1, knots=knots)
+
+    @staticmethod
+    def _design_totals(engine, of, wrt) -> np.ndarray:
+        """``d(of)/d(wrt)`` at DESIGN; fields that DESIGN does not use have zero columns."""
+        e_des, x_des = engine.anchor["e_design"], engine.anchor["x_design"]
+        cols = [j for j, name in enumerate(wrt) if name in e_des.inputs]
+        J = np.zeros((len(of), len(wrt)))
+        if of and cols:
+            J[:, cols] = e_des.totals(of, [wrt[j] for j in cols], x_des)[0]
+        return J
+
+    def _od_totals(self, engine, e_od, of, wrt, slopes, x_od, od_in) -> np.ndarray:
+        """``d(of)/d(wrt)`` off design: direct, through the sizes, and through the power command."""
+        e_des, x_des = engine.anchor["e_design"], engine.anchor["x_design"]
+        cols = [j for j, name in enumerate(wrt) if name in e_des.inputs or name in e_od.inputs]
+        commands = [name for name in ("T4", "T7") if name in od_in]
+        J = np.zeros((len(of), len(wrt)))
+        if of:
+            totals = self._cs.through_design(
+                e_des, e_od, of, [wrt[j] for j in cols] + [f"OD:{c}" for c in commands],
+                x_des, x_od, None, od_in,
+            )
+            J[:, cols] = totals[:, : len(cols)]
+            J += totals[:, len(cols):] @ slopes[:, : len(commands)].T
+        return J
+
+    def _gas_knot(self, label: str, t_degr: float) -> dict[str, float]:
+        """The gas-table T line that a commanded temperature sits on, if its slopes differ."""
+        grid = self._gas.t_axis()
+        i = _interior_knot(grid, t_degr * 5.0 / 9.0)
+        if i is None:
+            return {}
+        table = self._gas.values_flat().reshape(*self._gas.grid_sizes, -1)
+        if not _slope_changes(grid, np.moveaxis(table, 2, 0), i):
+            return {}
+        return {f"gas table T at commanded {label}": float(grid[i] * 1.8)}
+
+    def _map_knots(self, sol) -> dict[str, float]:
+        """Component-map grid lines that an off-design solution sits on, if the slopes differ."""
+        knots = {}
+        for comp, map_name, *names in _MAP_AXES:
+            cmap = self._maps[map_name]
+            grids = (cmap.x, cmap.y)
+            at = [sol[f"{comp}.{n}"] for n in names]
+            for k, name in enumerate(names):
+                i = _interior_knot(grids[k], at[k])
+                if i is None:
+                    continue
+                other = grids[1 - k]
+                j = int(np.clip(np.searchsorted(other, at[1 - k]) - 1, 0, len(other) - 2))
+                w = (at[1 - k] - other[j]) / (other[j + 1] - other[j])
+                z = np.moveaxis(cmap.z, k, 0)
+                if _slope_changes(grids[k], (1.0 - w) * z[:, j] + w * z[:, j + 1], i):
+                    knots[f"{comp} map {(cmap.x_name, cmap.y_name)[k]}"] = float(grids[k][i])
+        return knots
 
     def design_values(self, engine, keys: Sequence[str]) -> dict[str, float]:
         dvals = engine.anchor["design_values"]
