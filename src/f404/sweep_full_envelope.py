@@ -103,6 +103,12 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     Deck
         One row per point, failed ones included.
     """
+    if engine is None:
+        from f404.backend import PyCycleBackend
+        return PyCycleBackend().sweep(
+            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
+            pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
+        )
     return engine.backend.sweep(
         engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
         pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
@@ -228,6 +234,12 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
+    if engine is None:
+        from f404.backend import PyCycleBackend
+        return PyCycleBackend().run_point(
+            engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
+            pla=pla, verbose=verbose, diagnostics=diagnostics,
+        )
     return engine.backend.run_point(
         engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
         pla=pla, verbose=verbose, diagnostics=diagnostics,
