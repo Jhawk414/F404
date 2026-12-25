@@ -77,6 +77,21 @@ def configure_runtime():
 
 def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
           throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
+    """Sweep a sized engine over flight conditions and throttle or PLA."""
+    backend = getattr(engine, 'backend', None)
+    if backend is not None and getattr(backend, 'name', 'pycycle') == 'rust':
+        return backend.sweep(
+            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
+            pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
+        )
+    return _sweep_pycycle(
+        engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
+        pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
+    )
+
+
+def _sweep_pycycle(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
+                   throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
     """Sweep a sized engine over flight conditions and throttle or PLA.
 
     Parameters
@@ -193,6 +208,12 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
+    backend = getattr(engine, 'backend', None)
+    if backend is not None and getattr(backend, 'name', 'pycycle') == 'rust':
+        return backend.run_point(
+            engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
+            pla=pla, verbose=verbose, diagnostics=diagnostics,
+        )
     deck = sweep(engine, mode=mode, mach=[mach], alt=[alt], dts=[dts],
                  throttle=None if throttle is None else [throttle],
                  pla=None if pla is None else [pla], verbose=verbose,

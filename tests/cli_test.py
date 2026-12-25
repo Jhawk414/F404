@@ -734,7 +734,7 @@ def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_pa
     monkeypatch.setattr(
         sfe, 'design',
         lambda inputs=cli.DesignInputs(), *, schedules=cli.PlaSchedule(), verbose=False: (
-            Engine(prob=prob, inputs=inputs, anchor=None, schedules=schedules)
+            Engine(_prob=prob, inputs=inputs, anchor=None, schedules=schedules)
         ),
     )
 

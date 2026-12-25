@@ -19,9 +19,11 @@ from f404.cycle_spec import (
 from f404.deck import Deck
 from f404.problems import (
     F404_CYCLE,
+    AnchorConvergenceError,
     DesignConvergenceError,
     Engine,
     InfeasibleDesignError,
+    OffTableError,
     design,
 )
 from f404.sweep_full_envelope import run_point, sweep
@@ -42,8 +44,8 @@ def __getattr__(name):
 
 
 __all__ = [
-    'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck', 'DesignConvergenceError',
-    'DesignInputs', 'Engine', 'F404_CYCLE', 'InfeasibleDesignError',
-    'ODCommand', 'PlaSchedule', 'design', 'run_point', 'studio', 'sweep',
-    'validate_cycle_spec',
+    'AnchorConvergenceError', 'CORE_DECK_COLUMNS', 'CycleSpec', 'Deck',
+    'DesignConvergenceError', 'DesignInputs', 'Engine', 'F404_CYCLE',
+    'InfeasibleDesignError', 'ODCommand', 'OffTableError', 'PlaSchedule',
+    'design', 'run_point', 'studio', 'sweep', 'validate_cycle_spec',
 ]
