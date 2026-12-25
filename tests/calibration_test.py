@@ -528,10 +528,10 @@ def test_lm_ftol_after_rejected_trials_does_not_falsely_converge(monkeypatch):
 
 # ── Slow integration tests ────────────────────────────────────────────────────
 
-def _recovery_problem():
+def _recovery_problem(solver_args):
     """Targets generated at fan_PR=4.2, hpc_PR=6.2, and an off-truth start."""
     truth = DesignInputs(fan_PR=4.2, hpc_PR=6.2)
-    eng_truth = design(truth)
+    eng_truth = design(truth, **solver_args)
     jac_t = studio.jacobian(
         eng_truth, ['fan_PR'], ['OPR', 'TSFC'],
         points=['DESIGN', {'name': 'dry_2900', 'mode': 'dry', 'alt': 0.0, 'mach': 0.001, 'dts': 0.0, 'throttle': 2900.0}],
@@ -550,9 +550,9 @@ def _recovery_problem():
 
 
 @pytest.mark.slow
-def test_f404_two_var_analytic_recovery():
-    targets, start = _recovery_problem()
-    res = studio.calibrate(targets, ['fan_PR', 'hpc_PR'], base=start, gradient='analytic')
+def test_f404_two_var_analytic_recovery(solver_args):
+    targets, start = _recovery_problem(solver_args)
+    res = studio.calibrate(targets, ['fan_PR', 'hpc_PR'], base=start, gradient='analytic', **solver_args)
     assert res.converged
     np.testing.assert_allclose(res.x_final, [4.2, 6.2], rtol=1e-4)
 
@@ -562,12 +562,15 @@ def test_f404_two_var_analytic_recovery():
 # so they can use different xdist workers.
 @pytest.mark.slow
 @pytest.mark.parametrize('rows', [slice(0, 2), slice(2, 3)], ids=['design', 'od'])
-def test_f404_fd_step_matches_analytic(rows):
-    targets, start = _recovery_problem()
+def test_f404_fd_step_matches_analytic(rows, solver_args):
+    targets, start = _recovery_problem(solver_args)
     targets = targets[rows]
-    one_an = studio.calibrate(targets, ['fan_PR'], base=start, gradient='analytic', max_iter=1)
+    one_an = studio.calibrate(
+        targets, ['fan_PR'], base=start, gradient='analytic', max_iter=1, **solver_args,
+    )
     one_fd = studio.calibrate(
         targets, ['fan_PR'], base=start, gradient='fd', fd_step=1e-4, max_iter=1,
+        **solver_args,
     )
     assert not np.allclose(one_an.x_final, one_an.x_initial)
     np.testing.assert_allclose(one_fd.x_final, one_an.x_final, rtol=1e-4)
@@ -575,10 +578,10 @@ def test_f404_fd_step_matches_analytic(rows):
 
 
 @pytest.mark.slow
-def test_f404_targets_file_end_to_end(tmp_path):
+def test_f404_targets_file_end_to_end(tmp_path, solver_args):
     # No LM steps: rejected idle trials cost minutes, and the loop itself is
     # covered by the other calibration tests.
-    res = studio.calibrate(TARGETS_YAML, max_iter=0)
+    res = studio.calibrate(TARGETS_YAML, max_iter=0, **solver_args)
     assert isinstance(res.inputs, DesignInputs)
     assert len(res.residuals) == 9
     by_name = {r['target']: r for r in res.residuals.to_dicts()}

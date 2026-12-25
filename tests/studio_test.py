@@ -1,19 +1,25 @@
 """Tests for ``f404.studio`` (ADR-0011, #46)."""
 import importlib.util
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+import warnings
 
 import numpy as np
 import openmdao.api as om
+from openmdao.utils.units import convert_units
 import pycycle.api as pyc
 import pytest
 import yaml
 from pydantic import PositiveFloat
 
+from conftest import RUST_DATA, needs_rust
 from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, run_point, studio
+from f404.backend import _UNITS, _command_slopes, _unit_conversion
 from f404.config import Efficiency, PressureRatio, StrictModel
 from f404.engine_model import _scalar
+from f404.problems import F404_CYCLE
 from f404.studio.sensitivities import _guarded_elasticity, _pla_derivatives_wrt_targets
+from f404.studio.session import _bind_derived
 from f404.sweep_utils import DIAGNOSTIC_COLUMNS, STATIC_MN, SweepRunner
 
 
@@ -180,6 +186,65 @@ def test_guarded_elasticity_and_pla_chain_rule():
     assert _pla_derivatives_wrt_targets(sched, 130.0, inputs) == pytest.approx((1.0, 1.0))
 
 
+def test_command_slopes_stay_in_the_schedule_segment():
+    eng = SimpleNamespace(inputs=DesignInputs(), schedules=PlaSchedule(), cycle=F404_CYCLE)
+
+    def slopes(mode, power, name):
+        return pytest.approx(_command_slopes(eng, mode, power, name), rel=1e-5, abs=1e-6)
+
+    mil_rate = (3100.0 - 2500.0) / (87.0 - 31.0)
+    ab_rate = (DesignInputs().max_Tt7 - 1900.0) / (130.0 - 92.5)
+    assert (-mil_rate, 0.0) == slopes('pla', 87.0, 'mil_pla')   # raising mil_pla only
+    assert (0.0, 0.0) == slopes('pla', 90.0, 'mil_pla')
+    assert (-mil_rate, 0.0) == slopes('pla', 31.0, 'idle_pla')   # lowering idle_pla only
+    assert (0.0, -ab_rate) == slopes('pla', 92.5, 'min_ab_pla')
+    assert (0.0, -ab_rate) == slopes('pla', 130.0, 'max_ab_pla')
+    assert (1.0, 0.0) == slopes('pla', 130.0, 'mil_Tt4')
+    # A fixed throttle holds its own command; wet points still fly mil_Tt4.
+    assert (1.0, 0.0) == slopes('wet', 3400.0, 'mil_Tt4')
+    assert (0.0, 0.0) == slopes('wet', 3400.0, 'max_Tt7')
+    assert (0.0, 0.0) == slopes('dry', 2900.0, 'mil_Tt4')
+
+
+def test_rust_unit_table_matches_openmdao():
+    defaults = {'Fn': 'lbf', 'W': 'lbm/s', 'TSFC': 'lbm/h/lbf', 'Ps3': 'psi', 'T4': 'degR',
+                'LP_Nmech': 'rpm', 'A8': 'inch**2', 'V9': 'ft/s'}
+    for column, default in defaults.items():
+        for units in (u for u, (dim, *_) in _UNITS.items() if dim == _UNITS[default][0]):
+            scale, shift = _unit_conversion(column, units)
+            assert scale * 1234.5 + shift == pytest.approx(convert_units(1234.5, default, units), rel=1e-8)
+    with pytest.raises(ValueError, match="unknown units 'furlong'.*supported"):
+        _unit_conversion('V9', 'furlong')
+    with pytest.raises(ValueError, match='cannot convert'):
+        _unit_conversion('Fn', 'psi')
+    with pytest.raises(ValueError, match='cannot convert'):
+        _unit_conversion('BPR', 'psi')
+
+
+def _legacy_fn(prob, pt):
+    return 1.0
+
+
+def test_derived_functions_select_their_argument_form():
+    assert _bind_derived(_legacy_fn, F404_CYCLE) is _legacy_fn
+    assert _bind_derived(studio.thermal_efficiency, F404_CYCLE) is studio.thermal_efficiency
+    assert _bind_derived(lambda out, *, k=2.0: out['Fn'] * k, F404_CYCLE).__name__ == 'call'
+
+    # Rust checks before it looks for the solver or any data file.
+    with pytest.raises(TypeError, match='one positional argument'):
+        studio.DesignStudy(derived={'bad': _legacy_fn}, solver='rust')
+    with pytest.raises(TypeError, match='one positional argument'):
+        studio.calibrate(
+            [{'name': 't', 'output': 'bad', 'value': 1.0, 'sigma': 1.0, 'station': 's',
+              'source': 's', 'provenance': 'M-DIR'}],
+            ['hpc_PR'], derived={'bad': _legacy_fn}, solver='rust',
+        )
+    with pytest.raises(ValueError, match='no OpenMDAO paths.*hpc_PR'):
+        studio.DesignStudy(cases=[{'DESIGN.burner.dPqP': 0.08}], solver='rust')
+    with pytest.raises(ValueError, match='solver must be one of'):
+        studio.DesignStudy(solver='fortran')
+
+
 def test_sweep_runner_diagnostics_opt_in_captures_before_rollback():
     class FakeRes:
         def get_norm(self):
@@ -318,7 +383,7 @@ def test_plot_missing_matplotlib_raises_helpful_error(monkeypatch):
 
 
 @pytest.mark.slow
-def test_design_study_worker_parity_and_in_prefix():
+def test_design_study_worker_parity_and_in_prefix(solver_args):
     study = studio.DesignStudy(
         base=DesignInputs(),
         vary={'hpc_PR': [5.5, 7.5]},
@@ -327,6 +392,7 @@ def test_design_study_worker_parity_and_in_prefix():
         ],
         derived={'spec_fn': studio.specific_thrust, 'eta_th': studio.thermal_efficiency},
         diagnostics=True,
+        **solver_args,
     )
     dk1 = study.run(workers=1)
     dk2 = study.run(workers=2)
@@ -346,7 +412,7 @@ def test_design_study_worker_parity_and_in_prefix():
 
 
 @pytest.mark.slow
-def test_design_study_infeasible_case_and_pla_validation_failure():
+def test_design_study_infeasible_case_and_pla_validation_failure(solver_args):
     study = studio.DesignStudy(
         cases=[
             {'hpc_PR': 6.5},
@@ -354,6 +420,7 @@ def test_design_study_infeasible_case_and_pla_validation_failure():
             {'hpc_PR': 6.5, 'max_Tt7': 1000.0},   # below Tt6 -> MaxTt7TooLowError (sizing fails)
         ],
         od_points=[{'name': 'mil', 'alt': 0.0, 'mach': STATIC_MN, 'dts': 0.0, 'pla': 87.0}],
+        **solver_args,
     )
     dk = study.run(workers=1)
     # Case 0: DESIGN ok + mil ok; Case 1: DESIGN ok + mil failed (PLA); Case 2: DESIGN failed only
@@ -383,11 +450,11 @@ def _sens_row(sens, point, x_name, y_name):
 
 
 @pytest.mark.slow
-def test_sensitivities_cover_every_point_input_and_output(engine):
+def test_sensitivities_cover_every_point_input_and_output(solver_engine):
     points = ['DESIGN', _SENS_DRY, _SENS_WET, _SENS_PLA]
     wrt = ['hpc_PR', 'mil_Tt4', 'max_Tt7', 'bld3_cool3_frac_W']
     of = ['Fn', 'TSFC', 'OPR', 'FAR_ab']
-    sens = studio.sensitivities(engine, wrt, of, points=points)
+    sens = studio.sensitivities(solver_engine, wrt, of, points=points)
     assert len(sens) == len(points) * len(wrt) * len(of)
     assert bool(np.all(sens['converged']))
 
@@ -402,7 +469,7 @@ def test_sensitivities_cover_every_point_input_and_output(engine):
 
 
 @pytest.mark.slow
-def test_hpx_jacobian_matches_finite_differences_and_moves_od():
+def test_hpx_jacobian_matches_finite_differences_and_moves_od(solver_args):
     # Dry 2900 R converges well below Newton's atol. Near dry 3000 R and wet
     # 3500 R, OD stops just under atol=1e-5 (6.1e-6), which costs ~2-3e-3
     # relative in d(HP_Nmech)/dHPX.
@@ -410,11 +477,11 @@ def test_hpx_jacobian_matches_finite_differences_and_moves_od():
     dry = {'name': 'dry', 'mode': 'dry', 'throttle': 2900.0, **od}
     wet = {'name': 'wet', 'mode': 'wet', 'throttle': 3500.0, **od}
     hpx = [0.0, 249.0, 250.0, 251.0]
-    study = studio.DesignStudy(vary={'HPX': hpx}, od_points=[dry, wet]).run(workers=4)
+    study = studio.DesignStudy(vary={'HPX': hpx}, od_points=[dry, wet], **solver_args).run(workers=4)
     assert bool(np.all(study['converged']))
     assert list(study['in_HPX']) == [x for x in hpx for _ in range(3)]
 
-    eng = design(DesignInputs(HPX=250.0))
+    eng = design(DesignInputs(HPX=250.0), **solver_args)
     for i, point in enumerate(['DESIGN', dry, wet]):
         of = ['TSFC', 'W', 'BPR']
         if point != 'DESIGN':   # thrust and spool speeds are DESIGN inputs
@@ -465,20 +532,18 @@ def test_jacobian_marks_a_failed_od_point_as_nan(engine, monkeypatch):
     pytest.param([_SENS_DRY, _SENS_WET], [('mil_Tt4', 'Fn')], id='wet'),
     pytest.param([_SENS_WET, _SENS_PLA], [('max_Tt7', 'Fn'), ('max_Tt7', 'TSFC')], id='pla_max_ab'),
 ])
-def test_sensitivities_match_finite_differences(engine, points, checks):
+def test_sensitivities_match_finite_differences(solver_engine, solver_args, points, checks):
     target = points[-1]
     label = 'DESIGN' if target == 'DESIGN' else target['name']
     wrt = list(dict.fromkeys(x for x, _ in checks))
     of = list(dict.fromkeys(y for _, y in checks))
-    sens = studio.sensitivities(engine, wrt, of, points=points)
+    sens = studio.sensitivities(solver_engine, wrt, of, points=points)
 
     def solve(x_name, value):
-        eng = design(DesignInputs().model_copy(update={x_name: value}))
+        eng = design(DesignInputs().model_copy(update={x_name: value}), **solver_args)
         if target == 'DESIGN':
-            return {
-                'TSFC': _scalar(eng.prob.get_val('DESIGN.perf.TSFC')),
-                'OPR': _scalar(eng.prob['DESIGN.fan.PR'] * eng.prob['DESIGN.hpc.PR']),
-            }
+            jac = studio.jacobian(eng, [], ['TSFC', 'OPR'])
+            return dict(zip(('TSFC', 'OPR'), jac.y))
         return run_point(eng, **{k: v for k, v in target.items() if k != 'name'})
 
     for x_name in wrt:
@@ -552,3 +617,104 @@ def test_problem_session_matches_fresh_design_bit_for_bit():
 
     for path in ('DESIGN.perf.Fn', 'DESIGN.perf.TSFC', 'OD.perf.Fn'):
         assert _scalar(eng.prob.get_val(path)) == _scalar(fresh.prob.get_val(path))
+
+
+def _spec_fuel(outputs, *, hours=1.0):
+    return outputs['TSFC'] * outputs['Fn'] * hours
+
+
+@pytest.mark.slow
+def test_portable_derived_and_ps3_outputs(solver_engine):
+    points = ['DESIGN', _SENS_DRY]
+    res = studio.jacobian(solver_engine, ['hpc_PR'], ['fuel', 'TSFC', 'Fn', 'Ps3'], points,
+                          derived={'fuel': _spec_fuel})
+    y, dy = res.y.reshape(2, 4), res.J[:, 0].reshape(2, 4)
+    np.testing.assert_allclose(y[:, 0], y[:, 1] * y[:, 2])
+    np.testing.assert_allclose(dy[:, 0], dy[:, 1] * y[:, 2] + y[:, 1] * dy[:, 2], rtol=1e-3)
+    assert np.all((250.0 < y[:, 3]) & (y[:, 3] < 450.0)) and np.all(dy[:, 3] > 0.0)
+
+
+# ── Rust backend only ─────────────────────────────────────────────────────────
+
+
+@needs_rust
+def test_rust_totals_match_central_differences_for_every_input():
+    # Interior points: no map or gas-table grid line, and no schedule landmark.
+    inputs, sched = DesignInputs(HPX=150.0), PlaSchedule()
+    args = {'solver': 'rust', 'data_dir': RUST_DATA}
+    flight = {'alt': 5000.0, 'mach': 0.5, 'dts': 5.0}
+    points = ['DESIGN', {'mode': 'dry', 'throttle': 2950.0, **flight}, {'pla': 60.0, **flight},
+              {'pla': 110.0, **flight}]
+    of = ['Fn', 'TSFC', 'W', 'BPR', 'HP_Nmech', 'fan_SMW', 'Ps3']
+    wrt = [*DesignInputs.model_fields, *PlaSchedule.model_fields]
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', studio.TableKnotWarning)
+        res = studio.jacobian(design(inputs, schedules=sched, **args), wrt, of, points)
+    assert res.converged.all()
+
+    fd = np.zeros_like(res.J)
+    for j, name in enumerate(wrt):
+        h = (1e-5 if name == 'HPX' else 1e-6) * max(abs(res.x[j]), 0.01)
+        y = []
+        for x in (res.x[j] + h, res.x[j] - h):
+            i = inputs.model_copy(update={name: x}) if name in DesignInputs.model_fields else inputs
+            s = sched.model_copy(update={name: x}) if name in PlaSchedule.model_fields else sched
+            y.append(studio.jacobian(design(i, schedules=s, **args), [], of, points).y)
+        fd[:, j] = (y[0] - y[1]) / (2.0 * h)
+    row_scale = np.maximum(np.abs(fd * res.x).max(axis=1), 1e-6 * np.abs(res.y))
+    assert np.max(np.abs((res.J - fd) * res.x) / row_scale[:, None]) < 2e-6
+
+
+@needs_rust
+def test_rust_warns_once_per_table_grid_line(rust_engine):
+    def knots(engine, wrt, points):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            studio.sensitivities(engine, wrt, ['Fn', 'W'], points)
+        return [str(w.message) for w in caught if w.category is studio.TableKnotWarning]
+
+    # SLS mil sits on six map grid lines. The second point repeats them.
+    sls_mil = {'mode': 'dry', 'alt': 0.0, 'mach': 0.0, 'dts': 0.0, 'throttle': 3100.0}
+    messages = knots(rust_engine, ['hpc_PR'], [sls_mil, {**sls_mil, 'name': 'again'}])
+    assert len(messages) == 6
+    assert sum('fan map' in m for m in messages) == 2
+
+    # 2900 R is a gas-table line: it matters when the command moves with an input.
+    dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': 2900.0}
+    assert knots(rust_engine, ['hpc_PR', 'mil_Tt4'], [dry]) == []
+    cool = design(DesignInputs(mil_Tt4=2900.0), solver='rust', data_dir=RUST_DATA)
+    (message,) = knots(cool, ['mil_Tt4'], ['DESIGN'])
+    assert 'gas table T at commanded Tt4 is on the grid line 2900' in message
+    assert knots(cool, ['hpc_PR'], ['DESIGN']) == []
+    # A wet point flies mil_Tt4, so the same line is reported once, not twice.
+    assert len(knots(cool, ['mil_Tt4'], [_SENS_WET])) == 1
+
+
+@needs_rust
+def test_rust_failed_point_and_rejected_names(rust_engine):
+    too_cold = {'mode': 'dry', 'alt': 0.0, 'mach': 0.0, 'dts': 0.0, 'throttle': 900.0}
+    res = studio.jacobian(rust_engine, ['hpc_PR'], ['Fn'], [too_cold])
+    assert not res.converged.any()
+    assert np.isnan(res.y).all() and np.isnan(res.J).all()
+
+    with pytest.raises(ValueError, match="hpc.Fl_O:stat:P.*supported.*Ps3"):
+        studio.jacobian(rust_engine, ['hpc_PR'], ['hpc.Fl_O:stat:P'])
+    with pytest.raises(ValueError, match='DESIGN.burner.dPqP.*supported'):
+        studio.jacobian(rust_engine, ['DESIGN.burner.dPqP'], ['Fn'])
+    with pytest.raises(TypeError, match='one positional argument'):
+        studio.jacobian(rust_engine, ['hpc_PR'], ['bad'], derived={'bad': _legacy_fn})
+
+
+@needs_rust
+def test_rust_study_deck_columns():
+    study = studio.DesignStudy(
+        cases=[{}, {'mil_Tt4': 2000.0}], diagnostics=True,
+        od_points=[{'mode': 'dry', 'alt': 0.0, 'mach': 0.0, 'dts': 0.0, 'throttle': 3100.0}],
+        solver='rust', data_dir=RUST_DATA,
+    )
+    dk = study.run()
+    assert list(dk['off_table']) == ['none', 'none', None]
+    assert list(dk['converged']) == [True, True, False]
+    assert dk['newton_iters'][0] > 0 and dk['final_residual'][0] < 1e-9
+    assert dk['bound_clipped'][2].startswith('balance.')
+    assert study.resolved_config()['solver'] == 'rust'

@@ -10,6 +10,7 @@ warnings.filterwarnings() calls in a conftest are overridden and silently do
 nothing.
 """
 import os
+from pathlib import Path
 import tempfile
 
 import openmdao.api as om
@@ -18,6 +19,24 @@ import pytest
 from f404.config import DesignInputs
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.problems import _apply_design_inputs, _apply_od_inputs, design
+
+
+RUST_DATA = Path(__file__).resolve().parents[1] / 'benchmarks' / '.cache'
+
+
+def has_rust_and_data():
+    """Whether the optional ``cycle_solver`` wheel and the exported tables are present."""
+    try:
+        import cycle_solver  # noqa: F401
+    except ImportError:
+        return False
+    return all((RUST_DATA / name).is_file()
+               for name in ('air_jeta_full.gtgas', 'atm_us1976.json', 'f404_maps.json'))
+
+
+needs_rust = pytest.mark.skipif(
+    not has_rust_and_data(), reason='requires the cycle_solver wheel and exported F404 data',
+)
 
 
 def pytest_configure(config):
@@ -58,6 +77,24 @@ def problem():
 def engine():
     """A default Engine for OD calls; each restores its anchor, so share it."""
     return design()
+
+
+@pytest.fixture(scope='session')
+def rust_engine():
+    """A default Engine on the Rust backend."""
+    return design(solver='rust', data_dir=RUST_DATA)
+
+
+@pytest.fixture(params=['pycycle', pytest.param('rust', marks=needs_rust)])
+def solver_args(request):
+    """Solver keyword arguments: the test runs on each available backend."""
+    return {} if request.param == 'pycycle' else {'solver': 'rust', 'data_dir': RUST_DATA}
+
+
+@pytest.fixture
+def solver_engine(request, solver_args):
+    """The shared default Engine of the backend in ``solver_args``."""
+    return request.getfixturevalue('rust_engine' if solver_args else 'engine')
 
 
 @pytest.fixture(scope='session')
