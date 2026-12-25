@@ -1,5 +1,7 @@
 # F404 Parity Summary
 
+Environment: `macOS-27.0.1-arm64-arm-64bit`, Python `3.12.14`, `om-pycycle==4.4.1`, `openmdao==3.45.2`, `air_jeta_full.gtgas` (`20 x 110 x 100`), 1 thread.
+
 Matching pyCycle on the same gas table is **verification**, not **validation**. It does not show that the model matches real F404 test data.
 
 - LHS seed: `20261225` (48 samples)
@@ -90,12 +92,109 @@ Matching pyCycle on the same gas table is **verification**, not **validation**. 
 
 ## Single-solver convergence
 
-Note on Rust-only points: at 5,000 ft static, both solvers agree down to `dTs = -15 R`, pyCycle stops at `-17.5 R`, and Rust continues smoothly to `-40 R` (consistent with a pyCycle convergence limit rather than a second root). Most Rust-only deck rows carry `fan.NcMap` or `gas table FAR` extrapolation flags (see counts above).
+One-off probe observation: at 5,000 ft static, both solvers agree down to `dTs = -15 R`, pyCycle stops at `-17.5 R`, and Rust continues smoothly to `-40 R` (consistent with a pyCycle convergence limit rather than a second root). Most Rust-only deck rows carry `fan.NcMap` or `gas table FAR` extrapolation flags (see counts above).
 
 - Design grid only pyCycle converged: none
 - Design grid only Rust converged: ['corner:fan_PR=4.6,hpc_PR=7.4 (pyc=AnalysisError)']
 - OD grid only pyCycle converged (0): none
 - OD grid only Rust converged (22): ['default:dry:alt=20000.0:dTs=30.0:thr=3100.0 (pyc=AnalysisError)', 'default:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'default:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'default:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'hpx250:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'hpx250:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'hpx250:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'small_6k:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'small_6k:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'small_6k:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'high_pr:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'high_pr:dry:alt=25000.0:dTs=30.0:thr=2900.0 (pyc=AnalysisError)', 'high_pr:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'high_pr:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'high_pr:wet:alt=25000.0:dTs=30.0:thr=3584.2 (pyc=AnalysisError)', 'low_pr:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=30.0:thr=3384.2 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'hot_t4:dry:alt=20000.0:dTs=-30.0:thr=3250.0 (pyc=AnalysisError)', 'hot_t4:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'hot_t4:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)']
+
+- Committed `dry` deck only Rust converged (18):
+  - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap;fan.RlineMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=2500.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=0.0 (none)`
+  - `alt=5000.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=5000.0,dTs=-50.0,MN=0.6,T4=3100.0,T7=0.0 (none)`
+  - `alt=5000.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap;fan.RlineMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.4,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`
+  - `alt=5000.0,dTs=-20.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
+- Committed `wet` deck only Rust converged (76):
+  - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=0.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=0.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=0.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;fan.RlineMap;gas table FAR)`
+  - `alt=2500.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=2500.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=2500.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=2984.2 (none)`
+  - `alt=2500.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3184.2 (none)`
+  - `alt=2500.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3384.2 (none)`
+  - `alt=2500.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3584.2 (gas table FAR)`
+  - `alt=5000.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-50.0,MN=0.4,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=5000.0,dTs=-50.0,MN=0.6,T4=3100.0,T7=2984.2 (none)`
+  - `alt=5000.0,dTs=-50.0,MN=0.6,T4=3100.0,T7=3184.2 (none)`
+  - `alt=5000.0,dTs=-50.0,MN=0.6,T4=3100.0,T7=3384.2 (none)`
+  - `alt=5000.0,dTs=-50.0,MN=0.6,T4=3100.0,T7=3584.2 (gas table FAR)`
+  - `alt=5000.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap;fan.RlineMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;fan.RlineMap;gas table FAR)`
+  - `alt=5000.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=5000.0,dTs=-40.0,MN=0.4,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.4,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.4,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-40.0,MN=0.4,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=5000.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=5000.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-30.0,MN=0.2,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
+  - `alt=5000.0,dTs=-20.0,MN=0.001,T4=3100.0,T7=2984.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-20.0,MN=0.001,T4=3100.0,T7=3184.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-20.0,MN=0.001,T4=3100.0,T7=3384.2 (fan.NcMap)`
+  - `alt=5000.0,dTs=-20.0,MN=0.001,T4=3100.0,T7=3584.2 (fan.NcMap;gas table FAR)`
 
 ## Totals (`HPX=150 hp`, interior point `alt=5000, MN=0.5, dTs=5, T4=3050`, wet `T7=3500`)
 

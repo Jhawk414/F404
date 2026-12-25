@@ -346,6 +346,7 @@ def _check_od_grid(data_dir: Path, *, ci: bool):
     dts_vals = (30.0, -30.0)
     cols = ("Fn", "TSFC", "W", "BPR", "A8", "T4", "T7", "FAR_ab", "eta_burner", "eta_ab")
     worst = (0.0, "")
+    worst_by_col: dict[str, tuple[float, str]] = {}
     n_pts = 0
     only_pyc: list[str] = []
     only_rust: list[str] = []
@@ -387,7 +388,9 @@ def _check_od_grid(data_dir: Path, *, ci: bool):
                             rel = _rel_diff(rv, pv)
                             if rel > worst[0]:
                                 worst = (rel, f"{tag}:{c}")
-    return n_pts, worst, only_pyc, only_rust
+                            if c not in worst_by_col or rel > worst_by_col[c][0]:
+                                worst_by_col[c] = (rel, tag)
+    return n_pts, worst, worst_by_col, only_pyc, only_rust
 
 
 def _check_totals_and_breakage(data_dir: Path):
@@ -441,38 +444,33 @@ def _check_totals_and_breakage(data_dir: Path):
         scale_om = np.maximum(np.max(np.abs(J_om), axis=1, keepdims=True), 1e-9)
         totals_om[name] = float(np.max(np.abs(J_r[:, r_idx] - J_om) / scale_om))
 
-    # Real model-equation breakage checks: mutate the Rust builder and require
-    # the pyCycle parity check (< 1e-6) to fail for every component.
+    # Real model-equation breakage checks: patch the Rust builder source for
+    # each of the 6 components and require pyCycle parity (< 1e-6) to fail.
+    import inspect
+
     ref_inp = DesignInputs(HPX=150.0, burner_eff_ref=0.95, ab_eff_ref=0.85)
     _p, _od, p_dsn, p_mil, p_ab, _p_sz = _solve_pycycle_tight(ref_inp, atol=1e-7)
     orig_builder = f404_backend._build_f404_rust_program
+    builder_src = inspect.getsource(orig_builder)
 
-    def _mutant_wrapper(mod_fn):
-        def _wrapped(*args, **kwargs):
-            kwargs = dict(kwargs)
-            inp_arg = args[4] if len(args) > 4 else kwargs["inputs"]
-            mod_inp = mod_fn(inp_arg)
-            if len(args) > 4:
-                args = args[:4] + (mod_inp,) + args[5:]
-            else:
-                kwargs["inputs"] = mod_inp
-            return orig_builder(*args, **kwargs)
-        return _wrapped
+    def _patched_builder(old_text: str, new_text: str):
+        assert old_text in builder_src, f"mutant target not found: {old_text!r}"
+        ns = dict(f404_backend.__dict__)
+        exec(compile(builder_src.replace(old_text, new_text, 1), "<mutant>", "exec"), ns)
+        return ns["_build_f404_rust_program"]
 
-    orig_ab_cd = f404_backend.AB_CD
-    orig_ab_eta = f404_backend.AB_ETA
     mutants: list[tuple[str, bool]] = []
     mutant_specs = (
-        ("bleed", lambda: setattr(f404_backend, "_build_f404_rust_program", _mutant_wrapper(lambda i: i.model_copy(update={"bld3_cool3_frac_W": i.bld3_cool3_frac_W + 0.02})))),
-        ("mixer", lambda: setattr(f404_backend, "_build_f404_rust_program", _mutant_wrapper(lambda i: i.model_copy(update={"mixer_duct_dPqP": i.mixer_duct_dPqP + 0.02})))),
-        ("AB loss", lambda: setattr(f404_backend, "AB_CD", orig_ab_cd + 0.15)),
-        ("HPX", lambda: setattr(f404_backend, "_build_f404_rust_program", _mutant_wrapper(lambda i: i.model_copy(update={"HPX": i.HPX + 100.0})))),
-        ("nozzle schedule", lambda: setattr(f404_backend, "AB_ETA", orig_ab_eta + 0.25)),
-        ("combustion eff", lambda: setattr(f404_backend, "_build_f404_rust_program", _mutant_wrapper(lambda i: i.model_copy(update={"burner_eff_ref": i.burner_eff_ref - 0.03})))),
+        ("bleed", "cool3_frac = float(inputs.bld3_cool3_frac_W)", "cool3_frac = 0.0"),
+        ("mixer", "mix_dp = float(inputs.mixer_duct_dPqP)", "mix_dp = 0.0"),
+        ("AB loss", "loss_dry = q_dyn * AB_CD", "loss_dry = 0.0"),
+        ("HPX", '(pt - hpx_hp) / (-ph) - 1.0', '(pt - 0.5 * hpx_hp) / (-ph) - 1.0'),
+        ("nozzle schedule", "* (1.0 - loss_dry)\n                / (1.0 - loss)", ""),
+        ("combustion eff", "eta_b = burner_eta_ref if des else _eta_comb(cs, f31, r3, burner_eta_ref, burner_b)", "eta_b = 0.5 + 0.5 * (burner_eta_ref if des else _eta_comb(cs, f31, r3, burner_eta_ref, burner_b))"),
     )
-    for label, apply_mut in mutant_specs:
+    for label, old_text, new_text in mutant_specs:
         try:
-            apply_mut()
+            f404_backend._build_f404_rust_program = _patched_builder(old_text, new_text)
             m_eng = design(ref_inp, solver="rust", data_dir=data_dir)
             r_dsn = m_eng.backend.design_values(m_eng, tuple(p_dsn.keys()))
             r_mil = m_eng.backend.mil_values(m_eng, tuple(p_mil.keys()))
@@ -485,15 +483,19 @@ def _check_totals_and_breakage(data_dir: Path):
             mutants.append((label, worst >= 1e-6))
         finally:
             f404_backend._build_f404_rust_program = orig_builder
-            f404_backend.AB_CD = orig_ab_cd
-            f404_backend.AB_ETA = orig_ab_eta
 
     return totals_fd, totals_om, mutants
 
 
-def _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_worst, od_only_pyc, od_only_rust, totals_fd, totals_om, mutants):
+def _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_worst, od_worst_by_col, od_only_pyc, od_only_rust, totals_fd, totals_om, mutants):
+    import platform
+    import openmdao
+    import pycycle
+
     lines = [
         "# F404 Parity Summary",
+        "",
+        f"Environment: `{platform.platform()}`, Python `{platform.python_version()}`, `om-pycycle=={pycycle.__version__}`, `openmdao=={openmdao.__version__}`, `air_jeta_full.gtgas` (`20 x 110 x 100`), 1 thread.",
         "",
         "Matching pyCycle on the same gas table is **verification**, not **validation**. It does not show that the model matches real F404 test data.",
         "",
@@ -526,14 +528,32 @@ def _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_
         lines.append(f"| `{col}` | `{err:.2e}` | `{lbl}` |")
     lines += [
         "",
+        "## Off-Design Grid (pyCycle `atol=1e-7`, worst rel diff per column)",
+        "",
+        "| Column | Worst rel diff | Point |",
+        "| --- | ---: | --- |",
+    ]
+    for col, (err, lbl) in sorted(od_worst_by_col.items(), key=lambda kv: -kv[1][0]):
+        lines.append(f"| `{col}` | `{err:.2e}` | `{lbl}` |")
+    lines += [
+        "",
         "## Single-solver convergence",
         "",
-        "Note on Rust-only points: at 5,000 ft static, both solvers agree down to `dTs = -15 R`, pyCycle stops at `-17.5 R`, and Rust continues smoothly to `-40 R` (consistent with a pyCycle convergence limit rather than a second root). Most Rust-only deck rows carry `fan.NcMap` or `gas table FAR` extrapolation flags (see counts above).",
+        "One-off probe observation: at 5,000 ft static, both solvers agree down to `dTs = -15 R`, pyCycle stops at `-17.5 R`, and Rust continues smoothly to `-40 R` (consistent with a pyCycle convergence limit rather than a second root). Most Rust-only deck rows carry `fan.NcMap` or `gas table FAR` extrapolation flags (see counts above).",
         "",
         f"- Design grid only pyCycle converged: {only_pyc or 'none'}",
         f"- Design grid only Rust converged: {only_rust or 'none'}",
         f"- OD grid only pyCycle converged ({len(od_only_pyc)}): {od_only_pyc or 'none'}",
         f"- OD grid only Rust converged ({len(od_only_rust)}): {od_only_rust or 'none'}",
+    ]
+    for mode, r in deck_res.items():
+        if r["only_pyc_rows"]:
+            lines.append(f"- Committed `{mode}` deck only pyCycle converged ({len(r['only_pyc_rows'])}): {r['only_pyc_rows']}")
+        if r["only_rust_rows"]:
+            lines.append(f"- Committed `{mode}` deck only Rust converged ({len(r['only_rust_rows'])}):")
+            for row in r["only_rust_rows"]:
+                lines.append(f"  - `{row}`")
+    lines += [
         "",
         "## Totals (`HPX=150 hp`, interior point `alt=5000, MN=0.5, dTs=5, T4=3050`, wet `T7=3500`)",
         "",
@@ -590,7 +610,7 @@ def main() -> None:
     assert overall_worst[1][0] < 1e-6, f"Grid mismatch > 1e-6: {overall_worst}"
 
     print("\n== F404 Off-Design grid parity (pyCycle atol=1e-7) ==", flush=True)
-    od_n, od_worst, od_only_pyc, od_only_rust = _check_od_grid(args.data_dir, ci=args.ci)
+    od_n, od_worst, od_worst_by_col, od_only_pyc, od_only_rust = _check_od_grid(args.data_dir, ci=args.ci)
     print(f"  Points: {od_n}  only_pyc={len(od_only_pyc)}  only_rust={len(od_only_rust)}  worst={od_worst[0]:.2e} ({od_worst[1]})", flush=True)
     assert not od_only_pyc, f"OD Rust failed where pyCycle converged: {od_only_pyc}"
     assert od_worst[0] < 1e-6, f"OD mismatch > 1e-6: {od_worst}"
@@ -606,7 +626,7 @@ def main() -> None:
         assert caught, f"mutant missed: {label}"
 
     if args.write_summary:
-        _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_worst, od_only_pyc, od_only_rust, totals_fd, totals_om, mutants)
+        _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_worst, od_worst_by_col, od_only_pyc, od_only_rust, totals_fd, totals_om, mutants)
 
 
 if __name__ == "__main__":

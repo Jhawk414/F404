@@ -712,7 +712,17 @@ class RustBackend:
         if code == "bad_input":
             return _attach_solve_error_attrs(InfeasibleDesignError(msg), err)
         if "pinned at its bound" in reason or "pinned at its bound" in msg:
-            sat = (f"balance.{var}",) if var else ()
+            _RUST_TO_CANONICAL_BAL = {
+                "W": "W",
+                "fan.W": "W",
+                "BPR": "BPR",
+                "FAR": "FAR_core",
+                "PRh": "hpt_PR",
+                "PRl": "lpt_PR",
+                "FAR_ab": "FAR_ab",
+            }
+            canon = _RUST_TO_CANONICAL_BAL.get(var, var)
+            sat = (f"balance.{canon}",) if canon else ()
             return _attach_solve_error_attrs(
                 InfeasibleDesignError(msg, saturated=sat), err
             )

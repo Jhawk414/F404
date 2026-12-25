@@ -152,10 +152,14 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
     with pytest.raises(InfeasibleDesignError):
         design(DesignInputs(fan_PR=2.65), solver="rust", data_dir=CACHE_DIR)
 
-    # Pinned balance bound raises InfeasibleDesignError with saturated populated.
+    # Pinned balance bound raises InfeasibleDesignError with canonical saturated name.
     with pytest.raises(InfeasibleDesignError) as excinfo:
         design(DesignInputs(mil_Tt4=2000.0), solver="rust", data_dir=CACHE_DIR)
     assert excinfo.value.saturated
+
+    with pytest.raises(InfeasibleDesignError) as excinfo_w:
+        design(DesignInputs(fan_PR=2.4, hpc_PR=4.0), solver="rust", data_dir=CACHE_DIR)
+    assert excinfo_w.value.saturated == ("balance.W",)
 
     # Wet T7 below Tt6 reports 'target' (matching pyCycle).
     row_low_t7 = run_point(eng, mode="wet", alt=0.0, mach=0.001, dts=0.0, throttle=1200.0)

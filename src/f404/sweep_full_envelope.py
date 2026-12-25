@@ -118,36 +118,6 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
 def _sweep_pycycle(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAULT_DTS,
                    throttle=None, pla=None, out_dir=None, verbose=False, diagnostics=False):
     """Internal pyCycle ``sweep()`` implementation."""
-    """Sweep a sized engine over flight conditions and throttle or PLA.
-
-    Parameters
-    ----------
-    engine : Engine
-        From ``design()``. Restored to its anchor state first, so earlier
-        calls don't steer the result. Afterwards ``engine.prob`` is solved at
-        the last point only if that point converged.
-    mode : str, optional
-        One of ``engine.cycle.modes`` when sweeping ``throttle`` (may be
-        omitted for single-mode cycles); must be None when sweeping ``pla``.
-    mach, alt, dts, throttle, pla : list of float, float, or range string
-        The axes, validated as for the CLI and YAML (``config.axis``):
-        Mach ascending, alt ascending, dts hot then cold, throttle/pla descending.
-        ``throttle`` and ``pla`` are mutually exclusive. ``throttle`` defaults
-        to ``engine.cycle.default_throttle(engine.inputs, mode)``. ``pla`` is
-        GE engine-level PLA in deg (ADR-0006) on cycles with ``supports_pla``.
-    out_dir : path-like, optional
-        Write ``cycle_deck_<mode>.csv`` (or ``cycle_deck_pla.csv`` for PLA)
-        here; nothing is written if None.
-    verbose : bool
-        Print a line per point.
-
-    Returns
-    -------
-    Deck
-        One row per point, failed ones included:
-        ``engine.cycle.input_columns(mode)``, then ``engine.cycle.od_columns``
-        (blank where the point failed), then ``failure``.
-    """
     if pla is not None:
         if throttle is not None:
             raise ValueError("throttle and pla are mutually exclusive")
