@@ -50,7 +50,7 @@ At a grid line the derivative is not unique. Never raise, because SLS mil must w
 The check covers two kinds of coordinate:
 
 - **Off-design map coordinates.** `DESIGN` map coordinates are fixed at the map defaults. No derivative passes through them, so they are not checked.
-- **Commanded `Tt4` and `Tt7` against the gas-table temperature axis**, at `DESIGN` and `OD`. Users pick these values, and round numbers can be nodes.
+- **Commanded `Tt4` and `Tt7` against the gas-table temperature axis**, at `DESIGN` and `OD`, when the command moves with a requested input. Users pick these values, and round numbers can be nodes. A fixed `throttle` moves with no input, so it does not warn.
 
 Other gas-table coordinates are solved values that would reach a node only by coincidence. They are not checked, and the documentation must say so.
 
@@ -89,7 +89,8 @@ Every comparison uses the same gas table. "Relative to row scale" divides by the
 |---|---|
 | Totals at `DESIGN`, interior dry and wet, and PLA points, all `DesignInputs` fields | `< 1e-6` relative to row scale vs. `compute_totals()` and vs. central differences |
 | Totals at SLS max AB | `< 1e-6` vs. `compute_totals()`; `< 1e-5` vs. central differences |
-| `PlaSchedule` fields | `< 1e-6` vs. differences of the Rust engine (`compute_totals()` does not cover them); one-sided at each landmark |
+| `PlaSchedule` fields | vs. differences of the Rust engine (`compute_totals()` does not cover them): `< 1e-6` inside a segment, `< 1e-4` at landmarks, where the one-sided check has larger truncation error |
+| Outputs whose true derivative is zero, such as dry `A8` vs. `PlaSchedule` fields | Elasticity below `1e-6` in absolute value, because row scale would divide noise by noise |
 | Totals at SLS mil and at `mil_Tt4 = 2900 R` | Report left, right, Rust, and pyCycle values for each output; require the warning, not a side |
 | Traced stall margins | The same `v0.11.0` deck rows converge, and `fan_SMW` and `hpc_SMW` match the current values to `1e-9` |
 | `DesignStudy` | Rust matches pyCycle on a small sizing and off-design study within the ADR-0015 tolerances; `workers=1` and `workers=4` are identical |
