@@ -291,7 +291,7 @@ def _build_f404_rust_program(
     mix_dp = float(inputs.mixer_duct_dPqP)
     cool1_frac = float(inputs.hpc_cool1_frac_W)
     cool3_frac = float(inputs.bld3_cool3_frac_W)
-    hpx_hp = float(inputs.HPX)
+    hpx_hp = e.input("HPX", float(inputs.HPX))
     burner_eta_ref = e.input("burner_eff_ref", float(inputs.burner_eff_ref))
     burner_b = float(inputs.burner_eff_B)
     ab_eta_ref = e.input("ab_eff_ref", float(inputs.ab_eff_ref)) if wet else None
@@ -305,12 +305,15 @@ def _build_f404_rust_program(
         lp_lo, lp_hi = design_bounds["lpt_PR"]
         w_guess = 144.0 * float(inputs.fn_target) / 11000.0
         w_guess = float(np.clip(w_guess, w_lo * 1.02, w_hi * 0.98))
+        pmix_guess = _PSTD_PSI * ram_rec * (1.0 - inlet_dp) * float(inputs.fan_PR) * (1.0 - byp_dp) * 0.96
+        prh_guess = float(np.clip(2.6 * (float(inputs.hpc_PR) / 6.5) ** 0.4, hp_lo + 0.05, hp_hi - 0.05))
+        prl_guess = float(np.clip(2.4 * (float(inputs.fan_PR) / 4.1) ** 0.3, lp_lo + 0.05, lp_hi - 0.05))
         W = e.unknown("W", w_guess, w_lo, w_hi)
         BPR = e.unknown("BPR", 0.65, b_lo, b_hi)
         FAR = e.unknown("FAR", 0.027, f_lo, 0.06)
-        PRh = e.unknown("PRh", 2.6, hp_lo, hp_hi)
-        PRl = e.unknown("PRl", 2.4, lp_lo, lp_hi)
-        Pm = e.unknown("Pmix", 56.0, 5.0, 500.0)
+        PRh = e.unknown("PRh", prh_guess, hp_lo, hp_hi)
+        PRl = e.unknown("PRl", prl_guess, lp_lo, lp_hi)
+        Pm = e.unknown("Pmix", pmix_guess, 5.0, 500.0)
         LPN, HPN = lp_n_in, hp_n_in
         Rf = Rh = None
         fan_kw = dict(PR=fan_pr, eff=fan_eff)
@@ -702,10 +705,25 @@ class RustBackend:
             design_bounds=design_bounds,
             od_bounds=od_bounds,
         )
-        try:
-            sol_des = e_des.solve(strict=True)
-        except self._cs.SolveError as err:
-            raise self._map_design_error(err, stage="design") from err
+        sol_des = None
+        last_err = None
+        base_x0 = np.array(e_des.x0, dtype=float)
+        alt_guesses = [
+            base_x0,
+            base_x0 * np.array([1.0, 0.85, 1.0, 1.0, 1.0, 1.02]),
+            base_x0 * np.array([1.0, 1.25, 1.0, 0.95, 1.05, 1.03]),
+            base_x0 * np.array([1.05, 0.70, 0.95, 1.05, 0.95, 1.01]),
+        ]
+        for idx, x_try in enumerate(alt_guesses):
+            try:
+                sol_des = e_des.solve(x0=None if idx == 0 else x_try, strict=True)
+                break
+            except self._cs.SolveError as err:
+                last_err = err
+                if getattr(err, "code", "") not in ("domain", "not_converged", "singular"):
+                    raise self._map_design_error(err, stage="design") from err
+        if sol_des is None:
+            raise self._map_design_error(last_err, stage="design") from last_err
 
         des_vals = _extract_canonical(sol_des)
         des_hits = _check_saturated(des_vals, design_bounds, tol_frac=1e-4)
