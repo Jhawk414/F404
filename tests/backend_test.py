@@ -161,6 +161,32 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
         design(DesignInputs(fan_PR=2.4, hpc_PR=4.0), solver="rust", data_dir=CACHE_DIR)
     assert excinfo_w.value.saturated == ("balance.W",)
 
+    from f404.problems import F404CycleSpec
+
+    # Verify all five DESIGN balances report canonical names when pinned.
+    orig_bounds = F404CycleSpec.design_bounds
+    try:
+        for bal_name, tight_bounds in (
+            ("W", {"W": (140.0, 143.0)}),
+            ("BPR", {"BPR": (0.76, 0.85)}),
+            ("FAR_core", {"FAR_core": (0.028, 0.05)}),
+            ("hpt_PR", {"hpt_PR": (2.7, 3.5)}),
+            ("lpt_PR", {"lpt_PR": (2.5, 3.5)}),
+        ):
+            def _custom_bounds(self, inputs, _tb=tight_bounds, _ob=orig_bounds):
+                b = dict(_ob(self, inputs))
+                b.update(_tb)
+                return b
+
+            F404CycleSpec.design_bounds = _custom_bounds
+            with pytest.raises(InfeasibleDesignError) as excinfo_b:
+                design(DesignInputs(), solver="rust", data_dir=CACHE_DIR)
+            assert excinfo_b.value.saturated == (f"balance.{bal_name}",), (
+                f"expected ('balance.{bal_name}',), got {excinfo_b.value.saturated}"
+            )
+    finally:
+        F404CycleSpec.design_bounds = orig_bounds
+
     # Wet T7 below Tt6 reports 'target' (matching pyCycle).
     row_low_t7 = run_point(eng, mode="wet", alt=0.0, mach=0.001, dts=0.0, throttle=1200.0)
     assert not row_low_t7["converged"]

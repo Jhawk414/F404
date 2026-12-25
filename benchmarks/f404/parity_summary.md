@@ -12,8 +12,8 @@ Matching pyCycle on the same gas table is **verification**, not **validation**. 
 
 | Mode | Rows | Rust time (ms) | Conv (pyC / Rust) | Only pyC | Only Rust (extrap) | Worst non-exempt | Worst stall/R-line |
 | --- | ---: | ---: | --- | ---: | ---: | --- | --- |
-| dry | 792 | 138.5 | 772 / 790 | 0 | 18 (16) | `1.51e-05` (`BPR`) | `4.13e-05` (`fan_SMW`) |
-| wet | 792 | 192.5 | 708 / 784 | 0 | 76 (70) | `2.08e-05` (`ab_dPqP`) | `5.45e-05` (`fan_SMW`) |
+| dry | 792 | 128.7 | 772 / 790 | 0 | 18 (16) | `1.51e-05` (`BPR`) | `4.13e-05` (`fan_SMW`) |
+| wet | 792 | 175.9 | 708 / 784 | 0 | 76 (70) | `2.08e-05` (`ab_dPqP`) | `5.45e-05` (`fan_SMW`) |
 
 `Ps9` is exempt on committed deck comparisons (exact ambient in Rust vs. ~7 ppm Newton tolerance drift in pyCycle). `fan_SMW` and `hpc_SMW` are included in the stall-margin check. Tolerances: `< 3e-5` non-exempt, `< 1e-4` stall margins/R-line.
 
@@ -90,6 +90,21 @@ Matching pyCycle on the same gas table is **verification**, not **validation**. 
 | `size:hpt.s_eff` | `0.00e+00` | `default` |
 | `size:lpt.s_eff` | `0.00e+00` | `default` |
 
+## Off-Design Grid (pyCycle `atol=1e-7`, worst rel diff per column)
+
+| Column | Worst rel diff | Point |
+| --- | ---: | --- |
+| `Fn` | `6.31e-08` | `high_pr:dry:alt=5000.0:dTs=30.0:thr=2900.0` |
+| `BPR` | `4.81e-08` | `hpx250:dry:alt=5000.0:dTs=-30.0:thr=3100.0` |
+| `W` | `4.81e-08` | `low_pr:dry:alt=5000.0:dTs=30.0:thr=2900.0` |
+| `TSFC` | `3.71e-08` | `hpx250:dry:alt=20000.0:dTs=30.0:thr=2900.0` |
+| `A8` | `2.80e-08` | `low_pr:dry:alt=5000.0:dTs=-30.0:thr=3100.0` |
+| `T7` | `9.98e-09` | `hpx250:dry:alt=5000.0:dTs=-30.0:thr=3100.0` |
+| `FAR_ab` | `4.68e-09` | `hot_t4:wet:alt=5000.0:dTs=30.0:thr=3584.2` |
+| `T4` | `3.17e-09` | `small_6k:dry:alt=15000.0:dTs=30.0:thr=2900.0` |
+| `eta_ab` | `2.54e-09` | `hpx250:wet:alt=25000.0:dTs=30.0:thr=3384.2` |
+| `eta_burner` | `1.95e-09` | `hpx250:dry:alt=20000.0:dTs=30.0:thr=2900.0` |
+
 ## Single-solver convergence
 
 One-off probe observation: at 5,000 ft static, both solvers agree down to `dTs = -15 R`, pyCycle stops at `-17.5 R`, and Rust continues smoothly to `-40 R` (consistent with a pyCycle convergence limit rather than a second root). Most Rust-only deck rows carry `fan.NcMap` or `gas table FAR` extrapolation flags (see counts above).
@@ -98,7 +113,6 @@ One-off probe observation: at 5,000 ft static, both solvers agree down to `dTs =
 - Design grid only Rust converged: ['corner:fan_PR=4.6,hpc_PR=7.4 (pyc=AnalysisError)']
 - OD grid only pyCycle converged (0): none
 - OD grid only Rust converged (22): ['default:dry:alt=20000.0:dTs=30.0:thr=3100.0 (pyc=AnalysisError)', 'default:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'default:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'default:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'hpx250:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'hpx250:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'hpx250:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'small_6k:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'small_6k:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'small_6k:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'high_pr:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'high_pr:dry:alt=25000.0:dTs=30.0:thr=2900.0 (pyc=AnalysisError)', 'high_pr:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'high_pr:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'high_pr:wet:alt=25000.0:dTs=30.0:thr=3584.2 (pyc=AnalysisError)', 'low_pr:dry:alt=20000.0:dTs=-30.0:thr=3100.0 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=30.0:thr=3384.2 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'low_pr:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)', 'hot_t4:dry:alt=20000.0:dTs=-30.0:thr=3250.0 (pyc=AnalysisError)', 'hot_t4:wet:alt=20000.0:dTs=-30.0:thr=3584.2 (pyc=AnalysisError)', 'hot_t4:wet:alt=20000.0:dTs=-30.0:thr=3384.2 (pyc=AnalysisError)']
-
 - Committed `dry` deck only Rust converged (18):
   - `alt=0.0,dTs=-50.0,MN=0.001,T4=3100.0,T7=0.0 (fan.NcMap)`
   - `alt=0.0,dTs=-50.0,MN=0.2,T4=3100.0,T7=0.0 (fan.NcMap)`

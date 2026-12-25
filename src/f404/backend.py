@@ -52,7 +52,7 @@ _RUST_VAR_MAP = {
     "TSFC": "TSFC",
     "W": "W",
     "BPR": "BPR",
-    "FAR_core": "FAR",
+    "FAR_core": "burner.FAR",
     "FAR_ab": "FAR_ab",
     "OPR": "OPR",
     "fan_PR": "fan.PR",
@@ -712,16 +712,9 @@ class RustBackend:
         if code == "bad_input":
             return _attach_solve_error_attrs(InfeasibleDesignError(msg), err)
         if "pinned at its bound" in reason or "pinned at its bound" in msg:
-            _RUST_TO_CANONICAL_BAL = {
-                "W": "W",
-                "fan.W": "W",
-                "BPR": "BPR",
-                "FAR": "FAR_core",
-                "PRh": "hpt_PR",
-                "PRl": "lpt_PR",
-                "FAR_ab": "FAR_ab",
-            }
-            canon = _RUST_TO_CANONICAL_BAL.get(var, var)
+            rev_map = {rname: cname for cname, rname in _RUST_VAR_MAP.items()}
+            rev_map["fan.W"] = "W"
+            canon = rev_map.get(var)
             sat = (f"balance.{canon}",) if canon else ()
             return _attach_solve_error_attrs(
                 InfeasibleDesignError(msg, saturated=sat), err
