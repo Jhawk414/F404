@@ -822,6 +822,7 @@ class RustBackend:
         self.atm_path = atm_path
         self.maps_path = maps_path
         self._gas = self._cs.load_gas_table(gas_path)
+        self.gas_table_sha256 = self._gas.payload_sha256
         self._atm = self._cs.load_atmosphere(atm_path)
         self._maps = self._cs.load_maps(maps_path)
 

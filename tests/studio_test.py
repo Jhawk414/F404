@@ -729,4 +729,5 @@ def test_rust_study_deck_columns():
     assert list(dk['converged']) == [True, True, False]
     assert dk['newton_iters'][0] > 0 and dk['final_residual'][0] < 1e-9
     assert dk['bound_clipped'][2].startswith('balance.')
-    assert study.resolved_config()['solver'] == 'rust'
+    config = study.resolved_config()
+    assert config['solver'] == 'rust' and len(config['gas_table_sha256']) == 64

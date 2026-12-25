@@ -9,7 +9,7 @@ import pickle
 
 import yaml
 
-from f404.backend import SUPPORTED_SOLVERS, _check_field_names
+from f404.backend import SUPPORTED_SOLVERS, _check_field_names, get_backend
 from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
 from f404.engine_model import _scalar
@@ -357,6 +357,7 @@ class DesignStudy:
         }
         if self.solver != 'pycycle':
             payload['solver'] = self.solver
+            payload['gas_table_sha256'] = get_backend(**self._backend_args).gas_table_sha256
         if self.schedules is not None:
             payload['schedules'] = self.schedules.model_dump(mode='json')
         return payload

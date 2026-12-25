@@ -187,12 +187,14 @@ class CalibrationResult:
     wall_time_s: float
     gradient_mode: str
     raw_overrides: Optional[dict[str, float]] = None
+    solver: str = 'pycycle'
+    gas_table_sha256: Optional[str] = None  # Rust only
 
     def summary(self) -> str:
         """Return a concise human-readable summary of the calibration run."""
         lines = [
             f"Calibration {'converged' if self.converged else 'stopped'}: {self.termination}",
-            f"  gradient={self.gradient_mode}, iters={self.n_iterations}, "
+            f"  solver={self.solver}, gradient={self.gradient_mode}, iters={self.n_iterations}, "
             f"design_solves={self.n_design_solves}, od_solves={self.n_od_solves}, "
             f"linear_solves={self.n_linear_solves}, wall_time={self.wall_time_s:.2f}s",
             "  Parameters (initial -> final):",
@@ -779,6 +781,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         wall_time_s=time.perf_counter() - t_start,
         gradient_mode=gradient,
         raw_overrides=final_raw,
+        solver=solver,
+        gas_table_sha256=session.backend.gas_table_sha256 if solver == 'rust' else None,
     )
 
 
@@ -802,6 +806,8 @@ def save_calibration(result: CalibrationResult, out_dir) -> Path:
     summary_payload = {
         'converged': bool(result.converged),
         'termination': result.termination,
+        'solver': result.solver,
+        'gas_table_sha256': result.gas_table_sha256,
         'gradient_mode': result.gradient_mode,
         'n_iterations': int(result.n_iterations),
         'n_design_solves': int(result.n_design_solves),

@@ -168,7 +168,8 @@ studio.save_calibration(res, 'studies/f404_cal')
   Jacobian reports singular values, condition number, effective rank, and
   weak/null-space directions.
 - **Outputs:** `save_calibration()` writes `calibrated_design.yml`,
-  `residuals.csv`, `history.csv`, and `summary.yml`.
+  `residuals.csv`, `history.csv`, and `summary.yml`, which records the solver and,
+  on Rust, the SHA-256 of the gas table.
 - **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
   central finite differences instead of analytic totals.
 - **Solver:** Pass `solver='rust'` to run the same fit on the Rust solver.

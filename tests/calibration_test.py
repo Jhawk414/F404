@@ -592,6 +592,9 @@ def test_f404_targets_file_end_to_end(tmp_path, solver_args):
     assert all(r['converged'] for r in by_name.values() if r['enabled'])
     out_dir = studio.save_calibration(res, tmp_path / 'f404_cal')
     assert (out_dir / 'calibrated_design.yml').is_file()
+    summary = yaml.safe_load((out_dir / 'summary.yml').read_text(encoding='utf-8'))
+    assert summary['solver'] == solver_args.get('solver', 'pycycle')
+    assert (summary['gas_table_sha256'] is None) == (summary['solver'] == 'pycycle')
 
 
 @pytest.mark.slow
