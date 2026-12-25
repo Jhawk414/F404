@@ -12,9 +12,9 @@
 
 Six gaps need a decision first:
 
-1. An off-design output depends on a design input directly (`HPX`, duct losses) and through the `size:*` scalars that `DESIGN` passes to `OD` (25 dry, 28 wet).
+1. An off-design output depends on a design input directly (`HPX`, duct losses) and through the `size:*` scalars that `DESIGN` passes to `OD` (24 dry, 27 wet).
 2. Eleven `DesignInputs` fields are Python constants in the Rust trace, so the solver cannot differentiate with respect to them.
-3. Component maps are piecewise linear. Their slopes jump at grid lines, and the SLS mil `OD` point lies on six of them.
+3. Component maps and the gas table are piecewise linear. Their slopes jump at grid lines. The SLS mil `OD` point lies on six map grid lines, and `Tt4 = 2900 R`, a default dry throttle level, is a gas-table temperature node.
 4. `docs/calibration/f404_targets.yml` reads HPC discharge static pressure through the OpenMDAO path `hpc.Fl_O:stat:P`, which ADR-0016 rejects on Rust.
 5. `derived` functions receive `(prob, pt)`, and Rust has no `prob`.
 6. `RustBackend` finds a pinned balance by searching the error text.
@@ -32,24 +32,29 @@ $$\frac{dy_{\text{OD}}}{du} = \frac{\partial y_{\text{OD}}}{\partial u} + \frac{
 Each term is already a total derivative of its own converged point, from the implicit function theorem in `Program::totals()`. `cycle_solver.through_design()` implements this chain, so no new solver math is needed.
 
 - **Trace every `DesignInputs` field as an input where it is used.** This covers the 24 fields in `DESIGN_INPUT_PATHS`. `max_Tt7` enters only as an off-design command.
-- **Use one chain rule for power commands.** `mil_Tt4`, `max_Tt7`, and the `PlaSchedule` fields reach an `OD` point through `resolve_command()`. Multiply $dy/dT_{t4}$ and $dy/dT_{t7}$ by the derivatives of the resolved command, found by differencing `resolve_command()` alone with no engine solve. Each difference must stay in the same mode, so it becomes one-sided at a schedule landmark. A fixed `throttle` command does not move with `max_Tt7`, as on pyCycle.
-- **Trace `fan_SMW` and `hpc_SMW`.** The stall line is a fixed 1-D table on both maps (strictly increasing in flow), so it can go in the trace and replace the Python post-processing.
+- **Use one chain rule for power commands.** `mil_Tt4`, `max_Tt7`, and the `PlaSchedule` fields reach an `OD` point through `resolve_command()`. Multiply $dy/dT_{t4}$ and $dy/dT_{t7}$ by the derivatives of the resolved command, found by differencing `resolve_command()` alone with no engine solve. `resolve()` has three linear segments: idle to MIL, the flat part up to the afterburner gate, and the gate to max AB. Each difference must stay in the segment `resolve()` picks for the unperturbed point. At a landmark it is therefore one-sided, on that segment's side. For example, at `PLA = mil_pla` the idle-to-MIL segment applies, and raising `mil_pla` stays on it. A fixed `throttle` command does not move with `max_Tt7`, as on pyCycle.
+- **Trace `fan_SMW` and `hpc_SMW`.** The stall line is a fixed table on both maps, strictly increasing in flow. Trace it with the 2-D map lookup, which extrapolates linearly, with off-map flagging turned off. Do not use `Engine.schedule()`: it raises outside its table, and points that converge today would fail.
 - **Use finite differences only where no trace exists:** custom `derived` functions, and `gradient="fd"`. The existing `_fd_column()` bound handling applies: central inside the bounds, one-sided at a bound such as `HPX = 0`.
 - **Differentiate the root that was returned.** Use the solution vector from the point's own solve, including after a retry. Unconverged points give `converged=False` and `NaN` rows, as today.
 
 `SolverBackend` gains one method, which returns values and optional derivatives for one `DESIGN` or `OD` point. `studio.jacobian()` and `studio.sensitivities()` use the backend stored on the `Engine`.
 
-### 2. Derivatives at map grid lines
+### 2. Derivatives at table grid lines
 
 At a grid line the derivative is not unique. Never raise, because SLS mil must work.
 
-- Return the derivative for the map cell the solver used, which is the upper cell when the coordinate equals the grid line.
-- Emit `MapKnotWarning`, a `UserWarning` subclass, when a solved map coordinate is within `1e-9` (relative) of an interior grid line **and** the map slopes on its two sides differ. Name the map axis and grid value.
+- Return the derivative for the table cells the solver used.
+- Emit `TableKnotWarning`, a `UserWarning` subclass, when a coordinate is within `1e-9` (relative) of an interior grid line **and** the table slopes on its two sides differ. Name the axis and grid value.
 - Emit each axis at most once per `jacobian()`, `sensitivities()`, or `calibrate()` call.
 
-At a point on several grid lines, the solver picks a cell for each axis separately. The result is exact for that set of cells, but it need not equal the left or right derivative with respect to any single input. The documentation must say so.
+The check covers two kinds of coordinate:
 
-Gas-table grid lines are not checked. The solution would have to land on one by coincidence, whereas SLS mil lands on map grid lines by construction: maps are scaled at their default coordinates.
+- **Off-design map coordinates.** `DESIGN` map coordinates are fixed at the map defaults. No derivative passes through them, so they are not checked.
+- **Commanded `Tt4` and `Tt7` against the gas-table temperature axis**, at `DESIGN` and `OD`. Users pick these values, and round numbers can be nodes.
+
+Other gas-table coordinates are solved values that would reach a node only by coincidence. They are not checked, and the documentation must say so.
+
+**The side is unspecified.** Rounding can put a coordinate just below its grid line, so a tiny change in the starting guess can change the side. At a point on several grid lines, each axis gets its own side. The result is exact for that set of cells, but it need not equal the left or right derivative with respect to any single input. Tests must accept either side and must not pin a value there.
 
 ### 3. Studio and calibration API
 
@@ -57,30 +62,38 @@ Gas-table grid lines are not checked. The solution would have to land on one by 
 - On Rust, a session loads the tables once and calls `RustBackend.design()` for each case. Every solve starts from fixed guesses, so no state needs restoring. Worker processes receive paths and load their own tables.
 - Rust study decks carry the `off_table` column. pyCycle study decks do not change.
 - The Levenberg-Marquardt loop in ADR-0012 is shared and does not change.
-- **`Ps3`** becomes a studio-only output (psi) on both backends, read from `hpc.Fl_O:stat:P` on pyCycle. The Rust trace sizes the HPC exit area at the same design Mach number, 0.2442. `f404_targets.yml` switches to `Ps3`. `Ps3` is not a deck column.
+- **`Ps3`** becomes a studio-only output (psi) on both backends, read from `hpc.Fl_O:stat:P` on pyCycle. The Rust trace sizes the HPC exit area at the same design Mach number, 0.2442. `f404_targets.yml` switches to `Ps3`. `Ps3` belongs to the F404 cycle only, because a custom `CycleSpec` may have no `hpc` element. It is not a deck column.
 - Raw OpenMDAO paths keep working on pyCycle and raise `ValueError` on Rust, listing the supported names.
 - **Units.** Rust converts with a small local table and raises `ValueError` for a unit it does not know. pyCycle keeps `openmdao.utils.units`, because raw paths can use any OpenMDAO unit. This narrows ADR-0016 §6, which planned to replace it for both.
 
 ### 4. `derived` functions
 
-A `derived` function with one required positional argument receives a read-only `Mapping[str, float]` of named outputs: the `OD` deck columns plus `Ps3`, in deck units. It works on both backends. A function with two required arguments keeps receiving `(prob, pt)` on pyCycle and raises `TypeError` on Rust before any solve.
+A portable `derived` function takes one positional argument: a read-only `Mapping[str, float]` of named outputs. These are the `OD` deck columns plus `Ps3`, in deck units. Extra options must be keyword-only.
 
-`specific_thrust` and `thermal_efficiency` accept both forms.
+- **pyCycle:** a function that accepts a second positional argument, required or optional, receives `(prob, pt)` as it does today. Any other function receives the mapping.
+- **Rust:** a function that can be called with one positional argument receives the mapping. A function that requires two raises `TypeError` before any solve.
+
+`specific_thrust` and `thermal_efficiency` make `pt` optional and accept both forms, so their pyCycle results do not change.
 
 ### 5. Structured pinned-bound error
 
-Add `ErrorCode::AtBound` (`"at_bound"`) to `cycle-core`, carrying the variable, value, and bounds. It stays retryable from the default guess, like `not_converged`. `RustBackend` fills `InfeasibleDesignError.saturated` from the code instead of the message.
+Add `ErrorCode::AtBound` (`"at_bound"`) to `cycle-core`, carrying the variable, value, and bounds. It stays retryable from the default guess, like `not_converged`. `RustBackend` fills `InfeasibleDesignError.saturated` from the code instead of the message, and adds `at_bound` to the codes that trigger its alternate `DESIGN` guesses.
 
-Callers that match `not_converged` see a new code, so `cycle_solver` moves to `0.3.0` and `RustBackend` requires `>=0.3.0,<0.4.0`. This replaces the range in ADR-0016 §1.
+Callers that match `not_converged` see a new code, so `cycle_solver` moves to `0.3.0` and `RustBackend` requires `>=0.3.0,<0.4.0`. This replaces the range in ADR-0016 §1. The `failure` tag on affected Rust off-design rows changes from `not_converged:...` to `at_bound:...`.
 
 ### 6. Verification
 
-Every comparison uses the same gas table. "Relative to row scale" divides by the largest input-scaled derivative of that output.
+Every comparison uses the same gas table. "Relative to row scale" divides by the largest input-scaled derivative of that output. For totals, pyCycle runs with `atol = 1e-7` on `DESIGN` and `OD`. Its default `1e-5` alone causes differences of up to `2.6e-05`. Central differences step each input by `1e-6` relative (`1e-5` for `HPX`).
 
 | Check | Requirement |
 |---|---|
-| Totals away from grid lines: `DESIGN`, dry, wet, and PLA points, all inputs | `< 1e-6` relative to row scale vs. `compute_totals()` and vs. central differences |
-| Totals at SLS mil | Report left, right, Rust, and pyCycle values for each output; require the warning |
+| Totals at `DESIGN`, interior dry and wet, and PLA points, all `DesignInputs` fields | `< 1e-6` relative to row scale vs. `compute_totals()` and vs. central differences |
+| Totals at SLS max AB | `< 1e-6` vs. `compute_totals()`; `< 1e-5` vs. central differences |
+| `PlaSchedule` fields | `< 1e-6` vs. differences of the Rust engine (`compute_totals()` does not cover them); one-sided at each landmark |
+| Totals at SLS mil and at `mil_Tt4 = 2900 R` | Report left, right, Rust, and pyCycle values for each output; require the warning, not a side |
+| Traced stall margins | The same `v0.11.0` deck rows converge, and `fan_SMW` and `hpc_SMW` match the current values to `1e-9` |
+| `DesignStudy` | Rust matches pyCycle on a small sizing and off-design study within the ADR-0015 tolerances; `workers=1` and `workers=4` are identical |
+| Existing studio and calibration tests | Tests that use only the public API and named outputs also run on Rust. Tests of raw paths, `engine.prob`, or custom cycles stay on pyCycle |
 | `DESIGN`-only F404 fit | Final parameters, residuals, objective, and SVD match pyCycle |
 | Synthetic fit with `DESIGN`, dry, and wet targets | Same, and both recover the known parameters |
 | Analytic and finite-difference fits on Rust | Final parameters match |
@@ -89,13 +102,20 @@ Every comparison uses the same gas table. "Relative to row scale" divides by the
 
 The last calibration row is a check on this file, not a general property. Two local fits that split at an unsolvable point can stop anywhere. Compare the objectives again at each solver's final point wherever the other solver converges there.
 
-### 7. Out of scope
+### 7. Amendments to ADR-0015
+
+ADR-0015 lists two Wave 3 exit criteria that this ADR changes:
+
+- **Test files.** `tests/studio_test.py` and `tests/calibration_test.py` were to pass on Rust in full. Some of their tests exercise raw OpenMDAO paths, `engine.prob`, or custom cycles, which ADR-0016 rejects on Rust. The table above says which ones must run there.
+- **Imports.** OpenMDAO and pyCycle imports were to live only in the pyCycle backend. That moves to Wave 4. Until then `DesignConvergenceError` inherits from `om.AnalysisError` (ADR-0016 §4), so shared code needs OpenMDAO installed anyway.
+
+### 8. Out of scope
 
 The dry A8 schedule and idle definition ([#8](https://github.com/Jhawk414/F404/issues/8), [#25](https://github.com/Jhawk414/F404/issues/25)) change the committed decks and stay out of Wave 3. So do CLI changes and the default-solver switch (Wave 4).
 
 ## Evidence
 
-A throwaway study ran these on an Apple M5 with Python 3.12, `om-pycycle` 4.4.1, OpenMDAO 3.45.2, and `air_jeta_full.gtgas`. Some runs shared the machine, so treat the times as approximate. The code PR will measure them again.
+A throwaway study ran these on an Apple M5 with Python 3.12, `om-pycycle` 4.4.1, OpenMDAO 3.45.2, and `air_jeta_full.gtgas`. The totals and SLS mil tables use `HPX = 150 hp`; the fits start from the default 0 hp. pyCycle ran at `atol = 1e-7` on `OD` for the totals table. Some runs shared the machine, so treat the times as approximate. The code PR will measure them again.
 
 **Totals for 12 outputs and 24 design inputs (`HPX = 150 hp`), worst difference relative to row scale:**
 
@@ -118,6 +138,15 @@ At SLS max AB, pyCycle's totals differ from the same finite differences by the s
 | `fan_PR` | -1.588 | -2.047 | -2.047 | -1.584 |
 
 pyCycle lands on one side and Rust close to the other. At `Tt4 = 3099 R`, Rust matches central differences to `2.4e-07`.
+
+**Gas-table node.** `DESIGN` elasticities to `mil_Tt4` on Rust, by one-sided difference at default inputs:
+
+| `mil_Tt4` | `W`, step down / up | `TSFC`, step down / up |
+|---|---:|---:|
+| 2900 R (node) | 0.142 / 0.174 | -0.276 / -0.346 |
+| 2890 R | 0.195 / 0.195 | -0.392 / -0.392 |
+
+**Traced stall margins.** With the 2-D map lookup, the same 790 dry and 784 wet `v0.11.0` deck rows converge. `fan_SMW` and `hpc_SMW` match the current values to `1.4e-14`, and `Fn` and `W` are identical.
 
 **Calibration:**
 
@@ -144,6 +173,7 @@ pyCycle lands on one side and Rust close to the other. At `Tt4 = 3099 R`, Rust m
 | Derivative at a grid line | Solver's own cell, with a warning | Raise, or return `NaN` | Breaks SLS mil and any fit that uses it |
 | | | Average of the two sides | Matches neither side of the model |
 | | | Smooth the maps | Changes results and breaks parity |
+| Stall-line lookup | 2-D map lookup | 1-D `Engine.schedule()` | Raises outside its table and loses points that converge today |
 | Schedule fields | Difference `resolve_command()` | Difference the whole engine | Adds solves and solver noise to a closed-form function |
 | `derived` on Rust | Mapping of named outputs | Object that imitates `prob` | ADR-0016 rejects an OpenMDAO shim |
 | Full-file parity | Start, first step, and objective check | Matching final parameters | The solvers lose the idle point at different steps |
@@ -156,7 +186,7 @@ pyCycle lands on one side and Rust close to the other. At `Tt4 = 3099 R`, Rust m
 - `derived` functions written against named outputs keep working when `om-pycycle` becomes optional in Wave 4.
 
 **Harder:**
-- Users see a warning at SLS mil, and the two solvers can report different derivatives there.
+- Users see a warning at SLS mil and at commanded temperatures on a gas-table node, and the two solvers can report different derivatives there.
 - Installed `cycle_solver` 0.2.x wheels must be rebuilt.
 - Two unit-conversion paths exist until pyCycle becomes optional.
 
