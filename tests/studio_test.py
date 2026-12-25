@@ -679,6 +679,18 @@ def test_rust_warns_once_per_table_grid_line(rust_engine):
     assert len(messages) == 6
     assert sum('fan map' in m for m in messages) == 2
 
+    # Every call warns, including repeats from one line under Python's default filter.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('default')
+        for _ in range(2):
+            studio.sensitivities(rust_engine, ['hpc_PR'], ['Fn', 'W'], [sls_mil])
+    assert [w.category for w in caught] == [studio.TableKnotWarning] * 12
+    assert {w.filename for w in caught} == {__file__}
+
+    # No warning when nothing requested depends on the tables.
+    assert knots(rust_engine, [], [sls_mil]) == []
+    assert knots(rust_engine, ['ab_eff_ref'], [sls_mil]) == []
+
     # 2900 R is a gas-table line: it matters when the command moves with an input.
     dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': 2900.0}
     assert knots(rust_engine, ['hpc_PR', 'mil_Tt4'], [dry]) == []

@@ -1300,7 +1300,9 @@ class RustBackend:
         e_pt = state["e_design"] if sol is None else state["e_wet" if cmd.mode == "wet" else "e_dry"]
         rows = [i for i, (n, _) in enumerate(outputs) if n not in derived and _RUST_VAR_MAP[n] in e_pt.names]
         of = [_RUST_VAR_MAP[outputs[i][0]] for i in rows]
-        knots = self._gas_knot("Tt4", engine.inputs.mil_Tt4) if "mil_Tt4" in wrt else {}
+        knots = {}
+        if "mil_Tt4" in wrt:
+            knots.update(self._gas_knot("Tt4", engine.inputs.mil_Tt4))
         if sol is None:
             J[rows] = self._design_totals(engine, of, wrt)
         else:
@@ -1313,6 +1315,8 @@ class RustBackend:
                 if name in od_in and slopes[:, k].any():
                     knots.update(self._gas_knot(f"T{name.lower()}", od_in[name]))
             knots.update(self._map_knots(sol))
+        if not J[rows].any():  # no derivative passes through the tables
+            knots = {}
         needs_fd = np.repeat(is_derived[:, None], len(wrt), axis=1)
         return PointResult(y, J=J * scales[:, None], needs_fd=needs_fd, linear_solves=1, knots=knots)
 

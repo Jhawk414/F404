@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import math
+import sys
 import warnings
 
 import numpy as np
@@ -32,12 +33,21 @@ class TableKnotWarning(UserWarning):
 
 
 def _warn_table_knots(knots):
-    """Warn once per table axis; ``knots`` maps axis -> ``(grid value, point label)``."""
+    """Warn once per table axis; ``knots`` maps axis -> ``(grid value, point label)``.
+
+    Each call reports at the first frame outside ``f404.studio`` with its own registry.
+    ``warnings.warn()`` would drop repeats of the same text from later calls.
+    """
+    frame = sys._getframe(1)
+    while frame.f_back and frame.f_globals.get('__name__', '').startswith('f404.studio'):
+        frame = frame.f_back
+    registry = {}
     for name, (value, label) in knots.items():
-        warnings.warn(
+        warnings.warn_explicit(
             f"derivatives at point {label!r} are one-sided: {name} is on the grid line {value:g}, "
             f"where the table slope changes",
-            TableKnotWarning, stacklevel=3,
+            TableKnotWarning, frame.f_code.co_filename, frame.f_lineno,
+            module=frame.f_globals.get('__name__', '<unknown>'), registry=registry,
         )
 
 
