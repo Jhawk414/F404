@@ -190,7 +190,7 @@ class Cycle:
             if W_from_map:
                 f.W = Wc * de / rt
             else:
-                e.residual(name + " flow vs map", f.W * rt / de / Wc - 1.0)
+                e.residual(self.pre + name + " flow vs map", f.W * rt / de / Wc - 1.0)
 
         self._check_turbo(eff, PR)
         P_out = f.P * PR
@@ -282,7 +282,7 @@ class Cycle:
             NpM = Np / self.scale(name + ".s_Np")
             PRM = (PR - 1.0) / self.scale(name + ".s_PR") + 1.0
             c = e.map2(m, NpM, PRM)
-            e.residual(name + " flow vs map", Wp / (c[0] * self.scale(name + ".s_Wp")) - 1.0)
+            e.residual(self.pre + name + " flow vs map", Wp / (c[0] * self.scale(name + ".s_Wp")) - 1.0)
             eff = c[1] * self.scale(name + ".s_eff")
 
         self._check_turbo(eff, PR)
@@ -316,7 +316,7 @@ class Cycle:
             A1 = self.scale(name + ".area1")
             A = self.scale(name + ".area")
             st1 = e.static_area(f1, A1)
-            e.residual(name + " static pressure", st1.P / st2.P - 1.0)
+            e.residual(self.pre + name + " static pressure", st1.P / st2.P - 1.0)
         W, far, h = self.mix_flows((f1.W, f1.far, f1.h), (f2.W, f2.far, f2.h))
         o = e.total_h(W, far, Pmix * PSI, h)
         st = e.static_area(o, A)
@@ -325,7 +325,7 @@ class Cycle:
             return q.P * a * IN2 + w * LBM * q.V
 
         e.residual(
-            name + " impulse",
+            self.pre + name + " impulse",
             _imp(st, A, W) / (_imp(st1, A1, f1.W) + _imp(st2, A2, f2.W)) - 1.0,
         )
         e.name(ER=f1.P / f2.P)
@@ -346,7 +346,7 @@ class Cycle:
         self.begin(name)
         pt = sum(turb_pw[1:], turb_pw[0])
         pc = sum(comp_pw[1:], comp_pw[0])
-        self.e.residual(name + " power", (pt * (1.0 - loss) - HPX) / (-pc) - 1.0)
+        self.e.residual(self.pre + name + " power", (pt * (1.0 - loss) - HPX) / (-pc) - 1.0)
 
     def nozzle(self, name: str, f: Flow, Pamb, Cv=1.0, unchoked=False):
         e = self.begin(name)

@@ -73,7 +73,42 @@ def export_gtgas(spec, out_path: Path, pycycle_version: str, *, label: str, test
     print(f"Wrote {out_path} ({out_path.stat().st_size:,} bytes, grid={loaded.grid_sizes}, bit-exact)")
 
 
-def export_all(out_dir: Path, *, allow_version_mismatch: bool = False) -> None:
+def _export_map_bundle(out_path: Path, map_specs) -> None:
+    maps = {
+        "format_version": 1,
+        "attribution": ATTRIBUTION,
+        "maps": {},
+    }
+    for name, kind, m in map_specs:
+        def _to_2d(values):
+            arr = np.asarray(values, dtype=float)
+            if arr.ndim == 3:
+                # Select default alphaMap slice (index 0) explicitly.
+                arr = arr[0]
+            if arr.ndim != 2:
+                raise ValueError(f"expected 2-D or 3-D map table for {name}, got shape {arr.shape}")
+            return arr.tolist()
+
+        entry = {
+            "kind": kind,
+            "alpha_slice": 0,
+            "defaults": {k: float(v) for k, v in m.defaults.items()},
+            "axes": {p["name"]: np.asarray(p["values"], dtype=float).tolist() for p in m.param_data},
+            "tables": {p["name"]: _to_2d(p["values"]) for p in m.output_data},
+        }
+        if hasattr(m, "RlineStall"):
+            entry["rline_stall"] = float(m.RlineStall)
+        maps["maps"][name] = entry
+    out_path.write_text(json.dumps(maps), encoding="utf-8")
+    print(f"Wrote {out_path} ({out_path.stat().st_size:,} bytes)")
+
+
+def export_all(
+    out_dir: Path,
+    *,
+    allow_version_mismatch: bool = False,
+    pycycle_repo: Path = None,
+) -> None:
     import pycycle
     import pycycle.api as pyc
     from pycycle.constants import AIR_JETA_TAB_SPEC
@@ -115,34 +150,45 @@ def export_all(out_dir: Path, *, allow_version_mismatch: bool = False) -> None:
     atm_path.write_text(json.dumps(atm), encoding="utf-8")
     print(f"Wrote {atm_path} ({atm_path.stat().st_size:,} bytes)")
 
-    maps = {
-        "format_version": 1,
-        "attribution": ATTRIBUTION,
-        "maps": {},
-    }
-    for name, m in (("AXI5", pyc.AXI5), ("LPT2269", pyc.LPT2269)):
-        def _to_2d(values):
-            arr = np.asarray(values, dtype=float)
-            if arr.ndim == 3:
-                # Select default alphaMap slice (index 0) explicitly.
-                arr = arr[0]
-            if arr.ndim != 2:
-                raise ValueError(f"expected 2-D or 3-D map table for {name}, got shape {arr.shape}")
-            return arr.tolist()
+    _export_map_bundle(
+        out_dir / "turbojet_maps.json",
+        (("AXI5", "compressor", pyc.AXI5), ("LPT2269", "turbine", pyc.LPT2269)),
+    )
+    _export_map_bundle(
+        out_dir / "f404_maps.json",
+        (
+            ("AXI5", "compressor", pyc.AXI5),
+            ("HPCMap", "compressor", pyc.HPCMap),
+            ("HPTMap", "turbine", pyc.HPTMap),
+            ("LPTMap", "turbine", pyc.LPTMap),
+        ),
+    )
 
-        entry = {
-            "kind": "compressor" if name == "AXI5" else "turbine",
-            "alpha_slice": 0,
-            "defaults": {k: float(v) for k, v in m.defaults.items()},
-            "axes": {p["name"]: np.asarray(p["values"], dtype=float).tolist() for p in m.param_data},
-            "tables": {p["name"]: _to_2d(p["values"]) for p in m.output_data},
-        }
-        if hasattr(m, "RlineStall"):
-            entry["rline_stall"] = float(m.RlineStall)
-        maps["maps"][name] = entry
-    maps_path = out_dir / "turbojet_maps.json"
-    maps_path.write_text(json.dumps(maps), encoding="utf-8")
-    print(f"Wrote {maps_path} ({maps_path.stat().st_size:,} bytes)")
+    if pycycle_repo is not None:
+        import sys
+
+        n3_dir = Path(pycycle_repo) / "example_cycles" / "N+3ref"
+        if not n3_dir.is_dir():
+            raise FileNotFoundError(f"N+3ref directory not found: {n3_dir}")
+        sys.path.insert(0, str(n3_dir))
+        try:
+            import N3_Fan_map
+            import N3_HPC_map
+            import N3_HPT_map
+            import N3_LPC_map
+            import N3_LPT_map
+        finally:
+            sys.path.remove(str(n3_dir))
+        _export_map_bundle(
+            out_dir / "n3_maps.json",
+            (
+                ("FanMap", "compressor", N3_Fan_map.FanMap),
+                ("LPCMap", "compressor", N3_LPC_map.LPCMap),
+                ("HPCMap", "compressor", N3_HPC_map.HPCMap),
+                ("HPTMap", "turbine", N3_HPT_map.HPTMap),
+                ("LPTMap", "turbine", N3_LPT_map.LPTMap),
+            ),
+        )
 
 
 def main() -> None:
@@ -158,8 +204,18 @@ def main() -> None:
         action="store_true",
         help="Allow exporting from an om-pycycle version other than the pinned one",
     )
+    parser.add_argument(
+        "--pycycle-repo",
+        type=Path,
+        default=None,
+        help="Optional path to an OpenMDAO/pyCycle checkout to also export n3_maps.json",
+    )
     args = parser.parse_args()
-    export_all(args.out_dir, allow_version_mismatch=args.allow_version_mismatch)
+    export_all(
+        args.out_dir,
+        allow_version_mismatch=args.allow_version_mismatch,
+        pycycle_repo=args.pycycle_repo,
+    )
 
 
 if __name__ == "__main__":
