@@ -74,8 +74,23 @@ Architecture records:
   `EfficientCombustor` (burned-fraction composition, `TABULAR`-only, PR #128
   `eff` input; `LHV` omitted), `eta_burner`/`eta_ab` deck columns (blank dry),
   and `ODCommand.positive_checks` `eff_range` guard.
+- [ADR-0015](docs/adr/0015-rust-cycle-solver.md): five-wave plan to replace
+  pyCycle/OpenMDAO as default with a pure-Rust core (`cycle-core`) and PyO3
+  Python tracing API (`cycle-py`, `abi3-py39`). Wave 1b adds `solver/`,
+  `benchmarks/simple_turbojet/`, and cross-platform CI (`solver_ci.yml`).
 
 ## Latest work
+
+- **Wave 1b** ([ADR-0015](docs/adr/0015-rust-cycle-solver.md)): Added the
+  generic, F404-free Rust workspace under `solver/` (`cycle-core` with
+  `#![forbid(unsafe_code)]`, `cycle-py` PyO3 `abi3-py39`, `cycle_solver` Python
+  API, and `simple_turbojet`), `.gtgas`/atmosphere/map loaders with
+  `payload_sha256` verification, `benchmarks/simple_turbojet/` (`1.09e-09`
+  worst parity vs. pyCycle on `AIR_JETA_TAB_SPEC`, `2.14e-11` vs.
+  `compute_totals()`), and `solver_ci.yml`. `pycycle` remains the default
+  solver; root `pyproject.toml`, `uv.lock`, decks, and `verify_reference.json`
+  are unchanged. Next: write ADR-0016 (Solver Backend Contract), then start
+  Wave 2 (`benchmarks/n3_turbofan/` and selectable `solver="rust"` F404).
 
 - **#35** ([ADR-0014](docs/adr/0014-combustion-efficiency.md)): Added main-burner
   and afterburner combustion efficiency (`burner_eff_ref=0.995`,
