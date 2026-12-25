@@ -17,3 +17,7 @@ manifest-path = "crates/cycle-py/Cargo.toml"
 python-source = "python"
 module-name = "cycle_solver._cycle_core"
 features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

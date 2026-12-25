@@ -1,0 +1,146 @@
+"""Tests for .gtgas, atmosphere, and component map loading and validation."""
+
+import json
+from pathlib import Path
+import struct
+
+import numpy as np
+import pytest
+
+from cycle_solver import (
+    AtmosphereTable,
+    GasTable,
+    SolveError,
+    load_atmosphere,
+    load_gas_table,
+    load_maps,
+    write_gtgas,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TEST_GAS = FIXTURES / "air_jeta_test_only.gtgas"
+TEST_ATM = FIXTURES / "atm_us1976.json"
+TEST_MAPS = FIXTURES / "turbojet_maps.json"
+
+
+def test_fixture_is_small_and_marked_test_only():
+    assert TEST_GAS.stat().st_size < 50_000
+    tb = load_gas_table(TEST_GAS)
+    assert tb.test_only is True
+    assert "pyCycle" in tb.attribution
+    assert "Apache" in tb.attribution
+    assert tb.grid_sizes[0] >= 2 and tb.grid_sizes[1] >= 2 and tb.grid_sizes[2] >= 2
+
+
+def test_missing_gas_table_raises_without_fallback(monkeypatch):
+    monkeypatch.delenv("GAS_TABLE_PATH", raising=False)
+    with pytest.raises(FileNotFoundError, match="export_pycycle_data.py"):
+        load_gas_table(None)
+
+
+def test_gtgas_round_trip_bit_exact(tmp_path):
+    far = np.array([0.0, 0.025, 0.05], dtype="<f8")
+    p = np.array([1.0e4, 1.0e5, 1.0e6], dtype="<f8")
+    t = np.array([250.0, 500.0, 1000.0, 2000.0], dtype="<f8")
+    props = ["h", "S", "gamma", "Cp", "Cv", "rho", "R"]
+    rng = np.random.default_rng(7)
+    values = rng.uniform(1.0, 100.0, size=(len(far), len(p), len(t), len(props)))
+
+    out = tmp_path / "roundtrip.gtgas"
+    write_gtgas(
+        out,
+        far=far,
+        p=p,
+        t=t,
+        values=values,
+        properties=props,
+        units={"h": "J/kg"},
+        source_library="unit_test",
+        source_version="0.0.0",
+        source_sha256="abc123",
+        far_extrap_limit=0.068,
+        attribution="Unit test fixture",
+        test_only=True,
+    )
+    loaded = load_gas_table(out)
+    assert np.array_equal(loaded.far_axis(), far)
+    assert np.array_equal(loaded.p_axis(), p)
+    assert np.array_equal(loaded.t_axis(), t)
+    assert np.array_equal(loaded.values_flat(), values.ravel())
+    assert loaded.source_sha256 == "abc123"
+    assert len(loaded.payload_sha256) == 64
+
+
+def test_gtgas_rejects_tampered_payload(tmp_path):
+    data = bytearray(TEST_GAS.read_bytes())
+    data[-1] ^= 0x01
+    bad = tmp_path / "tampered.gtgas"
+    bad.write_bytes(data)
+    with pytest.raises(SolveError) as exc:
+        GasTable.from_file(str(bad))
+    assert exc.value.code == "bad_input"
+    assert "SHA-256" in exc.value.reason
+
+
+def test_gtgas_rejects_bad_magic_and_version(tmp_path):
+    raw = bytearray(TEST_GAS.read_bytes())
+    bad_magic = bytearray(raw)
+    bad_magic[0:4] = b"NOPE"
+    p_magic = tmp_path / "bad_magic.gtgas"
+    p_magic.write_bytes(bad_magic)
+    with pytest.raises(SolveError) as exc:
+        GasTable.from_file(str(p_magic))
+    assert exc.value.code == "bad_input"
+
+    bad_ver = bytearray(raw)
+    bad_ver[4:8] = struct.pack("<I", 99)
+    p_ver = tmp_path / "bad_ver.gtgas"
+    p_ver.write_bytes(bad_ver)
+    with pytest.raises(SolveError) as exc:
+        GasTable.from_file(str(p_ver))
+    assert exc.value.code == "bad_input"
+
+
+def test_gtgas_rejects_non_monotonic_axis(tmp_path):
+    far = [0.0, 0.05]
+    p = [1e5, 5e4]  # decreasing
+    t = [300.0, 600.0]
+    props = ["h", "S", "gamma", "Cp", "Cv", "rho", "R"]
+    vals = np.ones((2, 2, 2, len(props)))
+    out = tmp_path / "nonmono.gtgas"
+    write_gtgas(
+        out,
+        far=far,
+        p=p,
+        t=t,
+        values=vals,
+        properties=props,
+        units={},
+        source_library="unit_test",
+        source_version="0.0.0",
+        source_sha256="none",
+        test_only=True,
+    )
+    with pytest.raises(SolveError) as exc:
+        GasTable.from_file(str(out))
+    assert exc.value.code == "bad_input"
+    assert "increasing" in exc.value.reason
+
+
+def test_atmosphere_and_maps_load_and_validate(tmp_path):
+    atm = load_atmosphere(TEST_ATM)
+    lo, hi = atm.alt_bounds
+    assert lo <= 0.0 < hi
+
+    bad_atm = tmp_path / "bad_atm.json"
+    bad_atm.write_text(
+        json.dumps({"format_version": 1, "alt": [0.0, 100.0], "T_c": [1.0], "P_c": [1.0]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(SolveError):
+        AtmosphereTable.from_file(str(bad_atm))
+
+    maps = load_maps(TEST_MAPS)
+    assert "AXI5" in maps and "LPT2269" in maps
+    assert maps["AXI5"].kind == "compressor"
+    assert maps["LPT2269"].kind == "turbine"
