@@ -88,12 +88,18 @@ def _build_pycycle_turbojet(points, *, gas_spec=None, pr_c=13.5):
     prob["DESIGN.fc.balance.Pt"] = 14.6955113159
     prob["DESIGN.fc.balance.Tt"] = 518.665288153
 
-    for name, _alt, _mn, _fn in points:
-        prob[f"{name}.balance.W"] = 166.073
+    for name, alt, mn, _fn in points:
+        theta = max(1.0 - 6.87535e-6 * alt, 0.2)
+        t_amb = 518.67 * theta
+        p_amb = 14.696 * theta**5.2561
+        tau_r = 1.0 + 0.2 * mn**2
+        pt_est = p_amb * tau_r**3.5
+        tt_est = t_amb * tau_r
+        prob[f"{name}.balance.W"] = 166.073 * (pt_est / 15.703)
         prob[f"{name}.balance.FAR"] = 0.01680
         prob[f"{name}.balance.Nmech"] = 8197.38
-        prob[f"{name}.fc.balance.Pt"] = 15.703
-        prob[f"{name}.fc.balance.Tt"] = 558.31
+        prob[f"{name}.fc.balance.Pt"] = pt_est
+        prob[f"{name}.fc.balance.Tt"] = tt_est
         prob[f"{name}.turb.PR"] = 4.6690
 
     for pt in ["DESIGN"] + [p[0] for p in points]:
