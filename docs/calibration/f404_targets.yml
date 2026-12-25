@@ -129,7 +129,7 @@ targets:
     notes: Provisional fixed-A8 dry Tt4=1500 R proxy pending #8 and #25.
 
   - name: idle_ps3
-    output: hpc.Fl_O:stat:P
+    output: Ps3
     value: 36.2
     sigma: 2.0
     units: psi

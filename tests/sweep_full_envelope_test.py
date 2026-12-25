@@ -27,6 +27,9 @@ from f404.sweep_full_envelope import (
     write_deck_csv,
 )
 
+# Argument checks run before anything reads the solved problem.
+UNSOLVED = Engine(_prob=None, inputs=DesignInputs(), anchor=None, schedules=PlaSchedule())
+
 ROW = {
     'mode': 'wet', 'converged': True,
     'alt': 2500.0, 'dTs': -10.0, 'MN': 0.001,
@@ -80,8 +83,8 @@ def test_default_grid_is_the_committed_envelope():
 
 @pytest.mark.parametrize('call', [
     lambda: run_sweeps('hot'),
-    lambda: sweep(None, mode='both'),
-    lambda: run_point(None, mode='both', alt=0, mach=0, dts=0, throttle=3100),
+    lambda: sweep(UNSOLVED, mode='both'),
+    lambda: run_point(UNSOLVED, mode='both', alt=0, mach=0, dts=0, throttle=3100),
 ])
 def test_unknown_mode_is_rejected_before_any_work(call):
     with pytest.raises(ValueError, match="mode must be"):
@@ -89,10 +92,10 @@ def test_unknown_mode_is_rejected_before_any_work(call):
 
 
 @pytest.mark.parametrize('call, match', [
-    (lambda: sweep(None, pla=[87], throttle=[3100]), 'mutually exclusive'),
-    (lambda: sweep(None, mode='dry', pla=[87]), 'mode cannot be combined'),
-    (lambda: run_point(None, alt=0, mach=0, dts=0), 'exactly one of throttle or pla'),
-    (lambda: run_point(None, mode='dry', alt=0, mach=0, dts=0, throttle=3100, pla=87),
+    (lambda: sweep(UNSOLVED, pla=[87], throttle=[3100]), 'mutually exclusive'),
+    (lambda: sweep(UNSOLVED, mode='dry', pla=[87]), 'mode cannot be combined'),
+    (lambda: run_point(UNSOLVED, alt=0, mach=0, dts=0), 'exactly one of throttle or pla'),
+    (lambda: run_point(UNSOLVED, mode='dry', alt=0, mach=0, dts=0, throttle=3100, pla=87),
      'exactly one of throttle or pla'),
     (lambda: run_sweeps('dry', pla=[87]), 'mode cannot be combined'),
     (lambda: run_sweeps(pla=[87], dry_powers=[3100]), 'cannot be combined with pla'),

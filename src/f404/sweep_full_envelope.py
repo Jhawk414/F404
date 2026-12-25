@@ -30,7 +30,7 @@ from openmdao.utils.om_warnings import SolverWarning
 
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
-from f404.problems import F404_CYCLE, MAX_Tt7, MIL_Tt4, default_throttle, design
+from f404.problems import MAX_Tt7, MIL_Tt4, default_throttle, design
 from f404.sweep_utils import build_snake_sweep, STATIC_MN, SweepRunner
 
 # ── Default sweep grid (shared by both modes) ────────────────────────────────
@@ -103,12 +103,6 @@ def sweep(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, dts=DEFAUL
     Deck
         One row per point, failed ones included.
     """
-    if engine is None:
-        from f404.backend import PyCycleBackend
-        return PyCycleBackend().sweep(
-            engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
-            pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
-        )
     return engine.backend.sweep(
         engine, mode=mode, mach=mach, alt=alt, dts=dts, throttle=throttle,
         pla=pla, out_dir=out_dir, verbose=verbose, diagnostics=diagnostics,
@@ -136,7 +130,7 @@ def _sweep_pycycle(engine, *, mode=None, mach=DEFAULT_MACHS, alt=DEFAULT_ALTS, d
         label, deck_name = 'PLA', 'cycle_deck_pla.csv'
         pla_column = True
     else:
-        cycle = F404_CYCLE if engine is None else engine.cycle
+        cycle = engine.cycle
         if mode is None and len(cycle.modes) == 1:
             mode = cycle.modes[0]
         if mode not in cycle.modes:
@@ -204,12 +198,6 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
     """
     if (throttle is None) == (pla is None):
         raise ValueError("pass exactly one of throttle or pla")
-    if engine is None:
-        from f404.backend import PyCycleBackend
-        return PyCycleBackend().run_point(
-            engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
-            pla=pla, verbose=verbose, diagnostics=diagnostics,
-        )
     return engine.backend.run_point(
         engine, mode=mode, alt=alt, mach=mach, dts=dts, throttle=throttle,
         pla=pla, verbose=verbose, diagnostics=diagnostics,

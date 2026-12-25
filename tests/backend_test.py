@@ -1,10 +1,10 @@
 """Tests for the ADR-0016 SolverBackend contract and optional Rust backend."""
 
 import builtins
-from pathlib import Path
 import sys
 import types
 
+from conftest import RUST_DATA, has_rust_and_data, needs_rust
 import pytest
 
 from f404 import (
@@ -21,20 +21,7 @@ from f404.deck import Deck
 from f404.problems import MaxTt7TooLowError
 from f404.verify import compare, load_reference, measure
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-CACHE_DIR = REPO_ROOT / "benchmarks" / ".cache"
-
-
-def _has_rust_and_data() -> bool:
-    try:
-        import cycle_solver  # noqa: F401
-    except ImportError:
-        return False
-    return (
-        (CACHE_DIR / "air_jeta_full.gtgas").is_file()
-        and (CACHE_DIR / "atm_us1976.json").is_file()
-        and (CACHE_DIR / "f404_maps.json").is_file()
-    )
+CACHE_DIR = RUST_DATA
 
 
 def test_invalid_solver_and_pycycle_arg_rejection(monkeypatch):
@@ -70,16 +57,16 @@ def test_missing_wheel_error_message_never_suggests_pip_install(monkeypatch):
 
 def test_incompatible_wheel_version_rejected(monkeypatch):
     fake = types.ModuleType("cycle_solver")
-    fake.__version__ = "0.1.0"
+    fake.__version__ = "0.2.0"
     monkeypatch.setitem(sys.modules, "cycle_solver", fake)
-    with pytest.raises(RuntimeError, match=">=0.2.0,<0.3.0"):
+    with pytest.raises(RuntimeError, match=">=0.3.0,<0.4.0"):
         get_backend("rust")
 
 
 def test_missing_data_dir_error_mentions_checkout(monkeypatch):
-    if not _has_rust_and_data():
+    if not has_rust_and_data():
         fake = types.ModuleType("cycle_solver")
-        fake.__version__ = "0.2.0"
+        fake.__version__ = "0.3.0"
         monkeypatch.setitem(sys.modules, "cycle_solver", fake)
     monkeypatch.delenv("F404_DATA_DIR", raising=False)
     monkeypatch.delenv("F404_GAS_TABLE", raising=False)
@@ -87,7 +74,7 @@ def test_missing_data_dir_error_mentions_checkout(monkeypatch):
         RustBackend()
 
 
-@pytest.mark.skipif(not _has_rust_and_data(), reason="requires cycle_solver 0.2.0 wheel and exported F404 data")
+@needs_rust
 def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
     eng = design(solver="rust", data_dir=CACHE_DIR)
     with pytest.raises(AttributeError, match="does not expose an OpenMDAO Problem"):
@@ -155,6 +142,7 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
     # Pinned balance bound raises InfeasibleDesignError with canonical saturated name.
     with pytest.raises(InfeasibleDesignError) as excinfo:
         design(DesignInputs(mil_Tt4=2000.0), solver="rust", data_dir=CACHE_DIR)
+    assert excinfo.value.code == "at_bound"
     assert excinfo.value.saturated
 
     with pytest.raises(InfeasibleDesignError) as excinfo_w:

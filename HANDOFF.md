@@ -20,7 +20,7 @@ Current state and next work only. Earlier session history is in
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **462 tests (408 fast, 54 slow)**, covering
+- The full local suite collects **487 tests (420 fast, 67 slow)**, some skipped without the Rust wheel, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -82,8 +82,29 @@ Architecture records:
   backend contract (`SolverBackend` protocol, `PyCycleBackend`, `RustBackend`,
   lazy `cycle_solver` import, explicit missing-wheel/version/table errors,
   and `v0.11.0` parity gates).
+- [ADR-0017](docs/adr/0017-rust-studio-gradients.md): `Accepted` design for
+  gradients, `f404.studio` and calibration on Rust: `evaluate_point()`,
+  `TableKnotWarning`, portable `derived` functions, the studio-only `Ps3`
+  output, and the `at_bound` error code.
 
 ## Latest work
+
+- **Wave 3** ([ADR-0017](docs/adr/0017-rust-studio-gradients.md)):
+  `DesignStudy`, `jacobian()`, `sensitivities()` and `calibrate()` run on
+  `solver="rust"`. `pycycle` stays the default and `uv sync` stays pure Python.
+  - `solver/` is now `0.3.0` and `RustBackend` requires `>=0.3.0,<0.4.0`. A
+    balance pinned at its limit reports `at_bound` instead of `not_converged`.
+  - `SolverBackend.evaluate_point()` returns values and derivatives for one
+    point. All 25 `DesignInputs` and 6 `PlaSchedule` fields have exact
+    derivatives on Rust, through the `DESIGN` sizing.
+  - `sweep()` and `run_point()` no longer accept `engine=None`.
+  - Parity results are in
+    [`benchmarks/f404/studio_summary.md`](benchmarks/f404/studio_summary.md).
+    Rebuild it with `python benchmarks/f404/studio_benchmark.py --write-summary`
+    (several minutes, nearly all of it pyCycle).
+  - Next: a time-boxed Lean 4 spike, then Wave 4 (CLI on Rust, platform wheels,
+    the default-solver switch, optional `om-pycycle`, a README and architecture
+    diagram that describe the Rust solver, and the next release).
 
 - **Wave 2a & 2b** ([ADR-0016](docs/adr/0016-solver-backend-contract.md)):
   Added the selectable `solver="rust"` F404 backend while keeping `pycycle` as
@@ -109,9 +130,7 @@ Architecture records:
     checks caught. Pure-Python `pytest tests -m "not slow"` (411 passed,
     2 skipped) and `f404 verify` (21/21 PASS, `0.0e+00`) are unchanged.
   - CI (`solver_ci.yml`) now uploads built wheels as artifacts and runs the
-    parity job. Next (Wave 3): gradients, `f404.studio`, and the least-squares
-    fitter on `RustBackend`, plus deferred nits (`engine is None` cleanup in
-    `sweep()`/`run_point()` and a `cycle-core` pinned-bound error code).
+    parity job.
 
 - **Wave 1b** ([ADR-0015](docs/adr/0015-rust-cycle-solver.md)): Added the
   generic, F404-free Rust workspace under `solver/` (`cycle-core` with
@@ -401,6 +420,11 @@ PDF searches when available.
   read `dydx`. Give it a `ParameterSpec.scale` (about 250) in `calibrate()`.
 - Dry SLS near Tt4 3000 R stops with an OD residual just under Newton's 1e-5
   `atol`, which puts up to 3e-3 relative error in analytic totals there.
+- SLS mil sits on six map grid lines, where each derivative has two sides.
+  `studio.TableKnotWarning` marks it on Rust. Do not pin a side in a test.
+- `docs/calibration/f404_targets.yml` converges on neither solver. A8 is fixed,
+  so the 1500 R idle point is near the lowest power either can solve, and trial
+  steps lose it (`#8`/`#25`). The two solvers stop at different parameters.
 - `run_point()` reaches a point by a different path than the deck or
   `f404 verify`, so it agrees with them only to the solver-path floor
   (about 3e-6, above verify's 1e-6). Compare it to the deck at about 1e-5, and

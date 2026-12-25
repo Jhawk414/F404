@@ -15,6 +15,7 @@ import openmdao.api as om
 from pydantic import Field, PositiveFloat, StringConstraints, model_validator
 import yaml
 
+from f404.backend import _check_field_names
 from f404.config import StrictModel, _UniqueKeyLoader
 from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
@@ -23,8 +24,13 @@ from f404.studio.sensitivities import (
     _evaluate_point,
     _input_bounds,
     _resolve_input_value,
+    _warn_table_knots,
 )
-from f404.studio.session import ProblemSession, _od_point_label
+from f404.studio.session import (
+    ProblemSession,
+    _check_derived,
+    _od_point_label,
+)
 from f404.sweep_utils import STATIC_MN
 
 Provenance = Literal['M-DIR', 'M-SPEC', 'M-MOD', 'M-PLOT']
@@ -181,12 +187,14 @@ class CalibrationResult:
     wall_time_s: float
     gradient_mode: str
     raw_overrides: Optional[dict[str, float]] = None
+    solver: str = 'pycycle'
+    gas_table_sha256: Optional[str] = None  # Rust only
 
     def summary(self) -> str:
         """Return a concise human-readable summary of the calibration run."""
         lines = [
             f"Calibration {'converged' if self.converged else 'stopped'}: {self.termination}",
-            f"  gradient={self.gradient_mode}, iters={self.n_iterations}, "
+            f"  solver={self.solver}, gradient={self.gradient_mode}, iters={self.n_iterations}, "
             f"design_solves={self.n_design_solves}, od_solves={self.n_od_solves}, "
             f"linear_solves={self.n_linear_solves}, wall_time={self.wall_time_s:.2f}s",
             "  Parameters (initial -> final):",
@@ -359,8 +367,8 @@ def _check_finite_jacobian(J_curr, conv_curr, target_list, param_names):
 
 def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
                                custom_outputs, compute_jacobian, gradient,
-                               fd_step, fd_session, units_cache, solve_counts,
-                               base_raw_overrides=None, param_bounds=None):
+                               fd_step, fd_session, solve_counts,
+                               base_raw_overrides=None, param_bounds=None, knots=None):
     """Evaluate grouped targets (and optionally their Jacobian) on an already-solved engine."""
     y_all = np.full(n_targets, np.nan, dtype=np.float64)
     conv_all = np.zeros(n_targets, dtype=bool)
@@ -376,8 +384,8 @@ def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
             engine, param_names, output_items, grp['pt_spec'],
             custom_outputs=custom_outputs, fd_step=fd_step,
             fd_session=fd_session, compute_jacobian=compute_jacobian,
-            gradient=gradient, units_cache=units_cache, solve_counts=solve_counts,
-            base_raw_overrides=base_raw_overrides, param_bounds=param_bounds,
+            gradient=gradient, solve_counts=solve_counts,
+            base_raw_overrides=base_raw_overrides, param_bounds=param_bounds, knots=knots,
         )
         for local_i, (global_idx, _t) in enumerate(grp['items']):
             y_all[global_idx] = y_pt[local_i]
@@ -391,7 +399,7 @@ def _evaluate_groups_on_engine(engine, param_names, groups, n_targets, *,
 
 def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_names, x_vec,
                          groups, n_targets, *, custom_outputs, compute_jacobian,
-                         gradient, fd_step, fd_session, units_cache, solve_counts,
+                         gradient, fd_step, fd_session, solve_counts,
                          param_bounds=None):
     """Solve DESIGN once and evaluate each grouped OD condition once."""
     upd_in, upd_sch, raw = _apply_params(base_inputs, base_schedules, cycle, param_names, x_vec)
@@ -401,8 +409,7 @@ def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_name
         engine, param_names, groups, n_targets,
         custom_outputs=custom_outputs, compute_jacobian=compute_jacobian,
         gradient=gradient, fd_step=fd_step, fd_session=fd_session,
-        units_cache=units_cache, solve_counts=solve_counts,
-        base_raw_overrides=raw, param_bounds=param_bounds,
+        solve_counts=solve_counts, base_raw_overrides=raw, param_bounds=param_bounds,
     )
     return engine, y_all, J_all, conv_all, failures, fd_session
 
@@ -421,7 +428,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
               gtol: float = 1e-6, damping_init: float = 1e-2,
               damping_max: float = 1e8, gradient: str = 'analytic',
               fd_step: float = 1e-4, derived=None,
-              svd_rtol: float = 1e-3) -> CalibrationResult:
+              svd_rtol: float = 1e-3, solver: str = 'pycycle', data_dir=None,
+              gas_table=None) -> CalibrationResult:
     """Fit cycle parameters to weighted targets via projected Levenberg-Marquardt.
 
     Minimizes::
@@ -432,6 +440,9 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     Non-converged OD points are excluded from each step rather than poisoning
     the Jacobian, and trial steps that fail ``DESIGN`` or lose converged
     targets are rejected by increasing damping.
+
+    ``solver``, ``data_dir`` and ``gas_table`` select the solver backend, as in
+    ``design()``.
     """
     t_start = time.perf_counter()
     if gradient not in ('analytic', 'fd'):
@@ -461,7 +472,15 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     param_specs = _normalize_parameters(parameters)
     param_names = tuple(p.name for p in param_specs)
 
-    session = ProblemSession(base, schedules=schedules, cycle=cycle)
+    custom_outputs = dict(derived or {})
+    _check_derived(custom_outputs, solver)
+    if solver == 'rust':
+        _check_field_names(cycle, param_names)
+
+    session = ProblemSession(
+        base, schedules=schedules, cycle=cycle,
+        solver=solver, data_dir=data_dir, gas_table=gas_table,
+    )
     base_inputs = session.base_inputs
     base_schedules = session.base_schedules
 
@@ -478,8 +497,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
     n_params = len(param_specs)
     target_vals = np.array([float(t.value) for t in target_list], dtype=np.float64)
     sigmas = np.array([float(t.sigma) for t in target_list], dtype=np.float64)
-    custom_outputs = dict(derived or {})
-    units_cache = {}
+    knots = {}
     solve_counts = {'design': 0, 'od': 0, 'linear': 0}
     fd_session = None
 
@@ -519,8 +537,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         engine_curr, param_names, groups, n_targets,
         custom_outputs=custom_outputs, compute_jacobian=True,
         gradient=gradient, fd_step=fd_step, fd_session=fd_session,
-        units_cache=units_cache, solve_counts=solve_counts,
-        base_raw_overrides=raw_curr, param_bounds=bounds,
+        solve_counts=solve_counts, base_raw_overrides=raw_curr, param_bounds=bounds, knots=knots,
     )
     y_initial = y_curr.copy()
 
@@ -595,7 +612,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     session, base_inputs, base_schedules, cycle, param_names, x_trial,
                     groups, n_targets, custom_outputs=custom_outputs,
                     compute_jacobian=False, gradient=gradient, fd_step=fd_step,
-                    fd_session=fd_session, units_cache=units_cache, solve_counts=solve_counts,
+                    fd_session=fd_session, solve_counts=solve_counts,
                     param_bounds=bounds,
                 )
             except (om.AnalysisError, RuntimeError, ValueError):
@@ -630,8 +647,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     engine_curr, param_names, groups, n_targets,
                     custom_outputs=custom_outputs, compute_jacobian=True,
                     gradient=gradient, fd_step=fd_step, fd_session=fd_session,
-                    units_cache=units_cache, solve_counts=solve_counts,
-                    base_raw_overrides=raw_curr, param_bounds=bounds,
+                    solve_counts=solve_counts, base_raw_overrides=raw_curr, param_bounds=bounds,
+                    knots=knots,
                 )
                 _check_finite_jacobian(J_curr, conv_curr, target_list, param_names)
                 cost, data_cost, reg_cost, r_data = _objective(
@@ -678,6 +695,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 termination = 'damping_max'
             break
 
+    _warn_table_knots(knots)
     svd = _compute_svd_report(J_scaled, param_names, rtol=svd_rtol)
 
     # Build residual Deck including disabled targets.
@@ -763,6 +781,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         wall_time_s=time.perf_counter() - t_start,
         gradient_mode=gradient,
         raw_overrides=final_raw,
+        solver=solver,
+        gas_table_sha256=session.backend.gas_table_sha256 if solver == 'rust' else None,
     )
 
 
@@ -786,6 +806,8 @@ def save_calibration(result: CalibrationResult, out_dir) -> Path:
     summary_payload = {
         'converged': bool(result.converged),
         'termination': result.termination,
+        'solver': result.solver,
+        'gas_table_sha256': result.gas_table_sha256,
         'gradient_mode': result.gradient_mode,
         'n_iterations': int(result.n_iterations),
         'n_design_solves': int(result.n_design_solves),

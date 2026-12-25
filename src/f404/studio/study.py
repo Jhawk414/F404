@@ -9,11 +9,12 @@ import pickle
 
 import yaml
 
+from f404.backend import SUPPORTED_SOLVERS, _check_field_names, get_backend
 from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
 from f404.engine_model import _scalar
 from f404.problems import F404_CYCLE, _validate_cycle_args
-from f404.studio.session import ProblemSession
+from f404.studio.session import ProblemSession, _check_derived
 from f404.sweep_utils import DIAGNOSTIC_COLUMNS, FAILURE_COLUMN
 
 # Standard gravitational conversion and mechanical equivalent of heat (US customary).
@@ -33,15 +34,24 @@ _WORKER_THREAD_ENV = (
 _WORKER_SESSION = None
 
 
-def specific_thrust(prob, pt):
-    """Specific thrust ``Fn / W`` in ``lbf / (lbm/s)`` at point ``pt``."""
-    fn = _scalar(prob.get_val(f'{pt}.perf.Fn', units='lbf'))
-    w = _scalar(prob.get_val(f'{pt}.inlet.Fl_O:stat:W', units='lbm/s'))
+def specific_thrust(outputs, pt=None):
+    """Specific thrust ``Fn / W`` in ``lbf / (lbm/s)``.
+
+    ``outputs`` is the mapping of named outputs a portable ``derived`` function
+    receives. On pyCycle it can also be ``prob``, with a point name ``pt``.
+    """
+    if pt is None:
+        fn, w = outputs['Fn'], outputs['W']
+    else:
+        fn = _scalar(outputs.get_val(f'{pt}.perf.Fn', units='lbf'))
+        w = _scalar(outputs.get_val(f'{pt}.inlet.Fl_O:stat:W', units='lbm/s'))
     return float(fn / w) if w > 0.0 else float('nan')
 
 
-def thermal_efficiency(prob, pt, lhv=18400.0):
-    """Overall jet thermal efficiency at point ``pt`` for the F404 (``mixed_nozz``).
+def thermal_efficiency(outputs, pt=None, lhv=18400.0):
+    """Overall jet thermal efficiency for the F404 (``mixed_nozz``).
+
+    Takes the same arguments as ``specific_thrust()``.
 
     Computes nozzle exit kinetic-energy rate minus inlet ram kinetic-energy
     rate over fuel chemical power:
@@ -52,28 +62,33 @@ def thermal_efficiency(prob, pt, lhv=18400.0):
     propulsive power ``Fn * V0``. Uses the F404's ``mixed_nozz`` station name;
     other topologies should supply their own derived callable.
     """
-    wf = _scalar(prob.get_val(f'{pt}.burner.Wfuel', units='lbm/s'))
-    try:
-        wf += _scalar(prob.get_val(f'{pt}.afterburner.Wfuel', units='lbm/s'))
-    except KeyError:
-        pass
+    if pt is None:
+        wf = outputs['Wf_core'] + outputs['Wf_ab']
+        w0, w9, v9 = outputs['W'], outputs['W7'], outputs['V9']
+        v0 = outputs['F_ram'] * _GC_LBM_FT / w0
+    else:
+        prob = outputs
+        wf = _scalar(prob.get_val(f'{pt}.burner.Wfuel', units='lbm/s'))
+        try:
+            wf += _scalar(prob.get_val(f'{pt}.afterburner.Wfuel', units='lbm/s'))
+        except KeyError:
+            pass
+        v0 = _scalar(prob.get_val(f'{pt}.fc.Fl_O:stat:V', units='ft/s'))
+        w0 = _scalar(prob.get_val(f'{pt}.inlet.Fl_O:stat:W', units='lbm/s'))
+        try:
+            v9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:V', units='ft/s'))
+            w9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:W', units='lbm/s'))
+        except KeyError:
+            return float('nan')
     if wf <= 0.0 or lhv <= 0.0:
-        return float('nan')
-
-    v0 = _scalar(prob.get_val(f'{pt}.fc.Fl_O:stat:V', units='ft/s'))
-    w0 = _scalar(prob.get_val(f'{pt}.inlet.Fl_O:stat:W', units='lbm/s'))
-    try:
-        v9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:V', units='ft/s'))
-        w9 = _scalar(prob.get_val(f'{pt}.mixed_nozz.Fl_O:stat:W', units='lbm/s'))
-    except KeyError:
         return float('nan')
     ke_rate = 0.5 * (w9 * v9 * v9 - w0 * v0 * v0) / (_GC_LBM_FT * _J_FT_LBF)
     return float(ke_rate / (wf * lhv))
 
 
-def _init_worker(base_inputs, schedules, cycle):
+def _init_worker(base_inputs, schedules, cycle, backend_args):
     global _WORKER_SESSION
-    _WORKER_SESSION = ProblemSession(base_inputs, schedules=schedules, cycle=cycle)
+    _WORKER_SESSION = ProblemSession(base_inputs, schedules=schedules, cycle=cycle, **backend_args)
 
 
 def _run_worker_case(payload):
@@ -158,21 +173,33 @@ class DesignStudy:
     schedules : model or mapping, optional
         Base off-design schedule (defaults to ``cycle.schedules_model()``).
     derived : mapping of str to callable, optional
-        Extra scalar outputs ``fn(prob, pt) -> float`` evaluated on DESIGN and
-        every converged OD point. Must be top-level picklable callables when
-        ``workers > 1``.
+        Extra scalar outputs, evaluated on DESIGN and every converged OD point.
+        ``fn(outputs) -> float`` works on both solvers: ``outputs`` is a
+        read-only mapping of the deck columns plus ``Ps3``, and any extra option
+        must be keyword-only. On pyCycle, a function that accepts a second
+        positional argument is called as ``fn(prob, pt)``. Must be top-level
+        picklable callables when ``workers > 1``.
     diagnostics : bool, optional
         If True, record ``newton_iters``, ``final_residual``, ``bound_clipped``,
         and ``bridge_failed`` on every row.
+    solver, data_dir, gas_table : optional
+        Solver backend and its tables, as in ``design()``. Rust decks have an
+        ``off_table`` column.
     """
 
     def __init__(self, base=None, *, vary=None, cases=None, od_points=None,
                  cycle: CycleSpec = F404_CYCLE, schedules=None,
-                 derived=None, diagnostics=False):
+                 derived=None, diagnostics=False,
+                 solver='pycycle', data_dir=None, gas_table=None):
+        if solver not in SUPPORTED_SOLVERS:
+            raise ValueError(f"solver must be one of {SUPPORTED_SOLVERS}, got {solver!r}")
         if vary is not None and cases is not None:
             raise ValueError("pass at most one of vary or cases")
 
         self.cycle = cycle
+        self.solver = solver
+        self._gas_table_sha256 = None
+        self._backend_args = {'solver': solver, 'data_dir': data_dir, 'gas_table': gas_table}
         self.base, self.schedules = _validate_cycle_args(cycle, base, schedules)
 
         self.od_points = tuple(_validate_od_point(p) for p in (od_points or ()))
@@ -180,6 +207,7 @@ class DesignStudy:
         for name, fn in self.derived.items():
             if not isinstance(name, str) or not name or not callable(fn):
                 raise TypeError(f"derived[{name!r}] must map a non-empty string to a callable")
+        _check_derived(self.derived, solver)
         self.diagnostics = bool(diagnostics)
 
         if vary is not None:
@@ -209,6 +237,8 @@ class DesignStudy:
             new_in, new_sched, raw_upd = _split_overrides(
                 overrides, cycle, self.base, self.schedules,
             )
+            if solver == 'rust':
+                _check_field_names(cycle, raw_upd)
             self._resolved_cases.append((idx, overrides, new_in, new_sched, raw_upd))
 
     def _input_row(self, overrides):
@@ -245,6 +275,10 @@ class DesignStudy:
                         f"when workers > 1 ({type(exc).__name__}: {exc})"
                     ) from exc
 
+        backend = get_backend(**self._backend_args)
+        if self.solver == 'rust':
+            self._gas_table_sha256 = backend.gas_table_sha256
+
         payloads = [
             (
                 idx,
@@ -261,7 +295,9 @@ class DesignStudy:
 
         all_rows = []
         if workers == 1:
-            session = ProblemSession(self.base, schedules=self.schedules, cycle=self.cycle)
+            session = ProblemSession(
+                self.base, schedules=self.schedules, cycle=self.cycle, _backend=backend,
+            )
             for (idx, new_in, new_sched, in_row, raw_upd, od_pts, drv, diag) in payloads:
                 all_rows.extend(session.solve_case(
                     idx, new_in, new_sched, in_row,
@@ -281,7 +317,7 @@ class DesignStudy:
                     max_workers=workers,
                     mp_context=ctx,
                     initializer=_init_worker,
-                    initargs=(self.base, self.schedules, self.cycle),
+                    initargs=(self.base, self.schedules, self.cycle, self._backend_args),
                 ) as pool:
                     for case_rows in pool.map(_run_worker_case, payloads):
                         all_rows.extend(case_rows)
@@ -306,6 +342,8 @@ class DesignStudy:
                         cmd_cols.append(k)
         lead_cols = ['case', 'point', 'mode', 'converged'] + in_cols + cmd_cols
         tail_cols = [FAILURE_COLUMN] + (DIAGNOSTIC_COLUMNS if self.diagnostics else [])
+        if self.solver == 'rust':
+            tail_cols.insert(0, 'off_table')
         columns = lead_cols + [c for c in out_cols if c not in lead_cols] + tail_cols
         float_cols = set(out_cols) | set(cmd_cols) | set(in_cols)
         if self.diagnostics:
@@ -322,6 +360,9 @@ class DesignStudy:
             'derived': list(self.derived),
             'diagnostics': self.diagnostics,
         }
+        if self.solver != 'pycycle':
+            payload['solver'] = self.solver
+            payload['gas_table_sha256'] = self._gas_table_sha256   # None before run()
         if self.schedules is not None:
             payload['schedules'] = self.schedules.model_dump(mode='json')
         return payload

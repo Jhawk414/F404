@@ -342,7 +342,7 @@ impl<'p> Work<'p> {
             if xi <= u.lo || xi >= u.hi {
                 return Err(Box::new(
                     SolveError::new(
-                        ErrorCode::NotConverged,
+                        ErrorCode::AtBound,
                         "balance",
                         &pg.names[u.var],
                         xi,
@@ -475,7 +475,10 @@ impl<'p> Work<'p> {
         if let Err(err) = res {
             let can_retry = matches!(
                 err.code,
-                ErrorCode::NotConverged | ErrorCode::Singular | ErrorCode::Domain
+                ErrorCode::NotConverged
+                    | ErrorCode::AtBound
+                    | ErrorCode::Singular
+                    | ErrorCode::Domain
             );
             let default_x = self.pg.default_x0();
             if can_retry && x != default_x.as_slice() {

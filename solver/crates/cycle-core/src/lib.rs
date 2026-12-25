@@ -148,6 +148,26 @@ mod tests {
     }
 
     #[test]
+    fn unknown_pinned_at_its_bound_has_its_own_code() {
+        // x - 5 = 0 with x limited to 0..2 stops on the upper bound.
+        let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
+        let c = pg.add_var(5.0, "five").unwrap();
+        let x = pg.add_var(1.0, "x").unwrap();
+        pg.add_unknown(x, 0.0, 2.0, 1.0).unwrap();
+        let r = pg.add_var(0.0, "r").unwrap();
+        pg.add_op(Kind::Sub, 0, &[x, c], &[r], "eq").unwrap();
+        pg.add_residual(r).unwrap();
+        pg.finish().unwrap();
+
+        let err = Work::new(&pg)
+            .solve_point(&[], &mut [1.0], true)
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::AtBound);
+        assert_eq!(err.code.as_str(), "at_bound");
+        assert_eq!((err.variable.as_str(), err.value, err.lo, err.hi), ("x", 2.0, 0.0, 2.0));
+    }
+
+    #[test]
     fn finish_rejects_mismatched_balances() {
         let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
         let x = pg.add_var(1.0, "x").unwrap();

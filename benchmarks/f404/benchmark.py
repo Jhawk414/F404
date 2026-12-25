@@ -461,8 +461,8 @@ def _check_totals_and_breakage(data_dir: Path):
 
     mutants: list[tuple[str, bool]] = []
     mutant_specs = (
-        ("bleed", "cool3_frac = float(inputs.bld3_cool3_frac_W)", "cool3_frac = 0.0"),
-        ("mixer", "mix_dp = float(inputs.mixer_duct_dPqP)", "mix_dp = 0.0"),
+        ("bleed", 'float(inputs.bld3_cool3_frac_W)', '0.0'),
+        ("mixer", 'float(inputs.mixer_duct_dPqP)', '0.0'),
         ("AB loss", "loss_dry = q_dyn * AB_CD", "loss_dry = 0.0"),
         ("HPX", '(pt - hpx_hp) / (-ph) - 1.0', '(pt - 0.5 * hpx_hp) / (-ph) - 1.0'),
         ("nozzle schedule", "* (1.0 - loss_dry)\n                / (1.0 - loss)", ""),

@@ -17,6 +17,12 @@ on:
       - 'src/f404/sweep_full_envelope.py'
       - 'src/f404/sweep_utils.py'
       - 'src/f404/compare_decks.py'
+      - 'src/f404/studio/**'
+      - 'docs/calibration/**'
+      - 'tests/conftest.py'
+      - 'tests/backend_test.py'
+      - 'tests/studio_test.py'
+      - 'tests/calibration_test.py'
       - '.github/workflows/solver_ci.yml'
   pull_request:
     branches: [ main ]
@@ -33,6 +39,12 @@ on:
       - 'src/f404/sweep_full_envelope.py'
       - 'src/f404/sweep_utils.py'
       - 'src/f404/compare_decks.py'
+      - 'src/f404/studio/**'
+      - 'docs/calibration/**'
+      - 'tests/conftest.py'
+      - 'tests/backend_test.py'
+      - 'tests/studio_test.py'
+      - 'tests/calibration_test.py'
       - '.github/workflows/solver_ci.yml'
   workflow_dispatch:
 
@@ -121,7 +133,9 @@ jobs:
           .clean-venv/bin/python benchmarks/export_pycycle_data.py
           .clean-venv/bin/python benchmarks/simple_turbojet/benchmark.py --coarse
           .clean-venv/bin/pytest tests/backend_test.py -v
+          .clean-venv/bin/pytest tests/studio_test.py tests/calibration_test.py -k rust -v
           .clean-venv/bin/python benchmarks/f404/benchmark.py --ci
+          .clean-venv/bin/python -W ignore benchmarks/f404/studio_benchmark.py --ci
 
   packaging-check:
     timeout-minutes: 5
