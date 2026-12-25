@@ -15,6 +15,7 @@ AB_K_M = 0.5
 AB_CD = 0.65
 AB_ETA = 1.0
 DUCT_MN = 0.4463
+HPC_MN = 0.2442  # DESIGN HPC exit Mach; sizes the area behind Ps3
 
 _D = DesignInputs()
 
@@ -53,7 +54,7 @@ class MPMixedFlowTurbofan(pyc.MPCycle):
         self.set_input_defaults('DESIGN.splitter_core_duct.MN', 0.3121)
         # self.set_input_defaults('DESIGN.lpc.MN', 0.3059)
         # self.set_input_defaults('DESIGN.lpc_duct.MN', 0.3563)
-        self.set_input_defaults('DESIGN.hpc.MN', 0.2442)
+        self.set_input_defaults('DESIGN.hpc.MN', HPC_MN)
         self.set_input_defaults('DESIGN.bld3.MN', 0.3000)
         self.set_input_defaults('DESIGN.burner.MN', 0.1025)
         self.set_input_defaults('DESIGN.hpt.MN', 0.3650)

@@ -251,6 +251,11 @@ DECK_COLUMNS = {
     'V9':       ('mixed_nozz.Fl_O:stat:V', 'ft/s'),
 }
 
+# Extra F404 outputs for studio studies and calibration; not written to decks.
+F404_STUDIO_COLUMNS = {
+    'Ps3':      ('hpc.Fl_O:stat:P', 'psi'),
+}
+
 # Why a point failed: an exception name, 'bound:<state>' or 'target'. Last
 # column, blank when converged.
 FAILURE_COLUMN = 'failure'

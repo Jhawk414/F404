@@ -11,7 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, Mapping, Optional, Protocol, Sequence, Union
 
 import numpy as np
@@ -19,9 +19,10 @@ import numpy as np
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
 from f404.engine_model import BOUND_TOL_FRAC
-from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, DUCT_MN
+from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, DUCT_MN, HPC_MN
 from f404.sweep_utils import (
     DIAGNOSTIC_COLUMNS,
+    F404_STUDIO_COLUMNS,
     FAILURE_COLUMN,
     INPUT_COLUMNS,
     PLA_INPUT_COLUMNS,
@@ -102,9 +103,10 @@ _RUST_VAR_MAP = {
     "MN9": "nozz.MN9",
     "Ps9": "fc.Ps",
     "V9": "nozz.V9",
+    "Ps3": "hpc.Ps",
 }
 
-_RUST_OD_OUTPUT_COLUMNS = tuple(_RUST_VAR_MAP.keys())
+_RUST_OD_OUTPUT_COLUMNS = tuple(c for c in _RUST_VAR_MAP if c not in F404_STUDIO_COLUMNS)
 
 
 def _parse_version(version_str: str) -> tuple[int, int, int]:
@@ -281,20 +283,20 @@ def _build_f404_rust_program(
     lp_n_in = e.input("LP_Nmech", float(inputs.LP_Nmech)) if des else None
     hp_n_in = e.input("HP_Nmech", float(inputs.HP_Nmech)) if des else None
 
-    ram_rec = float(inputs.ram_recovery)
-    inlet_dp = float(inputs.inlet_duct_dPqP)
-    core_dp = float(inputs.splitter_core_duct_dPqP)
-    hpt_dp = float(inputs.hpt_duct_dPqP)
-    lpt_dp = float(inputs.lpt_duct_dPqP)
-    byp_dp = float(inputs.bypass_duct_dPqP)
-    mix_dp = float(inputs.mixer_duct_dPqP)
-    cool1_frac = float(inputs.hpc_cool1_frac_W)
-    cool3_frac = float(inputs.bld3_cool3_frac_W)
+    ram_rec = e.input("ram_recovery", float(inputs.ram_recovery))
+    inlet_dp = e.input("inlet_duct_dPqP", float(inputs.inlet_duct_dPqP))
+    core_dp = e.input("splitter_core_duct_dPqP", float(inputs.splitter_core_duct_dPqP))
+    hpt_dp = e.input("hpt_duct_dPqP", float(inputs.hpt_duct_dPqP))
+    lpt_dp = e.input("lpt_duct_dPqP", float(inputs.lpt_duct_dPqP))
+    byp_dp = e.input("bypass_duct_dPqP", float(inputs.bypass_duct_dPqP))
+    mix_dp = e.input("mixer_duct_dPqP", float(inputs.mixer_duct_dPqP))
+    cool1_frac = e.input("hpc_cool1_frac_W", float(inputs.hpc_cool1_frac_W))
+    cool3_frac = e.input("bld3_cool3_frac_W", float(inputs.bld3_cool3_frac_W))
     hpx_hp = e.input("HPX", float(inputs.HPX))
     burner_eta_ref = e.input("burner_eff_ref", float(inputs.burner_eff_ref))
-    burner_b = float(inputs.burner_eff_B)
+    burner_b = None if des else e.input("burner_eff_B", float(inputs.burner_eff_B))
     ab_eta_ref = e.input("ab_eff_ref", float(inputs.ab_eff_ref)) if wet else None
-    ab_b = float(inputs.ab_eff_B)
+    ab_b = e.input("ab_eff_B", float(inputs.ab_eff_B)) if wet else None
 
     if des:
         w_lo, w_hi = design_bounds["W"]
@@ -304,7 +306,10 @@ def _build_f404_rust_program(
         lp_lo, lp_hi = design_bounds["lpt_PR"]
         w_guess = 144.0 * float(inputs.fn_target) / 11000.0
         w_guess = float(np.clip(w_guess, w_lo * 1.02, w_hi * 0.98))
-        pmix_guess = _PSTD_PSI * ram_rec * (1.0 - inlet_dp) * float(inputs.fan_PR) * (1.0 - byp_dp) * 0.96
+        pmix_guess = (
+            _PSTD_PSI * float(inputs.ram_recovery) * (1.0 - float(inputs.inlet_duct_dPqP))
+            * float(inputs.fan_PR) * (1.0 - float(inputs.bypass_duct_dPqP)) * 0.96
+        )
         prh_guess = float(np.clip(2.6 * (float(inputs.hpc_PR) / 6.5) ** 0.4, hp_lo + 0.05, hp_hi - 0.05))
         prl_guess = float(np.clip(2.4 * (float(inputs.fan_PR) / 4.1) ** 0.3, lp_lo + 0.05, lp_hi - 0.05))
         W = e.unknown("W", w_guess, w_lo, w_hi)
@@ -352,6 +357,8 @@ def _build_f404_rust_program(
         bleed={"cool1": (cool1_frac, 0.5)},
         **hpc_kw,
     )
+    c.begin("hpc")
+    c.statics("hpc", f3, HPC_MN)  # Ps3
     f31, b3 = c.bleed_out("bld3", f3, {"cool3": cool3_frac})
 
     def _ref(name, q):
@@ -458,63 +465,39 @@ def _build_f404_rust_program(
     e.residual("T4 target", f4.T / (t4_in * DEGR) - 1.0)
     e.residual("LP shaft power", pl / (-pf) - 1.0)
     e.residual("HP shaft power", (pt - hpx_hp) / (-ph) - 1.0)
+    _name_flow_stall_margin(e, "fan", maps["AXI5"])
+    _name_flow_stall_margin(e, "hpc", maps["HPCMap"])
     return e.finish(), c
 
 
-def _compute_smw(cmap, nc_map: float, rline: float) -> float:
-    """Constant-flow stall margin SMW matching pyCycle ``StallCalcs``."""
-    x = np.asarray(cmap.x, dtype=float)
-    y = np.asarray(cmap.y, dtype=float)
-    z_wc = np.asarray(cmap.z[:, :, 0], dtype=float)
-    z_pr = np.asarray(cmap.z[:, :, 2], dtype=float)
-    r_stall = float(cmap.rline_stall if cmap.rline_stall is not None else 1.0)
+def _name_flow_stall_margin(e, comp: str, cmap) -> None:
+    """Name ``<comp>.SMW``, pyCycle's constant-flow stall margin (percent).
 
-    def _interp_1d(arr, val):
-        if val <= arr[0]:
-            idx = 0
-        elif val >= arr[-1]:
-            idx = len(arr) - 2
-        else:
-            idx = int(np.searchsorted(arr, val) - 1)
-        w = (val - arr[idx]) / (arr[idx + 1] - arr[idx])
-        return idx, w
+    The stall line gives PR as a function of map flow. It is traced as a map that
+    is flat in its second axis, because ``map2`` extrapolates and
+    ``Engine.schedule()`` raises outside its table.
+    """
+    from cycle_solver.engine import Var
 
-    def _eval_row(z, r_val):
-        iy, wy = _interp_1d(y, r_val)
-        return z[:, iy] + wy * (z[:, iy + 1] - z[:, iy])
-
-    wc_stall = _eval_row(z_wc, r_stall)
-    pr_stall = _eval_row(z_pr, r_stall)
-
-    ix, wx = _interp_1d(x, nc_map)
-    wc_row = _eval_row(z_wc, rline)
-    pr_row = _eval_row(z_pr, rline)
-    wc_act = float(wc_row[ix] + wx * (wc_row[ix + 1] - wc_row[ix]))
-    pr_act = float(pr_row[ix] + wx * (pr_row[ix + 1] - pr_row[ix]))
-
-    # Invert wc_stall(NcMap) = wc_act (piecewise linear with linear extrapolation).
-    order = np.argsort(wc_stall)
-    ws = wc_stall[order]
-    ps = pr_stall[order]
-    i_s, w_s = _interp_1d(ws, wc_act)
-    pr_smw = float(ps[i_s] + w_s * (ps[i_s + 1] - ps[i_s]))
-    return (pr_smw - pr_act) / pr_act * 100.0
+    k = list(cmap.y).index(cmap.rline_stall)
+    pr = cmap.z[:, k, 2]
+    line = SimpleNamespace(
+        x=np.ascontiguousarray(cmap.z[:, k, 0]),
+        y=np.array([0.0, 1.0]),
+        z=np.stack([pr, pr], axis=1)[:, :, None],
+    )
+    e.scope = comp
+    pr_stall = e.map2(line, Var(e, e.names[f"{comp}.WcMap"]), e.const(0.0), flag=False)
+    e.name(SMW=(pr_stall / Var(e, e.names[f"{comp}.PRmap"]) - 1.0) * 100.0)
+    e.scope = e.title
 
 
-def _extract_canonical(sol, maps: Optional[Mapping[str, Any]] = None) -> dict[str, float]:
-    """Read canonical F404 deck columns from a ``cycle_solver.Solution``."""
-    out: dict[str, float] = {}
-    for col, rname in _RUST_VAR_MAP.items():
-        if rname in sol.names:
-            out[col] = float(sol[rname])
-        else:
-            out[col] = float("nan")
-    if maps is not None:
-        if "fan.NcMap" in sol.names and "fan.Rline" in sol.names:
-            out["fan_SMW"] = _compute_smw(maps["AXI5"], sol["fan.NcMap"], sol["fan.Rline"])
-        if "hpc.NcMap" in sol.names and "hpc.Rline" in sol.names:
-            out["hpc_SMW"] = _compute_smw(maps["HPCMap"], sol["hpc.NcMap"], sol["hpc.Rline"])
-    return out
+def _extract_canonical(sol) -> dict[str, float]:
+    """Read the F404 deck columns and ``Ps3`` from a ``cycle_solver.Solution``."""
+    return {
+        col: float(sol[name]) if name in sol.names else math.nan
+        for col, name in _RUST_VAR_MAP.items()
+    }
 
 
 class SolverBackend(Protocol):
@@ -792,7 +775,7 @@ class RustBackend:
         if sol_des is None:
             raise self._map_design_error(last_err, stage="design") from last_err
 
-        des_vals = _extract_canonical(sol_des, self._maps)
+        des_vals = _extract_canonical(sol_des)
         des_check_vals = dict(des_vals)
         des_check_vals["FAR_core"] = sol_des["FAR"]
         if "W" in design_bounds:
@@ -851,7 +834,7 @@ class RustBackend:
         except self._cs.SolveError as err:
             raise self._map_design_error(err, stage="mil") from err
 
-        mil_vals = _extract_canonical(sol_mil, self._maps)
+        mil_vals = _extract_canonical(sol_mil)
         tt6 = mil_vals["Tt6"]
         if inputs.max_Tt7 <= tt6:
             raise MaxTt7TooLowError(
@@ -875,7 +858,7 @@ class RustBackend:
         except self._cs.SolveError as err:
             raise self._map_design_error(err, stage="anchor") from err
 
-        ab_vals = _extract_canonical(sol_ab, self._maps)
+        ab_vals = _extract_canonical(sol_ab)
         if verbose:
             print(
                 f"Rust F404 design: Fn_mil={mil_vals['Fn']:.1f} lbf  "
@@ -968,7 +951,7 @@ class RustBackend:
                     "bridge_failed": False,
                 }
 
-        vals = _extract_canonical(sol, self._maps)
+        vals = _extract_canonical(sol)
         diag = {
             "newton_iters": int(sol.iterations),
             "final_residual": float(sol.residual),
