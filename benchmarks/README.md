@@ -27,10 +27,20 @@ and numerics; it does not show that a cycle model matches real engine test data.
 | `n3_turbofan/` | NASA N+3 geared turbofan (4 coupled points, 35 unknowns) | Wave 2 |
 | `f404/` | GE F404 dry and wet vs. committed decks and tight-tolerance pyCycle | Wave 2 |
 
-## Exporting reference data
+## Running benchmarks
 
 ```bash
-uv run python benchmarks/export_pycycle_data.py
+# Export full/coarse gas tables, US1976 atmosphere, turbojet and F404 maps
+python benchmarks/export_pycycle_data.py
+
+# Also export NASA N+3 maps from an OpenMDAO/pyCycle checkout
+python benchmarks/export_pycycle_data.py --pycycle-repo /path/to/pyCycle
+
+# Run turbojet, N+3, and F404 parity benchmarks
+python benchmarks/simple_turbojet/benchmark.py
+python benchmarks/n3_turbofan/benchmark.py --pycycle-repo /path/to/pyCycle
+python benchmarks/f404/benchmark.py --write-summary
+python benchmarks/f404/benchmark.py --ci
 ```
 
 Generated tables and JSON files live under the git-ignored `benchmarks/.cache/`
