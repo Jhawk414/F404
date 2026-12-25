@@ -28,3 +28,10 @@ htmlcov/
 
 # Keynote files (binary; kept outside the repo)
 *.key
+
+# Local Rust toolchain, Cargo build outputs, benchmark cache, and wheels
+.toolchains/
+target/
+benchmarks/.cache/
+*.whl
+dist/

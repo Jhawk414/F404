@@ -4,6 +4,8 @@ prune docs
 prune example_cycles
 prune tests
 prune .github
+prune solver
+prune benchmarks
 exclude .gitignore
 exclude .gitattributes
 exclude .git_archival.txt

@@ -29,6 +29,8 @@ F404/
 ├── tests/                      # pytest suite, one <module>_test.py per module
 ├── deck/                       # cycle-deck CSVs, column nomenclature.md; example/ holds sample resolved run configs
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
+├── solver/                     # Wave 1 generic Rust cycle solver crate and PyO3 bindings (ADR-0015)
+├── benchmarks/                 # pyCycle parity benchmarks on shared gas tables (ADR-0015)
 ├── HANDOFF.md                  # session handoff notes
 ├── run.yml                     # default sweep configuration
 ├── example_cycles/             # upstream pyCycle examples; tests use two of them

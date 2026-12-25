@@ -13,6 +13,8 @@ on:
       - '**'
       - '!**.md'
       - '!docs/**'
+      - '!solver/**'
+      - '!benchmarks/**'
       - 'deck/nomenclature.md'
       - 'docs/calibration/**'
   pull_request:
@@ -22,6 +24,8 @@ on:
       - '**'
       - '!**.md'
       - '!docs/**'
+      - '!solver/**'
+      - '!benchmarks/**'
       - 'deck/nomenclature.md'
       - 'docs/calibration/**'
   workflow_dispatch:

@@ -113,7 +113,10 @@ uv run --locked --extra all pytest tests                  # full suite, ~3 min w
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in [`HANDOFF.md`](HANDOFF.md). Next up are dry A8 scheduling
+in [`HANDOFF.md`](HANDOFF.md). An experimental generic Rust cycle solver lives in
+`solver/` alongside parity benchmarks in `benchmarks/`
+([ADR-0015](docs/adr/0015-rust-cycle-solver.md)); pyCycle remains the default
+solver. Next up are dry A8 scheduling
 ([#8](https://github.com/Jhawk414/F404/issues/8)) and idle/part-power
 calibration ([#25](https://github.com/Jhawk414/F404/issues/25)). For parametric sizing and
 sensitivity studies, see the [Studio guide](docs/guide/studio.md).

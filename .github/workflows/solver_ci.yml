@@ -1,0 +1,134 @@
+# Build, test, and clean-install verify the generic Rust cycle solver crate.
+name: Solver CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'solver/**'
+      - 'benchmarks/**'
+      - 'MANIFEST.in'
+      - '.github/workflows/solver_ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'solver/**'
+      - 'benchmarks/**'
+      - 'MANIFEST.in'
+      - '.github/workflows/solver_ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: solver-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  solver:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - OS: ubuntu-latest
+            PY: '3.12'
+          - OS: ubuntu-24.04
+            PY: '3.9'
+          - OS: macos-latest
+            PY: '3.12'
+          - OS: windows-latest
+            PY: '3.12'
+
+    runs-on: ${{ matrix.OS }}
+    name: Solver ${{ matrix.OS }} py${{ matrix.PY }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.PY }}
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            solver/target/
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('solver/Cargo.lock') }}
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path solver/Cargo.toml --workspace
+
+      - name: Install maturin
+        run: python -m pip install --upgrade pip "maturin>=1.7,<2.0"
+
+      - name: Build release abi3-py39 wheel
+        run: maturin build --release --manifest-path solver/crates/cycle-py/Cargo.toml --out wheelhouse
+
+      - name: Clean-install wheel and run Python tests (no Rust)
+        shell: bash
+        run: |
+          python -m venv .clean-venv
+          if [ -d ".clean-venv/Scripts" ]; then
+            VENV_BIN=".clean-venv/Scripts"
+          else
+            VENV_BIN=".clean-venv/bin"
+          fi
+          "$VENV_BIN/python" -m pip install --upgrade pip pytest wheelhouse/*.whl
+          env PATH="$PWD/$VENV_BIN:/usr/bin:/bin:/c/Windows/System32" \
+            "$VENV_BIN/pytest" -c solver/pyproject.toml solver/tests -v
+
+      - name: Verify coarse pyCycle parity benchmark (Linux py3.12)
+        if: matrix.OS == 'ubuntu-latest' && matrix.PY == '3.12'
+        shell: bash
+        run: |
+          .clean-venv/bin/python -m pip install "om-pycycle==4.4.1" "openmdao==3.45.2"
+          .clean-venv/bin/python benchmarks/export_pycycle_data.py
+          .clean-venv/bin/python benchmarks/simple_turbojet/benchmark.py --coarse
+
+  packaging-check:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    name: Root sdist/wheel excludes solver and benchmarks
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+
+      - name: Build root sdist and wheel and check exclusions
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv build --out-dir dist-check
+          if tar -tzf dist-check/*.tar.gz | grep -E '(^|/)(solver|benchmarks)(/|$)'; then
+            echo "ERROR: solver/ or benchmarks/ leaked into sdist"
+            exit 1
+          fi
+          if python -m zipfile -l dist-check/*.whl | grep -E '(solver|benchmarks)'; then
+            echo "ERROR: solver/ or benchmarks/ leaked into wheel"
+            exit 1
+          fi
+          echo "CLEAN: neither sdist nor wheel contains solver/ or benchmarks/"
