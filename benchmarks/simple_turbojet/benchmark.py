@@ -101,6 +101,7 @@ def _build_pycycle_turbojet(points, *, gas_spec=None, pr_c=13.5):
         nl.options["atol"] = 1e-11
         nl.options["rtol"] = 1e-13
         nl.options["maxiter"] = 30
+        nl.options["err_on_non_converge"] = True
 
     prob.set_solver_print(level=-1)
     with contextlib.redirect_stdout(io.StringIO()):

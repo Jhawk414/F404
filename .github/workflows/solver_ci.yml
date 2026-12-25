@@ -92,7 +92,7 @@ jobs:
         if: matrix.OS == 'ubuntu-latest' && matrix.PY == '3.12'
         shell: bash
         run: |
-          .clean-venv/bin/python -m pip install "om-pycycle==4.4.1" "openmdao>=3.17.0"
+          .clean-venv/bin/python -m pip install "om-pycycle==4.4.1" "openmdao==3.45.2"
           .clean-venv/bin/python benchmarks/export_pycycle_data.py
           .clean-venv/bin/python benchmarks/simple_turbojet/benchmark.py --coarse
 
