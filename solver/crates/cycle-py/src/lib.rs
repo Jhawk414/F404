@@ -4,7 +4,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use cycle_core::{
-    solve_batch, totals_batch, AtmosphereTable, ErrorCode, GasTable, Kind, Program, SolveError,
+    solve_batch, totals_batch, AtmosphereTable, ComponentMap, ErrorCode, GasTable, Kind, Program,
+    SolveError,
 };
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
@@ -201,8 +202,8 @@ impl PyProgram {
         self.inner.unused_inputs.clone()
     }
 
-    fn add_var(&mut self, init: f64, name: String) -> usize {
-        self.inner.add_var(init, name)
+    fn add_var(&mut self, py: Python<'_>, init: f64, name: String) -> PyResult<usize> {
+        guard(py, || self.inner.add_var(init, name))
     }
 
     fn set_name(&mut self, py: Python<'_>, var: usize, name: String) -> PyResult<()> {
@@ -252,20 +253,20 @@ impl PyProgram {
         guard(py, || self.inner.add_table(xv, yv))
     }
 
-    fn add_check(&mut self, var: usize, lo: f64, hi: f64, why: String, comp: String) {
-        self.inner.add_check(var, lo, hi, why, comp)
+    fn add_check(&mut self, py: Python<'_>, var: usize, lo: f64, hi: f64, why: String, comp: String) -> PyResult<()> {
+        guard(py, || self.inner.add_check(var, lo, hi, why, comp))
     }
 
-    fn add_input(&mut self, var: usize) {
-        self.inner.add_input(var)
+    fn add_input(&mut self, py: Python<'_>, var: usize) -> PyResult<()> {
+        guard(py, || self.inner.add_input(var))
     }
 
-    fn add_unknown(&mut self, var: usize, lo: f64, hi: f64, scale: f64) {
-        self.inner.add_unknown(var, lo, hi, scale)
+    fn add_unknown(&mut self, py: Python<'_>, var: usize, lo: f64, hi: f64, scale: f64) -> PyResult<()> {
+        guard(py, || self.inner.add_unknown(var, lo, hi, scale))
     }
 
-    fn add_residual(&mut self, var: usize) {
-        self.inner.add_residual(var)
+    fn add_residual(&mut self, py: Python<'_>, var: usize) -> PyResult<()> {
+        guard(py, || self.inner.add_residual(var))
     }
 
     fn finish(&mut self, py: Python<'_>) -> PyResult<()> {
@@ -349,18 +350,35 @@ impl PyProgram {
             None
         };
 
-        let statuses = py.allow_threads(|| {
-            solve_batch(
-                &self.inner,
-                &inp_vec,
-                &mut x_vec,
-                v_vec.as_deref_mut(),
-                chain,
-                strict,
-                threads.max(1),
-                block,
-            )
-        });
+        let statuses = py
+            .allow_threads(|| {
+                catch_unwind(AssertUnwindSafe(|| {
+                    solve_batch(
+                        &self.inner,
+                        &inp_vec,
+                        &mut x_vec,
+                        v_vec.as_deref_mut(),
+                        chain,
+                        strict,
+                        threads.max(1),
+                        block,
+                    )
+                }))
+            })
+            .map_err(|_| {
+                solve_err_to_py(
+                    py,
+                    SolveError::new(
+                        ErrorCode::InvalidModel,
+                        "core",
+                        "",
+                        f64::NAN,
+                        f64::NAN,
+                        f64::NAN,
+                        "internal panic in solver core",
+                    ),
+                )
+            })?;
 
         let flags: Vec<u64> = statuses.iter().map(|s| s.flags).collect();
         let iters: Vec<usize> = statuses.iter().map(|s| s.iterations).collect();
@@ -370,15 +388,9 @@ impl PyProgram {
             .map(|s| s.error.map(|e| solve_err_to_py(py, e)))
             .collect();
 
-        let x_arr = PyArray2::from_vec2(py, &x_vec.chunks(nu.max(1)).map(|r| if nu == 0 { vec![] } else { r.to_vec() }).take(n).collect::<Vec<_>>())?;
+        let x_arr = PyArray1::from_vec(py, x_vec).reshape((n, nu))?;
         let v_arr = match v_vec {
-            Some(buf) => Some(PyArray2::from_vec2(
-                py,
-                &buf.chunks(nv.max(1))
-                    .map(|r| if nv == 0 { vec![] } else { r.to_vec() })
-                    .take(n)
-                    .collect::<Vec<_>>(),
-            )?),
+            Some(buf) => Some(PyArray1::from_vec(py, buf).reshape((n, nv))?),
             None => None,
         };
         Ok((
@@ -404,6 +416,22 @@ impl PyProgram {
     ) -> PyResult<Bound<'py, PyArray3<f64>>> {
         let inp_shape = inputs.shape();
         let n = inp_shape[0];
+        let x_shape = x.shape();
+        let nu = self.inner.unk.len();
+        if x_shape[0] != n || x_shape[1] != nu {
+            return Err(solve_err_to_py(
+                py,
+                SolveError::new(
+                    ErrorCode::BadInput,
+                    "x",
+                    "shape",
+                    x_shape[1] as f64,
+                    nu as f64,
+                    nu as f64,
+                    "solution matrix shape does not match (n_points, n_unknowns)",
+                ),
+            ));
+        }
         let nof = of.len();
         let nwrt = wrt.len();
         let inp_vec = inputs.as_slice()?.to_vec();
@@ -427,6 +455,35 @@ impl PyProgram {
     }
 }
 
+#[pyfunction]
+fn load_maps_file<'py>(py: Python<'py>, path: String) -> PyResult<Bound<'py, PyDict>> {
+    let maps = guard(py, || ComponentMap::load_maps_file(&path))?;
+    let out = PyDict::new(py);
+    for m in maps {
+        let d = PyDict::new(py);
+        d.set_item("name", m.name.clone())?;
+        d.set_item("kind", m.kind)?;
+        d.set_item("attribution", m.attribution)?;
+        d.set_item("defaults", m.defaults)?;
+        d.set_item("rline_stall", m.rline_stall)?;
+        let axes = PyDict::new(py);
+        for (k, v) in m.axes {
+            axes.set_item(k, v.into_pyarray(py))?;
+        }
+        d.set_item("axes", axes)?;
+        let tables = PyDict::new(py);
+        for (k, v) in m.tables {
+            let nrows = v.len();
+            let ncols = v.first().map(Vec::len).unwrap_or(0);
+            let flat: Vec<f64> = v.into_iter().flatten().collect();
+            tables.set_item(k, PyArray1::from_vec(py, flat).reshape((nrows, ncols))?)?;
+        }
+        d.set_item("tables", tables)?;
+        out.set_item(m.name, d)?;
+    }
+    Ok(out)
+}
+
 #[pymodule]
 fn _cycle_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
@@ -437,5 +494,6 @@ fn _cycle_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGasTable>()?;
     m.add_class::<PyAtmosphereTable>()?;
     m.add_class::<PyProgram>()?;
+    m.add_function(wrap_pyfunction!(load_maps_file, m)?)?;
     Ok(())
 }

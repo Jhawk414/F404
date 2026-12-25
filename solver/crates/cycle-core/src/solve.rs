@@ -135,13 +135,6 @@ fn derivatives(
     Ok(())
 }
 
-#[derive(Default, Clone, Copy, Debug)]
-pub struct Counters {
-    pub evals: i64,
-    pub jacs: i64,
-    pub newtons: i64,
-}
-
 /// Reusable per-thread workspace for solving one or more points.
 pub struct Work<'p> {
     pub pg: &'p Program,
@@ -150,7 +143,6 @@ pub struct Work<'p> {
     jac: Vec<f64>,
     lu: Lu,
     fm: FlightMemo,
-    pub count: Counters,
     pub iters: usize,
     pub res: f64,
 }
@@ -164,7 +156,6 @@ impl<'p> Work<'p> {
             jac: Vec::new(),
             lu: Lu::default(),
             fm: FlightMemo::default(),
-            count: Counters::default(),
             iters: 0,
             res: f64::NAN,
         }
@@ -209,7 +200,6 @@ impl<'p> Work<'p> {
         let pg = self.pg;
         self.put_unknowns(x);
         run(pg, &pg.live, &mut self.v, &mut self.fm)?;
-        self.count.evals += 1;
         for (i, ri) in r.iter_mut().enumerate() {
             *ri = self.v[pg.residuals[i]];
         }
@@ -242,7 +232,6 @@ impl<'p> Work<'p> {
     }
 
     fn jacobian(&mut self) -> Result<bool> {
-        self.count.jacs += 1;
         let pg = self.pg;
         let n = pg.unk.len();
         self.jac.clear();
@@ -274,7 +263,6 @@ impl<'p> Work<'p> {
         let n = pg.unk.len();
         self.iters = 0;
         self.res = f64::NAN;
-        self.count.newtons += 1;
         run(pg, &pg.inert, &mut self.v, &mut self.fm)?;
         if n == 0 {
             self.res = 0.0;
@@ -307,7 +295,14 @@ impl<'p> Work<'p> {
                 if step == 0.0 {
                     l
                 } else {
-                    l.min(0.3 * x[i].abs().max(pg.unk[i].scale) / step)
+                    let u = &pg.unk[i];
+                    // Positive fallback scale lets unknowns reach and cross zero.
+                    let eff_scale = if u.scale > 0.0 {
+                        u.scale
+                    } else {
+                        (u.hi - u.lo).abs().min(1.0).max(1e-3)
+                    };
+                    l.min(0.3 * x[i].abs().max(eff_scale) / step)
                 }
             });
             let mut trial = None;
@@ -429,6 +424,22 @@ impl<'p> Work<'p> {
                 _ => {}
             }
         }
+        for (i, &val) in v.iter().enumerate() {
+            if !val.is_finite() {
+                return Err(Box::new(
+                    SolveError::new(
+                        ErrorCode::Domain,
+                        "output",
+                        &pg.names[i],
+                        val,
+                        -INF,
+                        INF,
+                        "non-finite value in solved output",
+                    )
+                    .with_progress(self.iters, self.res),
+                ));
+            }
+        }
         Ok(flags)
     }
 
@@ -436,6 +447,30 @@ impl<'p> Work<'p> {
     /// if a custom/chained initial guess fails to converge.
     pub fn solve_point(&mut self, inputs: &[f64], x: &mut [f64], strict: bool) -> Result<u64> {
         self.load_inputs(inputs)?;
+        if x.len() != self.pg.unk.len() {
+            return fail(
+                ErrorCode::BadInput,
+                "x0",
+                "count",
+                x.len() as f64,
+                self.pg.unk.len() as f64,
+                self.pg.unk.len() as f64,
+                "initial guess vector length does not match program unknowns",
+            );
+        }
+        for (i, &val) in x.iter().enumerate() {
+            if !val.is_finite() {
+                return fail(
+                    ErrorCode::BadInput,
+                    "x0",
+                    &self.pg.names[self.pg.unk[i].var],
+                    val,
+                    -INF,
+                    INF,
+                    "initial guess is not a finite number",
+                );
+            }
+        }
         let res = self.newton(x, 1e-10, 40);
         if let Err(err) = res {
             let can_retry = matches!(
@@ -481,7 +516,15 @@ pub fn solve_batch(
     let nu = pg.unk.len();
     let nv = pg.init.len();
     let n = if ni > 0 { inputs.len() / ni } else { x.len() / nu.max(1) };
-    let blk = if block == 0 { n.max(1) } else { block };
+    let blk = if block == 0 {
+        if threads <= 1 || n <= 1 {
+            n.max(1)
+        } else {
+            ((n + threads * 4 - 1) / (threads * 4)).clamp(1, 64)
+        }
+    } else {
+        block
+    };
 
     let mut statuses = vec![
         PointStatus {
@@ -742,6 +785,30 @@ pub fn totals_batch(
     let nu = pg.unk.len();
     let stride_j = plan.of.len() * plan.nw;
     let n = if ni > 0 { inputs.len() / ni } else { x.len() / nu.max(1) };
+    if x.len() != n * nu {
+        return fail(
+            ErrorCode::BadInput,
+            "x",
+            "len",
+            x.len() as f64,
+            (n * nu) as f64,
+            (n * nu) as f64,
+            "solution vector length does not match (n_points, n_unknowns)",
+        );
+    }
+    for (i, &val) in x.iter().enumerate() {
+        if !val.is_finite() {
+            return fail(
+                ErrorCode::BadInput,
+                "x",
+                "value",
+                val,
+                -INF,
+                INF,
+                &format!("solution value at flat index {i} is not finite"),
+            );
+        }
+    }
 
     if threads <= 1 || n <= 1 {
         let mut w = Work::new(pg);

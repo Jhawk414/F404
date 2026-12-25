@@ -174,13 +174,30 @@ impl Program {
         }
     }
 
-    pub fn add_var(&mut self, init: f64, name: impl Into<String>) -> usize {
+    fn check_mutable(&self) -> Result<()> {
+        if self.finished {
+            return fail(
+                ErrorCode::InvalidModel,
+                "engine",
+                "finished",
+                f64::NAN,
+                f64::NAN,
+                f64::NAN,
+                "cannot modify a program after finish() has been called",
+            );
+        }
+        Ok(())
+    }
+
+    pub fn add_var(&mut self, init: f64, name: impl Into<String>) -> Result<usize> {
+        self.check_mutable()?;
         self.init.push(init);
         self.names.push(name.into());
-        self.init.len() - 1
+        Ok(self.init.len() - 1)
     }
 
     pub fn set_name(&mut self, var: usize, name: impl Into<String>) -> Result<()> {
+        self.check_mutable()?;
         if var >= self.names.len() {
             return fail(
                 ErrorCode::InvalidModel,
@@ -205,6 +222,7 @@ impl Program {
         outputs: &[usize],
         comp: impl Into<String>,
     ) -> Result<()> {
+        self.check_mutable()?;
         if inputs.len() > 6 {
             return fail(
                 ErrorCode::InvalidModel,
@@ -265,6 +283,7 @@ impl Program {
         x_name: impl Into<String>,
         y_name: impl Into<String>,
     ) -> Result<usize> {
+        self.check_mutable()?;
         if x.len() < 2 || y.len() < 2 {
             return fail(
                 ErrorCode::InvalidModel,
@@ -298,6 +317,7 @@ impl Program {
     }
 
     pub fn add_table(&mut self, x: Vec<f64>, y: Vec<f64>) -> Result<usize> {
+        self.check_mutable()?;
         if x.len() < 2 || x.len() != y.len() {
             return fail(
                 ErrorCode::InvalidModel,
@@ -308,6 +328,30 @@ impl Program {
                 INF,
                 "schedule table axes must have matching length >= 2",
             );
+        }
+        for (i, (&xv, &yv)) in x.iter().zip(&y).enumerate() {
+            if !xv.is_finite() {
+                return fail(
+                    ErrorCode::BadInput,
+                    "table",
+                    "x",
+                    xv,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    &format!("schedule table x value at index {i} is not finite"),
+                );
+            }
+            if !yv.is_finite() {
+                return fail(
+                    ErrorCode::BadInput,
+                    "table",
+                    "y",
+                    yv,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    &format!("schedule table y value at index {i} is not finite"),
+                );
+            }
         }
         for w in x.windows(2) {
             if w[1] <= w[0] {
@@ -333,13 +377,14 @@ impl Program {
         hi: f64,
         why: impl Into<String>,
         comp: impl Into<String>,
-    ) {
+    ) -> Result<()> {
+        self.check_mutable()?;
         self.limits.push(Limit {
             lo,
             hi,
             why: why.into(),
         });
-        let out = self.add_var(0.0, "");
+        let out = self.add_var(0.0, "")?;
         let mut ins = [0u32; 6];
         ins[0] = var as u32;
         self.ops.push(Op {
@@ -351,18 +396,25 @@ impl Program {
             no: 1,
             comp: comp.into(),
         });
+        Ok(())
     }
 
-    pub fn add_input(&mut self, var: usize) {
+    pub fn add_input(&mut self, var: usize) -> Result<()> {
+        self.check_mutable()?;
         self.inputs.push(var);
+        Ok(())
     }
 
-    pub fn add_unknown(&mut self, var: usize, lo: f64, hi: f64, scale: f64) {
+    pub fn add_unknown(&mut self, var: usize, lo: f64, hi: f64, scale: f64) -> Result<()> {
+        self.check_mutable()?;
         self.unk.push(Unknown { var, lo, hi, scale });
+        Ok(())
     }
 
-    pub fn add_residual(&mut self, var: usize) {
+    pub fn add_residual(&mut self, var: usize) -> Result<()> {
+        self.check_mutable()?;
         self.residuals.push(var);
+        Ok(())
     }
 
     pub fn default_x0(&self) -> Vec<f64> {
@@ -522,6 +574,22 @@ impl Program {
             .copied()
             .filter(|&inp| self.reach(&[inp]).1.is_empty())
             .collect();
+        if !self.unused_inputs.is_empty() {
+            let names: Vec<&str> = self
+                .unused_inputs
+                .iter()
+                .map(|&i| self.names[i].as_str())
+                .collect();
+            return fail(
+                ErrorCode::InvalidModel,
+                "engine",
+                "unused_inputs",
+                self.unused_inputs.len() as f64,
+                0.0,
+                0.0,
+                &format!("input(s) do not affect any operation: {}", names.join(", ")),
+            );
+        }
         self.finished = true;
         Ok(())
     }

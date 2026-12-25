@@ -80,11 +80,15 @@ impl SolveError {
 
 impl fmt::Display for SolveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "[{}] {}: {} = {} (allowed {} to {}): {}",
-            self.code, self.component, self.variable, self.value, self.lo, self.hi, self.reason
-        )?;
+        if self.value.is_nan() && self.lo.is_nan() && self.hi.is_nan() {
+            write!(f, "[{}] {}: {}: {}", self.code, self.component, self.variable, self.reason)?;
+        } else {
+            write!(
+                f,
+                "[{}] {}: {} = {} (allowed {} to {}): {}",
+                self.code, self.component, self.variable, self.value, self.lo, self.hi, self.reason
+            )?;
+        }
         if self.iterations > 0 || self.residual.is_finite() {
             write!(
                 f,

@@ -14,7 +14,7 @@ pub mod thermo;
 pub use data::{sha256_hex, AtmosphereTable, ComponentMap, GasHeader, GasTable, PropIndex};
 pub use error::{ErrorCode, Result, SolveError};
 pub use num::{Dual, Num};
-pub use solve::{solve_batch, totals_batch, Counters, Lu, PointStatus, TotalsPlan, Work};
+pub use solve::{solve_batch, totals_batch, Lu, PointStatus, TotalsPlan, Work};
 pub use tape::{Kind, Limit, MapData, Op, Program, Table1D, Unknown};
 pub use thermo::{flight, static_state, FlightMemo, Gas, Known, Prop};
 
@@ -126,15 +126,15 @@ mod tests {
     fn newton_and_totals_quadratic() {
         // Solve x^2 - u = 0 for x > 0; check dx/du = 1 / (2*sqrt(u)).
         let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
-        let u = pg.add_var(9.0, "u");
-        pg.add_input(u);
-        let x = pg.add_var(2.0, "x");
-        pg.add_unknown(x, 0.1, 100.0, 1.0);
-        let x2 = pg.add_var(0.0, "x2");
+        let u = pg.add_var(9.0, "u").unwrap();
+        pg.add_input(u).unwrap();
+        let x = pg.add_var(2.0, "x").unwrap();
+        pg.add_unknown(x, 0.1, 100.0, 1.0).unwrap();
+        let x2 = pg.add_var(0.0, "x2").unwrap();
         pg.add_op(Kind::Mul, 0, &[x, x], &[x2], "eq").unwrap();
-        let r = pg.add_var(0.0, "res");
+        let r = pg.add_var(0.0, "res").unwrap();
         pg.add_op(Kind::Sub, 0, &[x2, u], &[r], "eq").unwrap();
-        pg.add_residual(r);
+        pg.add_residual(r).unwrap();
         pg.finish().unwrap();
 
         let mut sol_x = vec![2.0];
@@ -150,9 +150,71 @@ mod tests {
     #[test]
     fn finish_rejects_mismatched_balances() {
         let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
-        let x = pg.add_var(1.0, "x");
-        pg.add_unknown(x, 0.0, 2.0, 1.0);
+        let x = pg.add_var(1.0, "x").unwrap();
+        pg.add_unknown(x, 0.0, 2.0, 1.0).unwrap();
         let err = pg.finish().unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidModel);
+    }
+
+    #[test]
+    fn unknown_crosses_zero_with_default_scale() {
+        // x + 1 = 0 from guess 2.0 with bounds -20..40 and scale = 0.0
+        let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
+        let c = pg.add_var(1.0, "one").unwrap();
+        let x = pg.add_var(2.0, "x").unwrap();
+        pg.add_unknown(x, -20.0, 40.0, 0.0).unwrap();
+        let r = pg.add_var(0.0, "r").unwrap();
+        pg.add_op(Kind::Add, 0, &[x, c], &[r], "eq").unwrap();
+        pg.add_residual(r).unwrap();
+        pg.finish().unwrap();
+
+        let mut sol_x = vec![2.0];
+        let mut w = Work::new(&pg);
+        w.solve_point(&[], &mut sol_x, true).unwrap();
+        assert!((sol_x[0] + 1.0).abs() < 1e-10, "got {}", sol_x[0]);
+    }
+
+    #[test]
+    fn rejects_non_si_units_and_non_monotonic_enthalpy() {
+        let mut tb = synthetic_gas_table();
+        tb.header.units.insert("P".into(), "psi".into());
+        let bytes = tb.to_bytes().unwrap();
+        let err = GasTable::from_bytes(&bytes, "psi.gtgas").unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadInput);
+        assert!(err.reason.contains("unit"), "got {}", err.reason);
+
+        let mut tb2 = synthetic_gas_table();
+        // Flip h values at the last T point so h(T) decreases.
+        let n_props = tb2.n_props;
+        tb2.values[n_props * 3 + tb2.prop_idx.h] = -1.0;
+        let bytes2 = tb2.to_bytes().unwrap();
+        let err2 = GasTable::from_bytes(&bytes2, "bad_h.gtgas").unwrap_err();
+        assert_eq!(err2.code, ErrorCode::BadInput);
+        assert!(err2.reason.contains("enthalpy"), "got {}", err2.reason);
+    }
+
+    #[test]
+    fn rejects_nan_schedule_dead_input_and_nan_x0() {
+        let mut pg = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
+        let err = pg.add_table(vec![0.0, 1.0], vec![0.0, f64::NAN]).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadInput);
+
+        let dead = pg.add_var(1.0, "dead").unwrap();
+        pg.add_input(dead).unwrap();
+        let err = pg.finish().unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidModel);
+        assert!(err.reason.contains("dead"), "got {}", err.reason);
+
+        let mut pg2 = Program::new(Arc::new(synthetic_gas_table()), Arc::new(dummy_atm()));
+        let x = pg2.add_var(1.0, "x").unwrap();
+        let c = pg2.add_var(1.0, "c").unwrap();
+        let r = pg2.add_var(0.0, "r").unwrap();
+        pg2.add_unknown(x, 0.0, 5.0, 0.0).unwrap();
+        pg2.add_op(Kind::Sub, 0, &[x, c], &[r], "eq").unwrap();
+        pg2.add_residual(r).unwrap();
+        pg2.finish().unwrap();
+        let mut w = Work::new(&pg2);
+        let err = w.solve_point(&[], &mut [f64::NAN], true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadInput);
     }
 }
