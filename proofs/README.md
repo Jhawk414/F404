@@ -16,6 +16,8 @@ calibration fit are correct for real numbers.
   [`inversion_property.rs`](../solver/crates/cycle-core/tests/inversion_property.rs) samples the
   rounding error of the table inversion.
 - **Convergence.** Nothing here says that Newton's method or the calibration fit reaches an answer.
+- **SciPy.** The calibration theorems describe the exact minimizer inside the bounds, with total damping
+  above zero. They do not show that `lsq_linear` finds it.
 - **Table knots.** Slopes jump at grid lines, so the derivative theorems exclude them. The totals
   theorems also assume a differentiable residual and a nonsingular $R_x$.
 - **Component maps and full thermodynamic operations.** The 2-D map lookup is not modelled, and
@@ -35,8 +37,12 @@ calibration fit are correct for real numbers.
 | [`Totals.lean`](CycleProofs/Totals.lean) | `hasFDerivAt_total` | Outputs of a converged solve have derivative $y_u - y_x R_x^{-1} R_u$. | `eval_at` in `solve.rs` |
 | | `hasFDerivAt_through_design` | The off-design derivative is the size block times the DESIGN derivative, plus the direct block. | `through_design` in `engine.py` |
 | | `hasDerivAt_root_newton` | One Newton step on dual numbers, taken at a scalar root, gives the root's exact derivative. | `static_state`, `flight` in `thermo.rs` |
-| [`Calibration.lean`](CycleProofs/Calibration.lean) | `posDef_damped` | $J^T J + \lambda I$ is positive definite for $\lambda > 0$. | fit step in `calibration.py` |
-| | `descent` | The full fit step points downhill. The step after clipping to the bounds is not covered. | fit step in `calibration.py` |
+| [`Calibration.lean`](CycleProofs/Calibration.lean) | `posDef_damped` | $J^T J + \lambda I$ is positive definite for $\lambda > 0$. | `_bounded_step` in `calibration.py` |
+| | `stepCost_eq` | The sum of squares the code minimizes equals twice the local model of the cost, plus a constant. | `_bounded_step` in `calibration.py` |
+| | `bounded_descent` | A nonzero step that minimizes the model inside the bounds points downhill. | `_bounded_step` |
+| | `stationary_of_zero` | If that step is zero, no step inside the bounds points downhill. | `_bounded_step` |
+| | `bounded_step_spec` | The last two results, stated for the code's sum of squares and box of bounds. | `_bounded_step` |
+| | `clip_uphill` | An exact example where clipping the full step to the bounds points uphill. | `calibration_test.py` |
 
 ## Set up from scratch
 

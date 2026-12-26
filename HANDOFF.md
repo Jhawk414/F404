@@ -64,7 +64,7 @@ Architecture records:
   gaps and preparing reusable infrastructure for calibration (`#48`).
 - [ADR-0012](docs/adr/0012-calibration-fitter.md):
   `src/f404/studio/calibration.py` gradient-assisted weighted least-squares
-  fitter (projected active-set LM on `ProblemSession`, strict provenance YAML
+  fitter (bounded LM on `ProblemSession`, strict provenance YAML
   targets schema, shared per-point Jacobian with unit conversion, and full SVD
   identifiability report).
 - [ADR-0013](docs/adr/0013-hp-power-extraction.md): `DesignInputs.HPX`, one
@@ -91,11 +91,18 @@ Architecture records:
 
 - **Lean proofs** ([`proofs/`](proofs/README.md)): Lean 4 proofs, over the real
   numbers, of the gas-table inversion, dual-number derivatives, converged-solve
-  totals and the damped fit step. They do not cover rounding, convergence or the
+  totals and the bounded fit step. They do not cover rounding, convergence or the
   code itself: if you change a formula named in a `proofs/` comment, change its
   Lean copy too. Nobody needs Lean to use or develop `f404`. `proofs_ci.yml`
   runs only when `proofs/` changes. `inversion_property.rs` samples the `f64`
   side of the inversion in Solver CI.
+
+- **Bounded calibration step** (`#117`,
+  [ADR-0012](docs/adr/0012-calibration-fitter.md) amended): `calibrate()` solves
+  each step inside the parameter bounds instead of clipping it. The full targets
+  file now ends on `ftol` at 517.355 on Rust, down from 564.947. Fits can end at
+  a slightly higher objective than before: `DESIGN` targets only went from
+  25.505 to 25.578.
 
 - **Wave 3** ([ADR-0017](docs/adr/0017-rust-studio-gradients.md)):
   `DesignStudy`, `jacobian()`, `sensitivities()` and `calibrate()` run on
@@ -430,9 +437,10 @@ PDF searches when available.
   `atol`, which puts up to 3e-3 relative error in analytic totals there.
 - SLS mil sits on six map grid lines, where each derivative has two sides.
   `studio.TableKnotWarning` marks it on Rust. Do not pin a side in a test.
-- `docs/calibration/f404_targets.yml` converges on neither solver. A8 is fixed,
-  so the 1500 R idle point is near the lowest power either can solve, and trial
-  steps lose it (`#8`/`#25`). The two solvers stop at different parameters.
+- `docs/calibration/f404_targets.yml` reaches the same objective (517.355) on both
+  solvers. Rust ends on `ftol` and pyCycle on `stalled`. A8 is fixed, so the
+  1500 R idle point is near the lowest power either can solve, and trial steps
+  can lose it (`#8`/`#25`).
 - `run_point()` reaches a point by a different path than the deck or
   `f404 verify`, so it agrees with them only to the solver-path floor
   (about 3e-6, above verify's 1e-6). Compare it to the deck at about 1e-5, and

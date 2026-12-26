@@ -340,10 +340,15 @@ def _write_summary(totals, sides, study, fits):
         lines += [f"| {names[case]} | {k} | {num(v)} |" for k, v in res.items() if isinstance(v, float)]
     if "full" in fits:
         res = fits["full"]
+        first, last = sorted(res["fits"].items(), key=lambda kv: kv[1].n_iterations)
+        if res["split"] < len(first[1].history["cost"]):
+            path = f"until iteration {res['split']}, where the paths split"
+        else:
+            path = (f"through iteration {first[1].n_iterations}, where {first[0]} stops (`{first[1].termination}`). "
+                    f"{last[0]} stops at iteration {last[1].n_iterations} (`{last[1].termination}`)")
         lines += [
             "",
-            f"On the full file neither solver converges. The objectives match until iteration {res['split']}, where the paths split. "
-            "The `sls_idle_1500` point decides which trial steps are accepted:",
+            f"On the full file the objectives match {path}. The `sls_idle_1500` point is close to the lowest power either can solve:",
             "",
             *(f"- At {at}'s final parameters, the idle point {what} on {solver}." for (at, solver), what in res["idle"].items()),
         ]

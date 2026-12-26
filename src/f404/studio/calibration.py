@@ -1,7 +1,7 @@
 """Gradient-assisted weighted least-squares calibration for ``f404.studio`` (#48).
 
 See ``docs/adr/0012-calibration-fitter.md`` for the mathematical formulation,
-projected active-set Levenberg-Marquardt solver, and provenance schema.
+bounded Levenberg-Marquardt solver, and provenance schema.
 """
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Optional, Union
 import numpy as np
 import openmdao.api as om
 from pydantic import Field, PositiveFloat, StringConstraints, model_validator
+from scipy.optimize import lsq_linear
 import yaml
 
 from f404.backend import _check_field_names
@@ -339,15 +340,31 @@ def _objective(y, target_vals, sigmas, conv_mask, x, x0, scales, reg):
     return data_cost + reg_cost, data_cost, reg_cost, r_data
 
 
-def _active_bounds_and_grad_norm(grad, z, z_lo, z_hi):
-    """Return ``(active_mask, projected_grad_inf_norm)`` for box bounds."""
+def _projected_grad_norm(grad, z, z_lo, z_hi):
+    """Return the largest gradient entry that does not push past an active bound."""
     active = ((z <= z_lo + 1e-12) & (grad > 0.0)) | (
         (z >= z_hi - 1e-12) & (grad < 0.0)
     )
-    proj = grad.copy()
-    proj[active] = 0.0
-    gnorm = float(np.max(np.abs(proj))) if proj.size else 0.0
-    return active, gnorm
+    return float(np.max(np.abs(grad[~active]), initial=0.0))
+
+
+def _bounded_step(J_scaled, r_data, z, reg, mu, z_lo, z_hi):
+    """Return the step ``d`` with ``z_lo <= z + d <= z_hi`` that minimizes the damped local model.
+
+    The model is ``|J d + r|^2 + reg |z + d|^2 + mu |d|^2``. Solving it inside the
+    bounds replaces clipping, which can turn a downhill step uphill. Modelled by
+    ``bounded_step_spec`` in ``proofs/CycleProofs/Calibration.lean``.
+    """
+    n = z.size
+    eye = np.eye(n)
+    A = np.vstack([J_scaled, math.sqrt(reg) * eye, math.sqrt(mu) * eye])
+    b = -np.concatenate([r_data, math.sqrt(reg) * z, np.zeros(n)])
+    # Rounding can leave z a hair outside a bound; d = 0 must stay allowed.
+    lo, hi = np.minimum(z_lo - z, 0.0), np.maximum(z_hi - z, 0.0)
+    res = lsq_linear(A, b, (lo, hi), method='bvls', max_iter=100 * n)
+    if not res.success:
+        raise RuntimeError(f"bounded calibration step did not converge: {res.message}")
+    return res.x
 
 
 def _check_finite_jacobian(J_curr, conv_curr, target_list, param_names):
@@ -414,12 +431,11 @@ def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_name
     return engine, y_all, J_all, conv_all, failures, fd_session
 
 
-def _scaled_jacobian_and_grad(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
-    """Return ``(J_scaled, grad, active_mask, projected_grad_norm)`` for converged rows."""
+def _scaled_jacobian_and_grad_norm(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
+    """Return ``(J_scaled, projected_grad_norm)`` for converged rows."""
     J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
     grad = J_scaled.T @ r_data + reg * z_curr
-    active, gnorm = _active_bounds_and_grad_norm(grad, z_curr, z_lo, z_hi)
-    return J_scaled, grad, active, gnorm
+    return J_scaled, _projected_grad_norm(grad, z_curr, z_lo, z_hi)
 
 
 def calibrate(targets, parameters=None, *, base=None, schedules=None,
@@ -430,7 +446,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
               fd_step: float = 1e-4, derived=None,
               svd_rtol: float = 1e-3, solver: str = 'pycycle', data_dir=None,
               gas_table=None) -> CalibrationResult:
-    """Fit cycle parameters to weighted targets via projected Levenberg-Marquardt.
+    """Fit cycle parameters to weighted targets via bounded Levenberg-Marquardt.
 
     Minimizes::
 
@@ -449,6 +465,11 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         raise ValueError(f"gradient must be 'analytic' or 'fd', got {gradient!r}")
     if max_iter < 0:
         raise ValueError(f"max_iter must be non-negative, got {max_iter}")
+    if not 0.0 < damping_init <= damping_max < math.inf:
+        raise ValueError(
+            "damping must be finite with 0 < damping_init <= damping_max, "
+            f"got damping_init={damping_init!r}, damping_max={damping_max!r}"
+        )
 
     if isinstance(targets, (str, Path)):
         cfg = load_targets(targets)
@@ -549,7 +570,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
     )
     z_curr = (x_curr - x0) / scales
-    J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
+    J_scaled, gnorm = _scaled_jacobian_and_grad_norm(
         J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
     )
 
@@ -576,28 +597,13 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
             termination = 'gtol'
             break
 
-        free = ~active
-        if not np.any(free):
-            converged = True
-            termination = 'active_bounds'
-            break
-
         n_iter = it
         accepted = False
         step_rejected = False
         step_norm = 0.0
 
         while mu <= damping_max:
-            # The step before clipping points downhill: `posDef_damped` and `descent` in
-            # proofs/CycleProofs/Calibration.lean. Clipping is not covered.
-            J_f = J_scaled[:, free]
-            g_f = grad[free]
-            A_f = J_f.T @ J_f + (reg + mu) * np.eye(int(np.sum(free)), dtype=np.float64)
-            dz_f, *_ = np.linalg.lstsq(A_f, -g_f, rcond=None)
-            dz = np.zeros(n_params, dtype=np.float64)
-            dz[free] = dz_f
-            z_trial = np.clip(z_curr + dz, z_lo, z_hi)
-            actual_dz = z_trial - z_curr
+            actual_dz = _bounded_step(J_scaled, r_data, z_curr, reg, mu, z_lo, z_hi)
             step_norm = float(np.linalg.norm(actual_dz))
             if step_norm <= xtol * max(1.0, float(np.linalg.norm(z_curr))):
                 if step_rejected:
@@ -656,7 +662,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 cost, data_cost, reg_cost, r_data = _objective(
                     y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
                 )
-                J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
+                J_scaled, gnorm = _scaled_jacobian_and_grad_norm(
                     J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
                 )
 

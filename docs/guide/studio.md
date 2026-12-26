@@ -140,8 +140,8 @@ and pyCycle can report the other one. Move the point slightly (3099 R instead of
 
 `studio.calibrate()` fits `DesignInputs` (and optionally `PlaSchedule` fields
 or raw OpenMDAO paths) to weighted, provenance-tagged targets using a
-projected active-set Levenberg-Marquardt loop on `ProblemSession`. Design
-decisions are in [ADR-0012](https://github.com/Jhawk414/F404/blob/main/docs/adr/0012-calibration-fitter.md).
+Levenberg-Marquardt loop on `ProblemSession` that solves each step inside the
+parameter bounds. Design decisions are in [ADR-0012](https://github.com/Jhawk414/F404/blob/main/docs/adr/0012-calibration-fitter.md).
 
 ```python
 from f404 import studio
@@ -173,9 +173,9 @@ studio.save_calibration(res, 'studies/f404_cal')
 - **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
   central finite differences instead of analytic totals.
 - **Solver:** Pass `solver='rust'` to run the same fit on the Rust solver.
-  `f404_targets.yml` converges on neither solver, because A8 is fixed and the
-  1500 R idle point is close to the lowest power either can solve. The two stop
-  at different parameters for that file.
+  On `f404_targets.yml` both reach an objective of 517.355, but pyCycle stops as
+  `stalled` instead of `ftol`. A8 is fixed, so the 1500 R idle point is close to
+  the lowest power either can solve and trial steps can lose it.
 
 ## Other cycle topologies
 

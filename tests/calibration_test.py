@@ -1,6 +1,6 @@
 """Tests for ``f404.studio.calibration`` (ADR-0012, #48)."""
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,6 +12,7 @@ from f404.backend import PointResult
 from f404.config import StrictModel
 from f404.problems import InfeasibleDesignError
 from f404.studio.calibration import (
+    _bounded_step,
     _compute_svd_report,
     _resolve_parameter_bounds,
 )
@@ -232,6 +233,37 @@ def test_synthetic_lm_convergence_bounds_regularization_and_save(monkeypatch, tm
     assert len(saved_res) == 2
     saved_sum = yaml.safe_load((out_dir / 'summary.yml').read_text(encoding='utf-8'))
     assert saved_sum['converged'] is True
+
+
+def test_bounded_step_goes_downhill_where_clipping_goes_uphill():
+    # J^T J = [[2, 3], [3, 5]] and gradient (1, 1): the full step is (-2, 1).
+    J = np.linalg.cholesky(np.array([[2.0, 3.0], [3.0, 5.0]])).T
+    grad = np.array([1.0, 1.0])
+    r = np.linalg.solve(J.T, grad)
+    lo, hi = np.array([-0.5, -5.0]), np.array([5.0, 5.0])
+    clipped = np.clip(np.linalg.solve(J.T @ J, -grad), lo, hi)
+    assert grad @ clipped > 0.0
+
+    step = _bounded_step(J, r, np.zeros(2), 0.0, 0.0, lo, hi)
+    # With d0 held at -1/2, the best d1 is (3/2 - 1) / 5.
+    np.testing.assert_allclose(step, [-0.5, 0.1], atol=1e-12)
+    assert grad @ step < 0.0
+
+
+def test_bounded_step_raises_when_the_solver_stops_early(monkeypatch):
+    monkeypatch.setattr('f404.studio.calibration.lsq_linear',
+                        lambda *a, **k: SimpleNamespace(success=False, message='iteration limit', x=np.zeros(1)))
+    with pytest.raises(RuntimeError, match='did not converge: iteration limit'):
+        _bounded_step(np.eye(1), np.ones(1), np.zeros(1), 0.0, 1.0, -np.ones(1), np.ones(1))
+
+
+@pytest.mark.parametrize('damping', [
+    {'damping_init': 0.0}, {'damping_init': -1.0}, {'damping_init': np.nan},
+    {'damping_max': np.inf}, {'damping_init': 1.0, 'damping_max': 0.1},
+])
+def test_calibrate_rejects_bad_damping_before_solving(damping):
+    with pytest.raises(ValueError, match='0 < damping_init <= damping_max'):
+        studio.calibrate([], [], **damping)
 
 
 def test_synthetic_lm_drops_unconverged_and_rejects_infeasible(monkeypatch):
