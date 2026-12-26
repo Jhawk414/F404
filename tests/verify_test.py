@@ -4,6 +4,7 @@ import json
 import openmdao.api as om
 import pytest
 
+from conftest import RUST_DATA, needs_rust
 from f404 import cli, verify
 
 
@@ -16,7 +17,7 @@ def perturbed(rel):
 
 @pytest.fixture
 def perturbed_run(monkeypatch):
-    monkeypatch.setattr(verify, 'measure', lambda: perturbed(2e-6))
+    monkeypatch.setattr(verify, 'measure', lambda **kwargs: perturbed(2e-6))
 
 
 def test_compare_passes_the_reference_and_flags_only_the_perturbed_value():
@@ -46,12 +47,20 @@ def test_verify_json_reports_the_failure(perturbed_run, capsys):
 
 
 def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys):
-    def diverge():
+    def diverge(**kwargs):
         raise om.AnalysisError('Newton failed')
     monkeypatch.setattr(verify, 'measure', diverge)
 
     assert cli.main(['verify']) == 1
     assert 'the solve did not converge: Newton failed' in capsys.readouterr().err
+
+
+@needs_rust
+def test_verify_passes_on_rust_and_names_the_gas_table(capsys):
+    assert cli.main(['verify', '--json', '--solver', 'rust', '--data-dir', str(RUST_DATA)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['passed'] is True
+    assert {'cycle_solver', 'gas_table'} <= set(result['versions'])
 
 
 @pytest.mark.slow

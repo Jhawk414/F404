@@ -16,9 +16,40 @@ f404 sweep --alt 0 --dts -20,20,10   # one altitude, a dTs range
 f404 design                     # solve and print DESIGN, and OD at mil and max AB
 f404 compare old.csv new.csv    # % change of every deck column, new vs old
 f404 verify                     # check the install reproduces the reference (~3 s)
+f404 verify --solver rust       # run on the Rust solver (also sweep, design)
 f404 --help                     # and `f404 sweep --help`, `f404 design --help`
                                 # (rich panels; plain argparse text for usage errors)
 ```
+
+## Choosing the solver
+
+`sweep`, `design` and `verify` run on pyCycle by default. `--solver rust` runs
+them on the Rust solver, which writes the default 1,584-point dry and wet decks
+in under a second once Python has started.
+
+```bash
+export F404_DATA_DIR=benchmarks/.cache
+f404 verify --solver rust
+f404 sweep --solver rust --out /tmp/rust1
+```
+
+The Rust solver needs the `cycle_solver` wheel (0.3.x) and three exported table
+files. If either is missing, the command exits 2 before it writes anything, and
+the message says how to get them.
+
+| Flag | YAML key | Meaning | Default |
+|---|---|---|---|
+| `--solver` | `solver` | `pycycle` or `rust` | `pycycle` |
+| `--data-dir DIR` | `data_dir` | directory with the Rust tables | `F404_DATA_DIR` |
+| `--gas-table FILE` | `gas_table` | gas table to use instead of the one in that directory | `F404_GAS_TABLE`, if set |
+
+The YAML keys go at the top level, next to `sweep:`. The two path settings are
+errors with pyCycle. Snapshots record the solver and, for Rust, the absolute
+table paths, so rerunning one does not depend on the environment variables.
+
+Rust decks have an extra `off_table` column. It names the tables that a
+converged point extrapolates, or says `none`. Its `failure` tags are more
+specific than pyCycle's, for example `not_converged:balance.nozzle area`.
 
 ## YAML run configuration
 
@@ -39,7 +70,7 @@ sweep:
   out: deck
 ```
 
-Every key shown is required, including both `throttle` keys even when running
+Every key shown is required (`solver` is optional, see above), including both `throttle` keys even when running
 one mode. Unknown keys at any level and duplicate YAML keys are errors.
 
 An optional `design:` block re-sizes the engine before the sweep. Its keys are
@@ -201,7 +232,8 @@ evenly (so the sweep would silently stop short of `max`), an unusable
 
 Sizes the engine and prints the DESIGN result tables, then those of `OD` at
 mil (dry) and at max AB at sea-level static, without sweeping. There is one engine, so
-there is no `--mode`. Three flags override the targets:
+there is no `--mode`. On Rust the three points share one table of the deck's
+outputs, instead of pyCycle's component tables. Three flags override the targets:
 
 - `--fn-target`: dry mil sizing thrust.
 - `--mil-tt4`: core burner exit temperature.
@@ -267,8 +299,9 @@ f404 compare old.csv new.csv --cols Fn,TSFC,BPR --changed-only
 Checks that an install reproduces the model, in about 3 s. It solves DESIGN,
 then OD at sea-level static dry mil and max AB, and compares Fn, TSFC, BPR, W,
 A8, T4 and T7 at each point with `src/f404/verify_reference.json` (shipped
-with the package) to a relative tolerance of 1e-6. Output: the Python,
-OpenMDAO, NumPy, SciPy and platform versions, one row per check (value,
+with the package) to a relative tolerance of 1e-6. Output: the solver,
+Python, OpenMDAO, NumPy, SciPy and platform versions (on Rust, also the start of
+the gas table's SHA-256), one row per check (value,
 expected, relative difference, PASS or FAIL) and a summary line.
 
 ```bash

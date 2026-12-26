@@ -9,6 +9,7 @@ on:
       - 'benchmarks/**'
       - 'MANIFEST.in'
       - 'src/f404/backend.py'
+      - 'src/f404/cli.py'
       - 'src/f404/config.py'
       - 'src/f404/engine_model.py'
       - 'src/f404/mp_cycle.py'
@@ -21,6 +22,8 @@ on:
       - 'docs/calibration/**'
       - 'tests/conftest.py'
       - 'tests/backend_test.py'
+      - 'tests/cli_test.py'
+      - 'tests/verify_test.py'
       - 'tests/studio_test.py'
       - 'tests/calibration_test.py'
       - '.github/workflows/solver_ci.yml'
@@ -31,6 +34,7 @@ on:
       - 'benchmarks/**'
       - 'MANIFEST.in'
       - 'src/f404/backend.py'
+      - 'src/f404/cli.py'
       - 'src/f404/config.py'
       - 'src/f404/engine_model.py'
       - 'src/f404/mp_cycle.py'
@@ -43,6 +47,8 @@ on:
       - 'docs/calibration/**'
       - 'tests/conftest.py'
       - 'tests/backend_test.py'
+      - 'tests/cli_test.py'
+      - 'tests/verify_test.py'
       - 'tests/studio_test.py'
       - 'tests/calibration_test.py'
       - '.github/workflows/solver_ci.yml'
@@ -133,7 +139,7 @@ jobs:
           .clean-venv/bin/python benchmarks/export_pycycle_data.py
           .clean-venv/bin/python benchmarks/simple_turbojet/benchmark.py --coarse
           .clean-venv/bin/pytest tests/backend_test.py -v
-          .clean-venv/bin/pytest tests/studio_test.py tests/calibration_test.py -k rust -v
+          .clean-venv/bin/pytest tests/studio_test.py tests/calibration_test.py tests/cli_test.py tests/verify_test.py -k rust -v
           .clean-venv/bin/python benchmarks/f404/benchmark.py --ci
           .clean-venv/bin/python -W ignore benchmarks/f404/studio_benchmark.py --ci
 

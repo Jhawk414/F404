@@ -6,6 +6,7 @@ different envelope than the one requested.
 """
 import importlib
 import importlib.metadata
+from pathlib import Path
 from types import SimpleNamespace
 
 import openmdao.api as om
@@ -14,6 +15,7 @@ import pytest
 import yaml
 
 import f404
+from conftest import RUST_DATA, needs_rust
 from f404 import cli, sweep_full_envelope as sfe
 from f404.problems import (
     DesignConvergenceError, Engine, InfeasibleDesignError, MaxTt7TooLowError,
@@ -733,7 +735,7 @@ def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_pa
     monkeypatch.setattr(Engine, 'restore_anchor', lambda self: None)
     monkeypatch.setattr(
         sfe, 'design',
-        lambda inputs=cli.DesignInputs(), *, schedules=cli.PlaSchedule(), verbose=False: (
+        lambda inputs=cli.DesignInputs(), *, schedules=cli.PlaSchedule(), verbose=False, **solver: (
             Engine(_prob=prob, inputs=inputs, anchor=None, schedules=schedules)
         ),
     )
@@ -808,3 +810,60 @@ def test_yaml_pla_and_custom_schedules_round_trip(recorded, tmp_path):
     assert recorded[0][1]['pla'] == [130.0, 90.0, 87.0, 31.0]
     assert recorded[0][1]['schedules'].min_ab_pla == 90.0
     assert cli.load_config(tmp_path / 'out' / 'run_pla.resolved.yml').schedules.min_ab_Tt7 == 2000.0
+
+
+# ── solver selection ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('argv', [['design'], ['verify'], ['sweep']])
+def test_missing_rust_tables_exit_2_before_any_output(recorded, monkeypatch, capsys, tmp_path, argv):
+    pytest.importorskip('cycle_solver')
+    monkeypatch.setenv('F404_DATA_DIR', str(tmp_path / 'nowhere'))
+    fails(capsys, [*argv, '--solver', 'rust'], 'file not found')
+    assert recorded == [] and list(tmp_path.iterdir()) == []
+
+
+def test_tables_without_the_rust_solver_are_rejected(recorded, tmp_path, capsys):
+    fails(capsys, ['sweep', '--data-dir', 'x'], "data_dir and gas_table need solver 'rust'")
+    path = write_run(tmp_path / 'run.yml')
+    path.write_text('gas_table: x.gtgas\n' + path.read_text())
+    fails(capsys, [str(path)], "data_dir and gas_table need solver 'rust'")
+    assert recorded == []
+
+
+def test_table_paths_are_checked_and_expanded(recorded, capsys):
+    fails(capsys, ['sweep', '--solver', 'rust', '--data-dir', ''], 'data_dir must be a non-empty path')
+    options = cli.SolverOptions(solver='rust', data_dir=Path('~/tables'), gas_table='~/x.gtgas')
+    assert (options.data_dir, options.gas_table) == (Path.home() / 'tables', Path.home() / 'x.gtgas')
+
+
+def test_pycycle_is_the_default_and_is_recorded_in_the_snapshot(recorded, tmp_path):
+    cli.main(['sweep', '--mode', 'dry'])
+    assert recorded[0][1]['solver'] == 'pycycle'
+    assert yaml.safe_load((tmp_path / 'run_dry.resolved.yml').read_text())['solver'] == 'pycycle'
+
+
+@needs_rust
+def test_design_on_rust_prints_all_three_points(capsys):
+    assert cli.main(['design', '--solver', 'rust', '--data-dir', str(RUST_DATA)]) == 0
+    out = capsys.readouterr().out
+    assert all(title in out for title in ('DESIGN', 'SLS dry mil', 'SLS max AB'))
+    fn = next(line for line in out.splitlines() if line.startswith('Fn '))
+    assert fn.split() == ['Fn', 'lbf', '11000', '11000', '17700']
+
+
+@needs_rust
+@pytest.mark.parametrize('power', [['--mode', 'both'], ['--pla', '31,130,33']])
+def test_rust_snapshot_reruns_to_the_same_deck_without_the_environment(monkeypatch, tmp_path, capsys, power):
+    monkeypatch.setenv('F404_DATA_DIR', str(RUST_DATA))
+    out = tmp_path / 'decks'
+    grid = ['--mach', '0.4', '--alt', '0,5000,5000', '--dts', '0']
+    assert cli.main(['sweep', '--solver', 'rust', *grid, *power, '--out', str(out)]) == 0
+    name, snapshot = (('cycle_deck_pla.csv', 'run_pla.resolved.yml') if '--pla' in power
+                      else ('cycle_deck_full_envelope.csv', 'run_both.resolved.yml'))
+    first = (out / name).read_bytes()
+    (out / name).unlink()
+
+    monkeypatch.delenv('F404_DATA_DIR')
+    assert cli.main([str(out / snapshot)]) == 0
+    assert (out / name).read_bytes() == first
+    assert 'off_table' in first.decode().splitlines()[0]
