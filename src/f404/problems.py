@@ -32,6 +32,7 @@ from f404.engine_model import (
     _scalar,
     saturated_balances,
 )
+from f404.gas_table import out_of_table_pt
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.printer import page_viewer
 from f404.sweep_utils import (
@@ -609,6 +610,13 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         _check_design_feasibility(prob, inputs, cause=exc, design_bounds=design_bounds)
         raise
     _check_design_feasibility(prob, inputs, design_bounds=design_bounds)
+    oob = out_of_table_pt(prob, 'DESIGN')
+    if oob is not None:
+        var, val, lo, hi, units = oob
+        raise OffTableError(
+            f"DESIGN {var} = {val:.4g} {units} is outside the F404 gas table "
+            f"[{lo:.4g}, {hi:.4g}] {units} (ADR-0018)."
+        )
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)

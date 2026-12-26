@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 import hashlib
 from importlib import resources
+import math
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,20 @@ def _extract_readonly_arrays(data) -> dict[str, np.ndarray]:
     return table
 
 
+_F404_STATION_PREFIXES = (
+    "fc.Fl_O:tot", "fc.Fl_O:stat",
+    "inlet.Fl_O:tot", "inlet.Fl_O:stat",
+    "fan.Fl_O:tot", "fan.Fl_O:stat",
+    "hpc.Fl_O:tot", "hpc.Fl_O:stat",
+    "burner.Fl_O:tot", "burner.Fl_O:stat",
+    "hpt.Fl_O:tot", "hpt.Fl_O:stat",
+    "lpt.Fl_O:tot", "lpt.Fl_O:stat",
+    "mixer.Fl_O:tot", "mixer.Fl_O:stat",
+    "afterburner.Fl_O:tot", "afterburner.Fl_O:stat",
+    "mixed_nozz.Throat:stat", "mixed_nozz.Fl_O:stat",
+)
+
+
 def f404_gas_table_bounds() -> tuple[float, float, float, float]:
     """Return ``(P_min, P_max, T_min, T_max)`` in Pa and K from the loaded F404 table."""
     table = load_f404_gas_table()
@@ -83,3 +98,36 @@ def f404_gas_table_bounds() -> tuple[float, float, float, float]:
         float(table["T"][0]),
         float(table["T"][-1]),
     )
+
+
+def uses_f404_gas_table(prob, pt: str) -> bool:
+    """Return True if subsystem ``pt`` uses the bundled ``air_jeta_f404.npz`` table."""
+    model = getattr(prob, "model", None)
+    if model is None or not hasattr(model, "_get_subsystem"):
+        return False
+    sub = model._get_subsystem(pt)
+    options = getattr(sub, "options", None)
+    if options is None or "thermo_data" not in options:
+        return False
+    return options["thermo_data"] is load_f404_gas_table()
+
+
+def out_of_table_pt(prob, pt: str):
+    """Return ``(var_path, val, lo, hi, units)`` if a converged F404 station leaves the table.
+
+    Applies only to subsystems whose ``thermo_data`` is ``load_f404_gas_table()``
+    so custom ``CycleSpec`` models using another table are unaffected (ADR-0018).
+    """
+    if not uses_f404_gas_table(prob, pt):
+        return None
+    p_lo, p_hi, t_lo, t_hi = f404_gas_table_bounds()
+    for station in _F404_STATION_PREFIXES:
+        p_path = f"{pt}.{station}:P"
+        p_val = float(np.asarray(prob.get_val(p_path, units="Pa")).item())
+        if not (math.isfinite(p_val) and p_lo <= p_val <= p_hi):
+            return (f"{station}:P", p_val, p_lo, p_hi, "Pa")
+        t_path = f"{pt}.{station}:T"
+        t_val = float(np.asarray(prob.get_val(t_path, units="degK")).item())
+        if not (math.isfinite(t_val) and t_lo <= t_val <= t_hi):
+            return (f"{station}:T", t_val, t_lo, t_hi, "K")
+    return None
