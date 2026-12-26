@@ -45,7 +45,7 @@ Elasticities with respect to `mil_Tt4`. The derivative is not unique here and Ru
 
 ## `DesignStudy`
 
-18 rows, 15 converged on both solvers, with the same exception type or failure tag on the rest. One worker: pyCycle 44.2 s, Rust 0.062 s. Rust with 1 and 4 workers is identical.
+18 rows, 15 converged on both solvers, with the same exception type or failure tag on the rest. One worker: pyCycle 55.4 s, Rust 0.081 s. Rust with 1 and 4 workers is identical.
 
 | Columns | Worst relative difference |
 | --- | ---: |
@@ -56,14 +56,14 @@ Elasticities with respect to `mil_Tt4`. The derivative is not unique here and Ru
 
 | Fit | Solver | Result | Iterations | `DESIGN` / `OD` solves | Objective | Time (s) |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Synthetic, 3 parameters | Rust | `ftol` | 4 | 5 / 18 | 4.61881e-19 | 0.04 |
-| Synthetic, 3 parameters | pyCycle | `ftol` | 4 | 5 / 18 | 2.53321e-09 | 46.27 |
-| Synthetic, 3 parameters | Rust, finite differences | `ftol` | 4 | 95 / 78 | 3.64369e-19 | 0.25 |
-| `DESIGN` targets, 8 parameters | Rust | `ftol` | 5 | 6 / 0 | 25.5778 | 0.04 |
-| `DESIGN` targets, 8 parameters | pyCycle | `ftol` | 5 | 6 / 0 | 25.5778 | 17.32 |
-| `DESIGN` targets, 8 parameters | Rust, finite differences | `ftol` | 5 | 92 / 0 | 25.5778 | 0.23 |
-| Full targets file, 8 parameters | Rust | `ftol` | 6 | 16 / 22 | 517.355 | 0.07 |
-| Full targets file, 8 parameters | pyCycle | `stalled` | 10 | 28 / 37 | 517.355 | 298.11 |
+| Synthetic, 3 parameters | Rust | `ftol` | 4 | 5 / 18 | 4.61881e-19 | 0.06 |
+| Synthetic, 3 parameters | pyCycle | `ftol` | 4 | 5 / 18 | 2.53321e-09 | 57.87 |
+| Synthetic, 3 parameters | Rust, finite differences | `ftol` | 4 | 95 / 78 | 3.64369e-19 | 0.30 |
+| `DESIGN` targets, 8 parameters | Rust | `ftol` | 5 | 6 / 0 | 25.5778 | 0.05 |
+| `DESIGN` targets, 8 parameters | pyCycle | `ftol` | 5 | 6 / 0 | 25.5778 | 21.94 |
+| `DESIGN` targets, 8 parameters | Rust, finite differences | `ftol` | 5 | 92 / 0 | 25.5778 | 0.28 |
+| Full targets file, 8 parameters | Rust | `ftol` | 6 | 16 / 22 | 517.355 | 0.09 |
+| Full targets file, 8 parameters | pyCycle | `stalled` | 10 | 28 / 37 | 517.355 | 353.62 |
 
 Worst relative differences between the solvers:
 
@@ -87,7 +87,7 @@ Worst relative differences between the solvers:
 | Full targets file, 8 parameters | objective after the first step | `1.3e-07` |
 | Full targets file, 8 parameters | data objective at pyCycle's final point | `1.2e-06` |
 
-On the full file the objectives match until iteration 7, where the paths split. The `sls_idle_1500` point decides which trial steps are accepted:
+On the full file the objectives match through iteration 6, where Rust stops (`ftol`). pyCycle stops at iteration 10 (`stalled`). The `sls_idle_1500` point is close to the lowest power either can solve:
 
 - At Rust's final parameters, the idle point converges on Rust.
 - At Rust's final parameters, the idle point converges on pyCycle.
