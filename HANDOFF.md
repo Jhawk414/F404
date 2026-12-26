@@ -20,7 +20,7 @@ Current state and next work only. Earlier session history is in
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **487 tests (420 fast, 67 slow)**, some skipped without the Rust wheel, covering
+- The full local suite collects **503 tests (436 fast, 67 slow)**, some skipped without the Rust wheel, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -97,6 +97,13 @@ Architecture records:
   runs only when `proofs/` changes. `inversion_property.rs` samples the `f64`
   side of the inversion in Solver CI.
 
+- **Rust in the CLI** (first part of Wave 4): `f404 sweep`, `design` and `verify`
+  take `--solver rust`, `--data-dir` and `--gas-table`, and YAML runs take the same
+  settings as top-level keys. `pycycle` stays the default. The Rust decks match the
+  committed ones, and every point pyCycle converges also converges on Rust. Still to
+  do in Wave 4: platform wheels, how the tables ship, the default switch and optional
+  `om-pycycle`.
+
 - **Bounded calibration step** (`#117`,
   [ADR-0012](docs/adr/0012-calibration-fitter.md) amended): `calibrate()` solves
   each step inside the parameter bounds instead of clipping it. The full targets
@@ -117,7 +124,7 @@ Architecture records:
     [`benchmarks/f404/studio_summary.md`](benchmarks/f404/studio_summary.md).
     Rebuild it with `python benchmarks/f404/studio_benchmark.py --write-summary`
     (several minutes, nearly all of it pyCycle).
-  - Next: Wave 4 (CLI on Rust, platform wheels,
+  - Next: the rest of Wave 4 (platform wheels,
     the default-solver switch, optional `om-pycycle`, a README and architecture
     diagram that describe the Rust solver, and the next release).
 
