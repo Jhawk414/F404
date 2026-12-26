@@ -36,6 +36,7 @@ impl Prop {
 
 /// Binary search returning the lower knot index of the cell containing `v`.
 /// Values outside `[x[0], x[len-1]]` clamp to the edge cell for linear extrapolation.
+/// Formula proved in `proofs/CycleProofs/Inversion.lean`: `cell_spec`.
 #[inline]
 pub fn cell(x: &[f64], v: f64) -> usize {
     let (mut lo, mut hi) = (0, x.len() - 1);
@@ -136,6 +137,7 @@ impl<'a, T: Num> Gas<'a, T> {
             + self.w[3].re() * self.c[3][o]
     }
 
+    /// Formula proved in `proofs/CycleProofs/Inversion.lean`: `lookup_lookup`, `hasDerivAt_lookup`.
     pub fn at(&self, q: Prop, t: T) -> Result<T> {
         let x = &self.tb.t;
         within(
@@ -151,6 +153,7 @@ impl<'a, T: Num> Gas<'a, T> {
         Ok(a + (t - x[k]) / (x[k + 1] - x[k]) * (self.node(k + 1, q) - a))
     }
 
+    /// Formula proved in `proofs/CycleProofs/Inversion.lean`: `temperature_inversion`.
     pub fn inv(&self, q: Prop, v: T) -> Result<T> {
         let x = &self.tb.t;
         let (mut lo, mut hi) = (0, x.len() - 1);
@@ -222,7 +225,8 @@ pub enum Known<T> {
 }
 
 /// Static state `[Ps, Ts, rho, V, a]`. Solved in `f64`, with one generic
-/// Newton step at the end to propagate exact derivatives.
+/// Newton step at the end to propagate exact derivatives. That step is proved in
+/// `proofs/CycleProofs/Totals.lean`: `hasDerivAt_root_newton`.
 pub fn static_state<T: Num>(
     tb: &GasTable,
     who: &str,
@@ -355,7 +359,8 @@ impl Default for FlightMemo {
 }
 
 /// Ambient and freestream total state `[Ps, V, ht, Tt, Pt, S]` from
-/// `[altitude ft, Mach, dTs R]`, following pyCycle `FlightConditions`.
+/// `[altitude ft, Mach, dTs R]`, following pyCycle `FlightConditions`. The derivative step is
+/// proved in `proofs/CycleProofs/Totals.lean`: `hasDerivAt_root_newton`.
 pub fn flight<T: Num>(
     tb: &GasTable,
     atm: &AtmosphereTable,

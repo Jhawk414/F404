@@ -702,6 +702,7 @@ impl TotalsPlan {
     }
 
     /// Compute `dy/du = y_u - y_x R_x^-1 R_u`, writing row-major `[of][wrt]`.
+    /// Formula proved in `proofs/CycleProofs/Totals.lean`: `hasFDerivAt_total`.
     pub fn eval_at(&self, w: &mut Work, inputs: &[f64], x: &[f64], out: &mut [f64]) -> Result<()> {
         let pg = w.pg;
         let n = pg.unk.len();

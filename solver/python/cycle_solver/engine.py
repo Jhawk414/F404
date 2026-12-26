@@ -463,7 +463,10 @@ def through_design(
     din: Optional[Dict[str, object]] = None,
     oin: Optional[Dict[str, object]] = None,
 ) -> np.ndarray:
-    """Compute d(od[of]) / d(wrt) including re-sizing through every ``size:*`` input."""
+    """Compute d(od[of]) / d(wrt) including re-sizing through every ``size:*`` input.
+
+    Formula proved in ``proofs/CycleProofs/Totals.lean``: ``hasFDerivAt_through_design``.
+    """
     unknown_of = [name for name in of if name not in od.names]
     if unknown_of:
         raise KeyError(f"unknown output(s) in through_design: {unknown_of}")

@@ -588,6 +588,8 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         step_norm = 0.0
 
         while mu <= damping_max:
+            # The step before clipping points downhill: `posDef_damped` and `descent` in
+            # proofs/CycleProofs/Calibration.lean. Clipping is not covered.
             J_f = J_scaled[:, free]
             g_f = grad[free]
             A_f = J_f.T @ J_f + (reg + mu) * np.eye(int(np.sum(free)), dtype=np.float64)
