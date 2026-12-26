@@ -160,6 +160,7 @@ pyCycle lands on one side and Rust close to the other. At `Tt4 = 3099 R`, Rust m
 | Full `f404_targets.yml`, 8 parameters | Rust | 11 | 33 / 43 | 564.95 | 0.18 s |
 | | pyCycle | 8 | 28 / 35 | 598.74 | 298 s |
 
+- These fits predate the bounded step ([ADR-0012](0012-calibration-fitter.md), amended for [#117](https://github.com/Jhawk414/F404/issues/117)). The [benchmark summary](../../benchmarks/f404/studio_summary.md) has the current results.
 - The synthetic fits recover the known parameters to better than `4e-08` relative.
 - The `DESIGN`-only fits stop as `stalled` on both solvers, at the same parameters to the 9 digits printed.
 - **The full file converges on neither solver.** Both stop on `damping_max`. They match at the start (singular values to `1.4e-09`) and through iteration 1 (objective 740.366), then split at iteration 2.
