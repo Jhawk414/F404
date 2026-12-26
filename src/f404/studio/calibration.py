@@ -355,7 +355,8 @@ def _bounded_step(J_scaled, r_data, z, reg, mu, z_lo, z_hi):
     """Return the step ``d`` with ``z_lo <= z + d <= z_hi`` that minimizes the damped local model.
 
     The model is ``|J d + r|^2 + reg |z + d|^2 + mu |d|^2``. Solving it inside the
-    bounds replaces clipping, which can turn a downhill step uphill.
+    bounds replaces clipping, which can turn a downhill step uphill. Modelled by
+    ``bounded_step_spec`` in ``proofs/CycleProofs/Calibration.lean``.
     """
     n = z.size
     eye = np.eye(n)
