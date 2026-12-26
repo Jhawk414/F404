@@ -100,7 +100,9 @@ cargo test --manifest-path ../solver/Cargo.toml -p cycle-core --test inversion_p
 It checks 1,500 random tables. Two effects of rounding show up in its output:
 
 - At the first or last temperature of a table, `inv` can refuse a value that `at` just returned.
-  This happened in 54 of 7,284 end-of-table cases with plain numbers and 742 with dual numbers. No
+  This happened in 54 of 7,284 end-of-table cases with plain numbers. In 742 others, `inv` accepted
+  the value with plain numbers but refused it with dual numbers. `Dual` divides as `a * (1 / b)`, so
+  its FAR and pressure weights, and the range `inv` checks against, can differ in the last digit. No
   case inside a table was refused.
 - Exactly on a knot, a lookup and its inverse can round into neighbouring cells and mix their
   slopes. This happened in 251 of 23,204 knot cases.
