@@ -20,7 +20,7 @@ Current state and next work only. Earlier session history is in
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **503 tests (436 fast, 67 slow)**, some skipped without the Rust wheel, covering
+- The full local suite collects **504 tests (437 fast, 67 slow)**, some skipped without the Rust wheel, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests

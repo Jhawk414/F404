@@ -6,6 +6,7 @@ different envelope than the one requested.
 """
 import importlib
 import importlib.metadata
+from pathlib import Path
 from types import SimpleNamespace
 
 import openmdao.api as om
@@ -827,6 +828,12 @@ def test_tables_without_the_rust_solver_are_rejected(recorded, tmp_path, capsys)
     path.write_text('gas_table: x.gtgas\n' + path.read_text())
     fails(capsys, [str(path)], "data_dir and gas_table need solver 'rust'")
     assert recorded == []
+
+
+def test_table_paths_are_checked_and_expanded(recorded, capsys):
+    fails(capsys, ['sweep', '--solver', 'rust', '--data-dir', ''], 'data_dir must be a non-empty path')
+    options = cli.SolverOptions(solver='rust', data_dir=Path('~/tables'), gas_table='~/x.gtgas')
+    assert (options.data_dir, options.gas_table) == (Path.home() / 'tables', Path.home() / 'x.gtgas')
 
 
 def test_pycycle_is_the_default_and_is_recorded_in_the_snapshot(recorded, tmp_path):

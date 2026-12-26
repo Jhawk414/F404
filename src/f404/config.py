@@ -356,6 +356,12 @@ class ThrottleConfig(StrictModel):
         return axis(value, 'throttle')
 
 
+def _user_path(value, name):
+    if isinstance(value, (str, Path)) and str(value):
+        return Path(value).expanduser()
+    raise ValueError(f"{name} must be a non-empty path string or Path")
+
+
 class SweepConfig(StrictModel):
 
     mode: Optional[Literal['dry', 'wet', 'both']] = None
@@ -379,9 +385,7 @@ class SweepConfig(StrictModel):
     @field_validator('out', mode='before')
     @classmethod
     def strict_out_path(cls, value):
-        if isinstance(value, (str, Path)) and str(value):
-            return Path(value).expanduser()
-        raise ValueError("out must be a non-empty path string or Path")
+        return _user_path(value, 'out')
 
     @model_validator(mode='after')
     def _check_power_axis(self):
@@ -406,8 +410,8 @@ class SolverOptions(StrictModel):
 
     @field_validator('data_dir', 'gas_table', mode='before')
     @classmethod
-    def normalize_path(cls, value):
-        return Path(value).expanduser() if isinstance(value, str) and value else value
+    def normalize_path(cls, value, info):
+        return None if value is None else _user_path(value, info.field_name)
 
     @model_validator(mode='after')
     def _check_tables(self):
