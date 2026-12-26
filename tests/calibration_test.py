@@ -1,6 +1,6 @@
 """Tests for ``f404.studio.calibration`` (ADR-0012, #48)."""
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -248,6 +248,22 @@ def test_bounded_step_goes_downhill_where_clipping_goes_uphill():
     # With d0 held at -1/2, the best d1 is (3/2 - 1) / 5.
     np.testing.assert_allclose(step, [-0.5, 0.1], atol=1e-12)
     assert grad @ step < 0.0
+
+
+def test_bounded_step_raises_when_the_solver_stops_early(monkeypatch):
+    monkeypatch.setattr('f404.studio.calibration.lsq_linear',
+                        lambda *a, **k: SimpleNamespace(success=False, message='iteration limit', x=np.zeros(1)))
+    with pytest.raises(RuntimeError, match='did not converge: iteration limit'):
+        _bounded_step(np.eye(1), np.ones(1), np.zeros(1), 0.0, 1.0, -np.ones(1), np.ones(1))
+
+
+@pytest.mark.parametrize('damping', [
+    {'damping_init': 0.0}, {'damping_init': -1.0}, {'damping_init': np.nan},
+    {'damping_max': np.inf}, {'damping_init': 1.0, 'damping_max': 0.1},
+])
+def test_calibrate_rejects_bad_damping_before_solving(damping):
+    with pytest.raises(ValueError, match='0 < damping_init <= damping_max'):
+        studio.calibrate([], [], **damping)
 
 
 def test_synthetic_lm_drops_unconverged_and_rejects_infeasible(monkeypatch):

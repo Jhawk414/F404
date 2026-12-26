@@ -364,7 +364,10 @@ def _bounded_step(J_scaled, r_data, z, reg, mu, z_lo, z_hi):
     b = -np.concatenate([r_data, math.sqrt(reg) * z, np.zeros(n)])
     # Rounding can leave z a hair outside a bound; d = 0 must stay allowed.
     lo, hi = np.minimum(z_lo - z, 0.0), np.maximum(z_hi - z, 0.0)
-    return lsq_linear(A, b, (lo, hi), method='bvls', max_iter=100 * n).x
+    res = lsq_linear(A, b, (lo, hi), method='bvls', max_iter=100 * n)
+    if not res.success:
+        raise RuntimeError(f"bounded calibration step did not converge: {res.message}")
+    return res.x
 
 
 def _check_finite_jacobian(J_curr, conv_curr, target_list, param_names):
@@ -466,6 +469,11 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         raise ValueError(f"gradient must be 'analytic' or 'fd', got {gradient!r}")
     if max_iter < 0:
         raise ValueError(f"max_iter must be non-negative, got {max_iter}")
+    if not 0.0 < damping_init <= damping_max < math.inf:
+        raise ValueError(
+            "damping must be finite with 0 < damping_init <= damping_max, "
+            f"got damping_init={damping_init!r}, damping_max={damping_max!r}"
+        )
 
     if isinstance(targets, (str, Path)):
         cfg = load_targets(targets)
