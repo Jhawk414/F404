@@ -1,0 +1,16 @@
+GE F404 Cycle Model (f404)
+Apache License 2.0
+
+This package includes `src/f404/air_jeta_f404.npz`, a modified (cropped) copy
+of thermodynamic tabular data derived from NASA Glenn Research Center's pyCycle
+(https://github.com/OpenMDAO/pyCycle), licensed under the Apache License 2.0:
+
+- Source file: `pycycle/thermo/tabular/air_jetA.pkl` from OpenMDAO/pyCycle
+  PR #135 at commit `45947075e6dc0970825ee3b2689adcdd0d141af4`
+  (24,598,581 bytes, SHA-256
+  `4e0578c2b13d5196c030e7c3aedee10224c9afb52fb24dddcabca11378390281`).
+- Modification: cropped without re-interpolation to `FAR[0:16]` (0 to 0.05),
+  `P[78:178]` (1,000.0 Pa to 6,422,325.42 Pa), and `T[16:141]` (146.49 K to
+  2,823.59 K), and saved as a compressed NumPy `.npz` archive (canonical `<f8`
+  array SHA-256
+  `57ea44d438199fe3f573e928d6bf2bac65c17c0e4ab29d421a1122c8f0c345be`).
