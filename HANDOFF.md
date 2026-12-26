@@ -89,6 +89,14 @@ Architecture records:
 
 ## Latest work
 
+- **Lean proofs** ([`proofs/`](proofs/README.md)): Lean 4 proofs, over the real
+  numbers, of the gas-table inversion, dual-number derivatives, converged-solve
+  totals and the damped fit step. They do not cover rounding, convergence or the
+  code itself: if you change a formula named in a `proofs/` comment, change its
+  Lean copy too. Nobody needs Lean to use or develop `f404`. `proofs_ci.yml`
+  runs only when `proofs/` changes. `inversion_property.rs` samples the `f64`
+  side of the inversion in Solver CI.
+
 - **Wave 3** ([ADR-0017](docs/adr/0017-rust-studio-gradients.md)):
   `DesignStudy`, `jacobian()`, `sensitivities()` and `calibrate()` run on
   `solver="rust"`. `pycycle` stays the default and `uv sync` stays pure Python.
@@ -102,7 +110,7 @@ Architecture records:
     [`benchmarks/f404/studio_summary.md`](benchmarks/f404/studio_summary.md).
     Rebuild it with `python benchmarks/f404/studio_benchmark.py --write-summary`
     (several minutes, nearly all of it pyCycle).
-  - Next: a time-boxed Lean 4 spike, then Wave 4 (CLI on Rust, platform wheels,
+  - Next: Wave 4 (CLI on Rust, platform wheels,
     the default-solver switch, optional `om-pycycle`, a README and architecture
     diagram that describe the Rust solver, and the next release).
 
