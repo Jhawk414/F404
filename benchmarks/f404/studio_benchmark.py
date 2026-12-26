@@ -342,7 +342,7 @@ def _write_summary(totals, sides, study, fits):
         res = fits["full"]
         lines += [
             "",
-            f"On the full file neither solver converges. The objectives match until iteration {res['split']}, where the paths split. "
+            f"On the full file the objectives match until iteration {res['split']}, where the paths split. "
             "The `sls_idle_1500` point decides which trial steps are accepted:",
             "",
             *(f"- At {at}'s final parameters, the idle point {what} on {solver}." for (at, solver), what in res["idle"].items()),
