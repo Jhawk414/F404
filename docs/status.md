@@ -1,30 +1,31 @@
 # Convergence status
 
-Latest full-envelope sweep (OpenMDAO 3.45.2, `om-pycycle` 4.4.1, combustion
-efficiency per [ADR-0014](adr/0014-combustion-efficiency.md)): 792 points per
-mode on the one sized engine, with DESIGN and OD at the same static Mach 0.001
-([#37](https://github.com/Jhawk414/F404/issues/37)). Dry took 10.5 min and wet
-17.7 min, run in parallel on an Apple silicon Mac.
+Latest full-envelope sweep (OpenMDAO 3.45.2, `om-pycycle` 4.4.1, bundled
+`air_jeta_f404.npz` gas table per [ADR-0018](adr/0018-finer-gas-table.md), and
+combustion efficiency per [ADR-0014](adr/0014-combustion-efficiency.md)): 792
+points per mode on the one sized engine, with DESIGN and OD at the same static
+Mach 0.001 ([#37](https://github.com/Jhawk414/F404/issues/37)). Dry took 11.4
+min and wet 18.3 min, run in parallel on an Apple silicon Mac.
 
 | Mode | Converged | Throttle sweep |
 |---|---|---|
-| Dry | 772 / 792 | Tt4 3100 → 2500 R |
-| Wet | 708 / 792 | Tt7 3584.20 → 2984.20 R (Tt4 fixed at 3100 R MIL) |
+| Dry | 775 / 792 | Tt4 3100 to 2500 R |
+| Wet | 724 / 792 | Tt7 3584.20 to 2984.20 R (Tt4 fixed at 3100 R MIL) |
 
 Converged by Mach, out of 132 points per cell:
 
 | MN | 0.001 | 0.2 | 0.4 | 0.6 | 0.8 | 0.95 |
 |---|---|---|---|---|---|---|
-| Dry | 124 | 124 | 129 | 131 | 132 | 132 |
-| Wet | 96 | 100 | 120 | 128 | 132 | 132 |
+| Dry | 124 | 126 | 129 | 132 | 132 | 132 |
+| Wet | 100 | 108 | 120 | 132 | 132 | 132 |
 
-At SLS standard day, static to M 0.95, dry mil Fn falls from 11,000 to 9,222 lbf
-(static TSFC 0.6244). Max AB Fn runs from 17,700 to 18,772 lbf, with a minimum
-of 16,896 lbf at M 0.4 (static TSFC 1.5873). Across converged points,
-`eta_burner` spans 0.9685–0.9973 dry (0.9929–0.9973 wet), `eta_ab` spans
-0.8760–0.9285 wet (blank dry), max `FAR_ab` is 0.04198 (limit 0.06), and max
-burned total FAR (`(Wf_core*eta_b + Wf_ab*eta_ab)/W`) is 0.05039 (against
-0.05484 if all metered fuel entered the `AIR_JETA_TAB_SPEC` table).
+At SLS standard day, static to M 0.95, dry mil Fn falls from 11,000 to 9,252 lbf
+(minimum 9,247 lbf at M 0.8; static TSFC 0.6267). Max AB Fn runs from 17,691 to
+18,810 lbf, with a minimum of 16,859 lbf at M 0.4 (static TSFC 1.5868). Across
+converged points, `eta_burner` spans 0.9688 to 0.9973 dry (0.9929 to 0.9973
+wet), `eta_ab` spans 0.8762 to 0.9280 wet (blank dry), max `FAR_ab` is 0.04189
+(limit 0.06), and max burned total FAR (`(Wf_core*eta_b + Wf_ab*eta_ab)/W`) is
+0.05045 (against 0.05490 if all metered fuel entered the gas table).
 
 ## Decks
 
@@ -42,15 +43,27 @@ then `failure`.
 Tracked in [issue #3](https://github.com/Jhawk414/F404/issues/3) and readable from
 the `failure` column:
 
-- **Dry mil (Tt4 3100 R) fails at 20 cold conditions.** All have dTs of −20 R or
-  colder at Mach 0.6 or below, mostly static or Mach 0.2. Every one stops with an
-  `AnalysisError`. All dry points below mil converge.
-- **Wet fails at 21 cold conditions, at all four Tt7 levels (84 points).** The
+- **Dry mil (Tt4 3100 R) fails at 17 cold conditions.** All have dTs of -20 R or
+  colder at Mach 0.4 or below. Every one stops with an `AnalysisError`. All dry
+  points below mil converge.
+- **Wet fails at 17 cold conditions, at all four Tt7 levels (68 points).** The
   A8 law holds the wet gas generator at the dry-mil operating point.
 
-No converged point sits on a balance bound. Cold high-subsonic points reach 230.5
-lbm/s against the 350 lbm/s airflow limit, and part-power BPR reaches 1.196 against
-the 4.0 limit.
+No converged point sits on a balance bound or triggers `table_range`. Cold
+high-subsonic points reach 229.1 lbm/s against the 350 lbm/s airflow limit, and
+part-power BPR reaches 1.180 against the 4.0 limit.
+
+## Change from v0.11.0 (`#106`)
+
+Moving from `om-pycycle` 4.4.1's `AIR_JETA_TAB_SPEC` to `air_jeta_f404.npz`
+([ADR-0018](adr/0018-finer-gas-table.md)) raised dry convergence from 772 to 775
+(+4 gained, 1 lost) and wet convergence from 708 to 724 (+16 gained, 0 lost),
+clearing every Mach 0.6 failure in both modes. On matched dry points, `BPR`
+shifted -2.49% to -0.57%, `TSFC` -0.55% to +0.68%, `Fn` -0.60% to +1.76%, and
+`W` -0.77% to +0.99%. On matched wet points, `BPR` shifted -2.31% to -0.49%,
+`TSFC` -0.44% to +0.22%, `Fn` -0.83% to +1.30%, and `W` -0.68% to +0.89%. At
+unchanged `MAX_Tt7 = 3584.20 R`, SLS max-AB `Fn` moved from 17,700 to
+17,691.33 lbf (-8.68 lbf).
 
 ## Change from v0.10.0 (`#35`)
 
