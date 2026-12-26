@@ -340,15 +340,12 @@ def _objective(y, target_vals, sigmas, conv_mask, x, x0, scales, reg):
     return data_cost + reg_cost, data_cost, reg_cost, r_data
 
 
-def _active_bounds_and_grad_norm(grad, z, z_lo, z_hi):
-    """Return ``(active_mask, projected_grad_inf_norm)`` for box bounds."""
+def _projected_grad_norm(grad, z, z_lo, z_hi):
+    """Return the largest gradient entry that does not push past an active bound."""
     active = ((z <= z_lo + 1e-12) & (grad > 0.0)) | (
         (z >= z_hi - 1e-12) & (grad < 0.0)
     )
-    proj = grad.copy()
-    proj[active] = 0.0
-    gnorm = float(np.max(np.abs(proj))) if proj.size else 0.0
-    return active, gnorm
+    return float(np.max(np.abs(grad[~active]), initial=0.0))
 
 
 def _bounded_step(J_scaled, r_data, z, reg, mu, z_lo, z_hi):
@@ -434,12 +431,11 @@ def _evaluate_all_groups(session, base_inputs, base_schedules, cycle, param_name
     return engine, y_all, J_all, conv_all, failures, fd_session
 
 
-def _scaled_jacobian_and_grad(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
-    """Return ``(J_scaled, grad, active_mask, projected_grad_norm)`` for converged rows."""
+def _scaled_jacobian_and_grad_norm(J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi):
+    """Return ``(J_scaled, projected_grad_norm)`` for converged rows."""
     J_scaled = (J_curr[conv_curr, :] / sigmas[conv_curr, None]) * scales[None, :]
     grad = J_scaled.T @ r_data + reg * z_curr
-    active, gnorm = _active_bounds_and_grad_norm(grad, z_curr, z_lo, z_hi)
-    return J_scaled, grad, active, gnorm
+    return J_scaled, _projected_grad_norm(grad, z_curr, z_lo, z_hi)
 
 
 def calibrate(targets, parameters=None, *, base=None, schedules=None,
@@ -574,7 +570,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
     )
     z_curr = (x_curr - x0) / scales
-    J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
+    J_scaled, gnorm = _scaled_jacobian_and_grad_norm(
         J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
     )
 
@@ -599,11 +595,6 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         if gnorm <= gtol:
             converged = True
             termination = 'gtol'
-            break
-
-        if np.all(active):
-            converged = True
-            termination = 'active_bounds'
             break
 
         n_iter = it
@@ -671,7 +662,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                 cost, data_cost, reg_cost, r_data = _objective(
                     y_curr, target_vals, sigmas, conv_curr, x_curr, x0, scales, reg,
                 )
-                J_scaled, grad, active, gnorm = _scaled_jacobian_and_grad(
+                J_scaled, gnorm = _scaled_jacobian_and_grad_norm(
                     J_curr, conv_curr, r_data, sigmas, scales, z_curr, reg, z_lo, z_hi,
                 )
 
