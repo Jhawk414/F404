@@ -21,9 +21,10 @@ Before a follow-up PR flips the default solver to Rust for `v0.12.0`, this ADR s
 Keep `setuptools.build_meta` and `setuptools-scm` for the root `f404` package, and add `setuptools-rust>=1.10` to `[build-system].requires` to compile `solver/crates/cycle-py/Cargo.toml`.
 
 - **Why not `maturin` for the root package:** `f404` derives its version from `v[0-9]*` git tags via `setuptools-scm` (ignoring upstream pyCycle's bare `1.0` to `4.4.0` tags) and preserves release versions in GitHub source archives via `.git_archival.txt` ([ADR-0008](0008-package-identity-and-pycycle-vendoring.md)). `maturin` reads `dynamic = ["version"]` from `Cargo.toml`, not from git tags or `setuptools-scm`. Moving the root package to `maturin` would force manual version bumps in `Cargo.toml` on every release or a custom version-sync script that breaks local `uv build` and `.git_archival.txt`.
-- **What `setuptools-rust` keeps working unchanged:** `[tool.setuptools_scm]`, `[tool.setuptools.package-data]`, `MANIFEST.in`, `[project.scripts]` (`f404 = "f404.cli:main"`), and PEP 639 `license-files` (`LICENSE.txt`, `NOTICE.txt`). No `setup.py` is needed: `[[tool.setuptools-rust.ext-modules]]` lives in `pyproject.toml`.
+- **What `setuptools-rust` keeps working unchanged:** `[tool.setuptools_scm]`, `[tool.setuptools.package-data]`, `MANIFEST.in`, `[project.scripts]` (`f404 = "f404.cli:main"`), and PEP 639 `license-files` (`LICENSE.txt`, `NOTICE.txt`, `THIRD_PARTY_LICENSES.txt`). No `setup.py` is needed: `[[tool.setuptools-rust.ext-modules]]` lives in `pyproject.toml`.
 - **`cp39-abi3` wheel tag:** Setting `py-limited-api = true` in `[[tool.setuptools-rust.ext-modules]]` compiles `_cycle_core.abi3.so`, but `bdist_wheel` still emits a Python-version-specific tag (`cp312-cp312`) unless `bdist_wheel` also receives `py_limited_api = cp39`. Add a two-line `setup.cfg` with `[bdist_wheel]\npy_limited_api = cp39` so every build produces a `cp39-abi3` wheel without triggering setuptools' experimental warning on `[tool.distutils]` in `pyproject.toml`.
 - **Source distribution (`sdist`):** Update `MANIFEST.in` to include `solver/Cargo.toml`, `solver/Cargo.lock`, `solver/crates/**`, `solver/python/cycle_solver/**`, and `solver/LICENSE-APACHE`, while pruning `solver/target`, `solver/tests`, `benchmarks`, `proofs`, `deck`, `docs`, `tests`, and `.toolchains`. This keeps the sdist buildable from source without leaking test or benchmark trees.
+- **Third-party Rust crate licenses:** The compiled `_cycle_core` extension statically links 45 third-party crates from `solver/Cargo.lock` (all permissive: 38 `MIT OR Apache-2.0` / `MIT/Apache-2.0`, 3 `MIT`, 1 `BSD-2-Clause`, 1 `Unlicense OR MIT`, 1 `Apache-2.0 WITH LLVM-exception`, 1 `(MIT OR Apache-2.0) AND Unicode-3.0`). Commit a generated `THIRD_PARTY_LICENSES.txt` (or append a generated section to `NOTICE.txt`) from `solver/Cargo.lock`, include it in `[project].license-files`, and check it in CI so wheel builds stay in sync with `solver/Cargo.lock`.
 - **Standalone `solver/`:** Keep `solver/pyproject.toml` on `maturin` so standalone `solver/` builds and tests remain independent.
 
 | Dimension | `setuptools` + `setuptools-scm` + `setuptools-rust` (chosen) | `maturin` |
@@ -41,25 +42,41 @@ Embed the Python tracing layer and compiled extension as a private subpackage `f
 - Convert the 9 intra-package imports across 5 files in `solver/python/cycle_solver/` (`__init__.py`, `engine.py`, `components.py`, `tables.py`, `examples/simple_turbojet.py`) from `cycle_solver.*` to relative imports (`._cycle_core`, `.engine`, `.components`, `.tables`).
 - Map `"f404._solver" = "solver/python/cycle_solver"` in `[tool.setuptools.package-dir]`, add `"f404._solver"` to `[tool.setuptools].packages`, and set `target = "f404._solver._cycle_core"` in `[[tool.setuptools-rust.ext-modules]]`.
 - **Single top-level namespace:** `top_level.txt` contains only `f404`. Installing `f404` does not place a second top-level `cycle_solver` package in `site-packages`, keeping internal solver names replaceable ([ADR-0015](0015-rust-cycle-solver.md) section 3) and avoiding top-level collisions ([ADR-0008](0008-package-identity-and-pycycle-vendoring.md)).
-- **Standalone `solver/` stays buildable and testable:** Because PyO3 exports the leaf symbol `PyInit__cycle_core` regardless of parent package, `cargo test --manifest-path solver/Cargo.toml --workspace`, `maturin build` from `solver/`, `pytest -c solver/pyproject.toml solver/tests`, `benchmarks/simple_turbojet/`, and `benchmarks/n3_turbofan/` still work with no Rust changes.
+- **Standalone `solver/` stays buildable and testable:** Because PyO3 exports the leaf symbol `PyInit__cycle_core` regardless of parent package, `cargo test --manifest-path solver/Cargo.toml --workspace`, `maturin build` from `solver/`, and `pytest -c solver/pyproject.toml solver/tests` still work with no Rust changes.
 - **No external wheel version check in `f404`:** `src/f404/backend.py` imports `f404._solver` instead of looking up a separate `cycle_solver` distribution.
+
+#### Separation between `f404._solver` and standalone `cycle_solver`
+
+Because `f404._solver` and the standalone `cycle_solver` wheel are compiled as separate Python extension modules, their `GasTable`, `AtmosphereTable`, and `SolveError` classes are distinct Python types and must not be mixed across calls.
+
+| Consumer | Imports | How CI installs it |
+|---|---|---|
+| `src/f404/backend.py` | `f404._solver` | Built into the `f404` wheel or editable install |
+| `tests/conftest.py` (`has_rust_and_data`, `needs_rust`) | `f404._solver` (updated in PR 2; checks bundled extension and tables rather than `cycle_solver` and `benchmarks/.cache`) | `f404` wheel / editable install |
+| `tests/backend_test.py`, `tests/cli_test.py`, `tests/verify_test.py`, `tests/studio_test.py`, `tests/calibration_test.py` | `f404` / `f404._solver` | `f404` wheel / editable install |
+| `benchmarks/f404/benchmark.py`, `benchmarks/f404/studio_benchmark.py` | `f404` (via `solver="rust"`) | `f404` wheel / editable install |
+| `solver/tests/` | `cycle_solver` | Standalone `maturin` wheel built from `solver/` in `solver_ci.yml` |
+| `benchmarks/simple_turbojet/benchmark.py`, `benchmarks/n3_turbofan/benchmark.py` | `cycle_solver` | Standalone `maturin` wheel built from `solver/` in `solver_ci.yml` |
+| `benchmarks/export_pycycle_data.py` | `cycle_solver.tables` | Standalone `maturin` wheel built from `solver/` in `solver_ci.yml` |
 
 ### 3. Tables: in-memory gas table from `.npz` and committed JSON files
 
-Rust needs three data inputs from an installed wheel without `om-pycycle` or `F404_DATA_DIR`: the gas table, the US 1976 atmosphere spline, and the four F404 turbomachinery maps.
+Rust needs three data inputs from an installed wheel without `om-pycycle` or `F404_DATA_DIR`: the gas table, the US 1976 atmosphere spline, and the four F404 turbomachinery maps. Put all three files in `src/f404/` alongside `verify_reference.json`.
 
 - **Gas table: load in memory from `src/f404/air_jeta_f404.npz`.**
   - Add `GasTable::from_arrays(...)` in `cycle-core` and expose `GasTable.from_arrays(...)` in `cycle-py`. It accepts the `FAR`, `P`, `T`, and stacked property arrays from `load_f404_gas_table()`, computes `payload_sha256` from the little-endian `<f8` bytes, and runs the same `GasTable::validate_and_build` checks used by `from_file` (strictly increasing axes, finite values, SI units, and `h(T)`/`S(T)` monotonicity through `far_extrap_limit`).
   - Do not commit a second copy of the gas table and do not ship a `.gtgas` file inside the wheel.
   - Keep `GasTable.from_file` and the `.gtgas` format intact for `--gas-table` overrides, `F404_GAS_TABLE`, and `benchmarks/`.
-- **Atmosphere and component maps: commit the two small JSON files.**
-  - Commit `src/f404/data/atm_us1976.json` (16,810 bytes) and `src/f404/data/f404_maps.json` (11,786 bytes), adding 28.6 KB total to the repository and wheel.
-  - Declare `data/*.json` in `[tool.setuptools.package-data]` alongside `verify_reference.json` and `air_jeta_f404.npz`, and record their NASA Glenn pyCycle 4.4.1 provenance and Apache 2.0 license in `NOTICE.txt`.
+- **Atmosphere and component maps: commit the two small JSON files alongside the `.npz`.**
+  - Commit `src/f404/atm_us1976.json` (16,810 bytes) and `src/f404/f404_maps.json` (11,786 bytes) in `src/f404/`, in the same folder as `src/f404/air_jeta_f404.npz` and `src/f404/verify_reference.json` (28.6 KB total).
+  - Declare all four in `[tool.setuptools.package-data]`: `f404 = ["verify_reference.json", "air_jeta_f404.npz", "atm_us1976.json", "f404_maps.json"]`. Record the NASA Glenn pyCycle 4.4.1 provenance and Apache 2.0 license of both JSON files in `NOTICE.txt`.
   - Committing these two static files removes any need for `om-pycycle` during wheel builds or runtime.
-- **Overrides stay unchanged:**
+- **Overrides, run snapshots, and `f404 verify` versions:**
   - When `data_dir` / `F404_DATA_DIR` is omitted, `RustBackend` builds the gas table from the packaged `air_jeta_f404.npz` and loads `atm_us1976.json` and `f404_maps.json` via `importlib.resources`.
   - Passing `--gas-table` / `F404_GAS_TABLE` overrides only the gas table (accepting a `.gtgas` path).
   - Passing `--data-dir` / `F404_DATA_DIR` overrides all three files from that directory (`air_jeta_f404.gtgas`, `atm_us1976.json`, `f404_maps.json`), preserving existing benchmark and custom-table workflows.
+  - **`cli.py` resolved snapshots (`run_*.resolved.yml`):** `_load_backend()` currently writes `data_dir` and `gas_table` from `backend.atm_path` and `backend.gas_path` into every Rust run snapshot. With packaged tables, `_load_backend()` records neither path when packaged defaults are used; it writes `data_dir` and/or `gas_table` only when the user (CLI flag or YAML key) or environment (`F404_DATA_DIR` / `F404_GAS_TABLE`) supplied them. A snapshot created with packaged defaults omits those paths and reruns cleanly against the packaged tables.
+  - **`f404 verify` version header:** Keep `gas_table` (the 12-character `payload_sha256` prefix computed by both `from_file` and `from_arrays`) in `RustBackend.versions()` and `f404 verify` output.
 
 | Gas table option | Extra repo bytes | Wheel size (with ADR-0018 `.npz`) | Read-only / container safe | Implementation cost |
 |---|---:|---:|---|---|
@@ -69,7 +86,7 @@ Rust needs three data inputs from an installed wheel without `om-pycycle` or `F4
 
 ### 4. Making `om-pycycle` optional
 
-Move `openmdao>=3.17.0` and `om-pycycle>=4.4.1` from `[project].dependencies` to `[project.optional-dependencies]`:
+In PR 3 (when the default solver flips to Rust), move `openmdao>=3.17.0` and `om-pycycle>=4.4.1` from `[project].dependencies` to `[project.optional-dependencies]`:
 
 ```toml
 pycycle = [
@@ -81,31 +98,51 @@ all = ["f404[test,pandas,plot,pycycle]"]
 
 Keep `scipy` in required `[project].dependencies` because `f404.studio.calibration.calibrate()` imports `scipy.optimize` and `scipy.linalg` on both backends.
 
-An AST audit of `src/f404/` found direct `openmdao` or `pycycle` imports in 12 files. Today, `import f404` fails without OpenMDAO because `f404/__init__.py` imports `config.py`, which imports `STATIC_MN` from `sweep_utils.py`, which imports `openmdao.api` at line 14.
+An AST audit of `src/f404/` (including `src/f404/gas_table.py` from ADR-0018) found direct `openmdao` or `pycycle` imports in 12 files. Today, `import f404` fails without OpenMDAO because `f404/__init__.py` imports `config.py`, which imports `STATIC_MN` from `sweep_utils.py`, which imports `openmdao.api` at line 14.
 
 #### Pure-Python constants and helpers extracted from pyCycle modules
 
-Move these OpenMDAO-free definitions into a small module `src/f404/_constants.py` (re-exported by `engine_model.py` and `mp_cycle.py` for existing callers):
+Move these OpenMDAO-free definitions into `src/f404/_constants.py` (re-exported by `engine_model.py` and `mp_cycle.py` for existing callers):
 
-- From `engine_model.py`: `BOUND_TOL_FRAC`, `DESIGN_BALANCE_BOUNDS`, `OD_BALANCE_BOUNDS`, `OD_UNCHECKED_LOWER`, `_scalar`, `saturated_balances`.
+- From `engine_model.py`: `BOUND_TOL_FRAC`, `DESIGN_BALANCE_BOUNDS`, `OD_BALANCE_BOUNDS`, `OD_UNCHECKED_LOWER`, `_scalar`. Leave `saturated_balances()` in `engine_model.py`: it takes an OpenMDAO `Problem` and is pyCycle-only (`backend.py` already has `_check_saturated()` for Rust).
 - From `mp_cycle.py`: `AB_CD`, `AB_ETA`, `AB_K_M`, `DUCT_MN`, `HPC_MN`.
 
 #### File-by-file import boundary
 
 | Module | Current OpenMDAO/pyCycle coupling | Action | What `backend.py` still imports from it |
 |---|---|---|---|
-| `engine_model.py` | OpenMDAO + pyCycle top-level imports | Loaded only inside `PyCycleBackend` / `_build_problem` | Nothing (reads `BOUND_TOL_FRAC` from `_constants.py`) |
+| `engine_model.py` | OpenMDAO + pyCycle top-level imports | Loaded only inside `PyCycleBackend` / `_build_problem`; keeps `saturated_balances()` | Nothing (reads `BOUND_TOL_FRAC` from `_constants.py`) |
 | `mp_cycle.py` | `import pycycle.api as pyc` | Loaded only inside `PyCycleBackend` / `_build_problem` | Nothing (reads `AB_*`, `DUCT_MN`, `HPC_MN` from `_constants.py`) |
 | `printer.py` | `import pycycle.api as pyc` | Loaded only inside `_solve_pycycle` | Nothing |
+| `gas_table.py` (ADR-0018) | None (stdlib + `numpy` only; `uses_f404_gas_table()` and `out_of_table_pt()` duck-type `prob` for `PyCycleBackend`) | No import change needed | `load_f404_gas_table` (used by `RustBackend` default loader) |
 | `cycle_spec.py` | `import openmdao.api as om` for type annotations and `ColumnSpec` | Guard import under `TYPE_CHECKING` with `from __future__ import annotations`, and quote `"om.Problem"` in `ColumnSpec` | Nothing directly (used via `problems.py`) |
-| `problems.py` | `import openmdao.api as om`; `DesignConvergenceError(om.AnalysisError)`; imports `MPMixedFlowTurbofan` and `page_viewer` | Flip `DesignConvergenceError` base to `RuntimeError` ([ADR-0016](0016-solver-backend-contract.md) section 4); lazy-import `openmdao`, `mp_cycle`, and `printer` inside pyCycle-only functions | `Engine`, `F404CycleSpec`, `F404_CYCLE`, exceptions, `MAX_AB_FN`, `MAX_Tt7`, `_DESIGN_CLIP_TOL` |
-| `sweep_utils.py` | `import openmdao.api as om` (used only in `SweepRunner`) | Move `openmdao` import inside `SweepRunner`; import bounds/`_scalar` from `_constants.py` | `DECK_COLUMNS`, `DIAGNOSTIC_COLUMNS`, `F404_STUDIO_COLUMNS`, `FAILURE_COLUMN`, `STATIC_MN`, `_TARGET_TOL_DEGR`, `build_snake_sweep` |
+| `problems.py` | `import openmdao.api as om`; `DesignConvergenceError(om.AnalysisError)`; imports `MPMixedFlowTurbofan`, `page_viewer`, and `saturated_balances` | Flip `DesignConvergenceError` base to `RuntimeError` ([ADR-0016](0016-solver-backend-contract.md) section 4); lazy-import `openmdao`, `mp_cycle`, `printer`, and `saturated_balances` inside pyCycle-only functions | `Engine`, `F404CycleSpec`, `F404_CYCLE`, exceptions, `MAX_AB_FN`, `MAX_Tt7`, `_DESIGN_CLIP_TOL` |
+| `sweep_utils.py` | `import openmdao.api as om` (used only in `SweepRunner`) | Move `openmdao` and `saturated_balances` imports inside `SweepRunner`; import bounds/`_scalar` from `_constants.py` | `DECK_COLUMNS`, `DIAGNOSTIC_COLUMNS`, `F404_STUDIO_COLUMNS`, `FAILURE_COLUMN`, `STATIC_MN`, `_TARGET_TOL_DEGR`, `build_snake_sweep` |
 | `sweep_full_envelope.py` | `from openmdao.utils.om_warnings import SolverWarning` | Guard `SolverWarning` import inside `configure_runtime()` and `_sweep_pycycle()` | `DEFAULT_ALTS`, `DEFAULT_DTS`, `DEFAULT_MACHS`, `write_deck_csv` |
 | `cli.py` | `import openmdao.api as om` (used only in two `except` clauses) | Catch `DesignConvergenceError` plus a lazy `_pycycle_analysis_errors()` helper | Nothing |
 | `verify.py` | `import openmdao` inside `versions()` | Report `openmdao` in `versions()` only when installed, alongside `backend.versions()` | Nothing |
 | `studio/session.py` | `import openmdao.api as om` (line 209 `except`) | Catch `_pycycle_analysis_errors()` lazily when `openmdao` is loaded | Nothing |
 | `studio/calibration.py` | `import openmdao.api as om` (line 626 `except`) | Catch `_pycycle_analysis_errors()` lazily when `openmdao` is loaded | Nothing |
 | `studio/sensitivities.py` | `from openmdao.utils.units import convert_units, valid_units` | Replace with shared local unit-conversion table consolidated from `backend.py` ([ADR-0016](0016-solver-backend-contract.md) section 6) | `_evaluate_pycycle_point` (lazy inside `PyCycleBackend`) |
+
+#### Breaking change: `DesignConvergenceError` base class and `except` clause audit
+
+Flipping `DesignConvergenceError` from `openmdao.api.AnalysisError` to `RuntimeError` ([ADR-0016](0016-solver-backend-contract.md) section 4) is a **breaking change** for downstream callers that catch `om.AnalysisError` instead of `f404.DesignConvergenceError`. Document this in the `v0.12.0` release notes.
+
+Audit of every `except RuntimeError` and `except om.AnalysisError` in `src/f404/`:
+
+| Location | Current `except` clause | Effect of `DesignConvergenceError(RuntimeError)` |
+|---|---|---|
+| `problems.py:418` (`prepare_anchor`) | `except om.AnalysisError:` | PyCycle-only; catches OpenMDAO's own error, unaffected |
+| `problems.py:578, 598, 608` (`_solve_configured_problem`) | `except om.AnalysisError` (578) before `except RuntimeError` (608); `(om.AnalysisError, RuntimeError)` in Armijo retry (598) | Safe: `_check_design_feasibility()` raises `DesignConvergenceError` inside the handler body, so the sibling `except RuntimeError` at line 608 cannot intercept it |
+| `sweep_utils.py:462, 492` (`SweepRunner`) | `except (om.AnalysisError, RuntimeError)` | PyCycle-only; both handled identically |
+| `cli.py:250` (`_load_backend`) | `except (ImportError, OSError, RuntimeError, ValueError)` | Runs before any solve; never sees `DesignConvergenceError` |
+| `cli.py:355` (`_solve_or_exit`) | `except ValueError` (exit 2), then `except om.AnalysisError` (exit 1) | Must change to `except (DesignConvergenceError, *_pycycle_analysis_errors())` so `DesignConvergenceError` and `AnchorConvergenceError` keep exit code 1 |
+| `cli.py:381` (`_run_verify_command`) | `except (om.AnalysisError, InfeasibleDesignError)` (exit 1) | Must change to `except (DesignConvergenceError, InfeasibleDesignError, *_pycycle_analysis_errors())` so exit code stays 1 |
+| `studio/session.py:175, 209` | Line 175: `(InfeasibleDesignError, DesignConvergenceError)`; line 209: `(InfeasibleDesignError, DesignConvergenceError, om.AnalysisError, RuntimeError)` | Already lists `DesignConvergenceError` explicitly; replace `om.AnalysisError` with `*_pycycle_analysis_errors()` |
+| `studio/calibration.py:626` | `except (om.AnalysisError, RuntimeError, ValueError)` | Already catches `RuntimeError`; replace `om.AnalysisError` with `*_pycycle_analysis_errors()` |
+
+PR 1 adds CLI tests verifying that exit codes stay unchanged on both backends (exit 2 for `InfeasibleDesignError`, `MaxTt7TooLowError`, `OffTableError`, and `ValueError`; exit 1 for `DesignConvergenceError` and `AnchorConvergenceError`).
 
 #### Missing-pyCycle error
 
@@ -126,26 +163,33 @@ Build five `cp39-abi3` wheels per release (one wheel per OS/arch covers Python 3
 |---|---|---|---|
 | Linux `x86_64` (`manylinux`) | `ubuntu-latest` | `cibuildwheel` (native) | Clean venv (py3.9 + py3.12, no Rust, no `om-pycycle`) |
 | Linux `aarch64` (`manylinux`) | `ubuntu-24.04-arm` | `cibuildwheel` (native) | Clean venv (py3.12, no Rust, no `om-pycycle`) |
-| macOS `arm64` | `macos-14` | `cibuildwheel` (native) | Clean venv (py3.12, no Rust, no `om-pycycle`) |
-| macOS `x86_64` | `macos-14` | Cross-compile (`x86_64-apple-darwin` target via `rustup`) | Smoke-test under Rosetta if available; build-checked on every release |
+| macOS `arm64` | `macos-15` (`macos-latest`) | `cibuildwheel` (native) | Clean venv (py3.12, no Rust, no `om-pycycle`) |
+| macOS `x86_64` | `macos-15` (`macos-latest`) | Cross-compile (`x86_64-apple-darwin` target via `rustup`) | Smoke-test under Rosetta if available; build-checked on every release |
 | Windows `x86_64` | `windows-latest` | `cibuildwheel` (native) | Clean venv (py3.12, no Rust, no `om-pycycle`) |
 
-**Handling macOS runner shortages:** GitHub's macOS runner pool often queues and cancels jobs after 15 minutes. Do not put macOS or Windows runners in the required PR fast gate:
+GitHub retired `macos-14` on November 2, 2026; use `macos-15` (or `macos-latest`).
 
-- **PR fast gate (`ubuntu-latest` only):** Build the Linux `x86_64` `cp39-abi3` wheel with cached `~/.cargo` and `solver/target/`, install it in a clean venv without Rust or `om-pycycle`, and run `f404 verify` plus the fast test suite. Run a companion step with `f404[pycycle]` for pyCycle and parity checks.
-- **Full 5-platform wheel matrix (`wheels.yml`):** Run on push to `main`, on `v*` release tags, on `workflow_dispatch`, and on PRs carrying the `full-ci` label. Set `timeout-minutes: 30` on macOS jobs so queue delays do not cancel builds at 15 minutes, and cross-compile `x86_64` macOS on `macos-14` rather than waiting for scarce Intel macOS runners.
-- Keep standalone `cargo test --manifest-path solver/Cargo.toml --workspace` running in CI whenever `solver/` changes.
+**Handling macOS runner shortages:** GitHub's macOS runner pool often cancels queued jobs after 15 minutes with `"The job was not acquired by Runner"`. Increasing `timeout-minutes` does not fix this because `timeout-minutes` starts only after a runner acquires the job.
+
+- **PR fast gate (`ubuntu-latest` only):** Do not block ordinary PRs on macOS or Windows runners. Build the Linux `x86_64` `cp39-abi3` wheel with cached `~/.cargo` and `solver/target/`, install it in a clean venv without Rust or `om-pycycle` (in PR 2 via `--no-deps` plus the non-pyCycle dependencies; in PR 3 via plain `pip install`), and run `f404 verify` plus the fast test suite. Run a companion step with `f404[pycycle]` for pyCycle and parity checks.
+- **Full 5-platform wheel matrix (`wheels.yml`):** Run on push to `main`, on `v*` release tags, on `workflow_dispatch`, and on PRs carrying the `full-ci` label. Cross-compile `x86_64` macOS on `macos-15` rather than waiting for Intel macOS runners.
+- **Release policy and fallback:** A release is not published until all five wheels exist. If a macOS job is cancelled during runner acquisition, rerun the failed job by hand. If GitHub's macOS runner pool stays unavailable, build both macOS wheels on a maintainer's Mac (`python -m build --wheel` for `arm64`, and `CARGO_BUILD_TARGET=x86_64-apple-darwin` with `ARCHFLAGS="-arch x86_64"` for `x86_64`), verify the arm64 wheel in a clean venv, and upload both wheels alongside the CI-built Linux and Windows wheels to the draft GitHub Release with `SHA256SUMS.txt`.
+- **Update the `packaging-check` job in `solver_ci.yml`:** Rename and update `"Root sdist/wheel excludes solver, benchmarks and proofs"` in PR 2 so it verifies:
+  - **sdist:** *contains* `solver/Cargo.toml`, `solver/Cargo.lock`, `solver/crates/`, and `solver/python/cycle_solver/`, and *excludes* `benchmarks/`, `proofs/`, `solver/target/`, `solver/tests/`, `deck/`, `docs/`, and `tests/`.
+  - **wheel:** *contains* `f404/_solver/_cycle_core.*`, `f404/_solver/*.py`, and the license notice files, and *excludes* `benchmarks/`, `proofs/`, top-level `solver/`, and top-level `cycle_solver/`.
+- Keep standalone `cargo test --manifest-path solver/Cargo.toml --workspace` and standalone `maturin` `cycle_solver` tests running in `solver_ci.yml` whenever `solver/` changes.
 
 ### 6. Contributor workflow
 
-Once `f404` compiles `_cycle_core` as part of package installation, `uv sync` invokes `setuptools-rust` and requires Rust `1.100.1`.
+Once PR 2 adds `setuptools-rust` to root `pyproject.toml`, `uv sync` compiles `_cycle_core` as part of editable installation and requires Rust `1.100.1`.
 
 - **`uv.lock`:** Continues to lock only Python dependencies (`numpy`, `scipy`, `rich`, `pydantic`, `PyYAML`, and extras `pycycle`, `test`, `pandas`, `plot`). Rust crate versions stay locked in `solver/Cargo.lock`.
 - **Fast CI job:** Adds `dtolnay/rust-toolchain` pinned to `1.100.1` and caches `~/.cargo` and `solver/target/` keyed on `solver/Cargo.lock`.
-- **Contributors editing Rust or building from source:** Install Rust `1.100.1` globally or locally inside `.toolchains/` (`RUSTUP_HOME`, `CARGO_HOME`, `--no-modify-path`) as already documented in `.gitignore` and [ADR-0015](0015-rust-cycle-solver.md).
-- **Escape hatch for Python-only contributors (no Rust toolchain):**
-  1. **Rust backend without a compiler:** Download the matching `cp39-abi3` wheel from the latest GitHub Release or `main` CI artifact and install it into the venv (`uv pip install f404-*.whl`). Because `pyproject.toml` sets `pythonpath = ["src"]`, `pytest` loads edited Python files from `src/f404/` while using the compiled `_cycle_core` extension from the installed wheel (or copied into `src/f404/_solver/`).
-  2. **pyCycle-only edits:** Run `uv sync --no-install-project --extra all` to install all Python dependencies without invoking `cargo`, then run `pytest` against `src/` via `pythonpath = ["src"]`.
+- **Contributors editing Rust or running the Rust backend from a checkout:** Install Rust `1.100.1` globally or locally inside `.toolchains/` (`RUSTUP_HOME`, `CARGO_HOME`, `--no-modify-path`) and run `uv sync --extra all`. An editable install exposes `f404._solver` alongside `src/f404/`. (A non-editable wheel install does not work as an escape hatch when editing `src/f404/`, because `pythonpath = ["src"]` loads `src/f404/` first, where `f404._solver` does not exist.)
+- **Escape hatch for Python-only contributors (pyCycle / non-solver edits without Rust):** Run `uv sync --no-install-project --extra all` to install all Python dependencies without invoking `cargo`, then run `pytest` against `src/` via `pythonpath = ["src"]`. Under `--no-install-project`:
+  - `tests/cli_test.py::test_package_metadata_declares_f404_identity_and_version` skips its `importlib.metadata` assertions because `f404` is not installed (`f404.__version__` falls back to `'0.0.0.dev0'`).
+  - Tests marked `needs_rust` skip because `f404._solver` is not built.
+  - The `f404` console script is not installed on `PATH`; tests invoke `f404.cli.main()` directly.
 
 ### 7. Distribution: GitHub Releases for `v0.12.0`, PyPI later
 
@@ -164,15 +208,15 @@ GitHub Releases lets `v0.12.0` ship prebuilt wheels with no external account set
 
 [ADR-0015](0015-rust-cycle-solver.md) section 5 defines the gate required before flipping the default solver from `pycycle` to `rust`. Issues `#8` and `#25` do not block the switch: the gate applies to the model and gas table on `main` at switch time (including [ADR-0018](0018-finer-gas-table.md) once merged). A second first-party engine topology belongs to Wave 5.
 
-| Gate item | Exact verification command / test | Current status |
+| Gate item | Exact verification command / test | Current status and source |
 |---|---|---|
-| N+3 matches pyCycle (`< 1e-6` values and totals, same table) | `python benchmarks/n3_turbofan/benchmark.py` | **Pass** (`2.10e-08` values, `1.95e-07` totals on `air_jeta_full.gtgas`) |
-| F404 `v0.11.0` deck parity (`< 3e-5` non-exempt, `< 1e-4` stall/R-line, `Ps9` exempt) | `python benchmarks/f404/benchmark.py` | **Pass** (`1.51e-05` dry / `2.08e-05` wet non-exempt; `4.13e-05` / `5.45e-05` stall margins; `only_pyc=0`) |
-| F404 current-`main` model & ADR-0018 table parity (decks + tight `atol=1e-7` `< 1e-6`) | `python benchmarks/f404/benchmark.py` after ADR-0018 merges | **Pending ADR-0018 merge** (passes on 4.4.1 table: `1.04e-07` `DesignInputs` grid, `6.31e-08` OD grid) |
-| Design-point retry converges wherever pyCycle converges on sampled `DesignInputs` | `python benchmarks/f404/benchmark.py` (100-case grid, seed `20261225`) | **Pass on 4.4.1 table** (`only_pyc=0`, `only_rust=1`); re-run after ADR-0018 merges |
-| `f404.studio`, calibration, CLI, and deck tests pass on Rust | `pytest tests/studio_test.py tests/calibration_test.py tests/cli_test.py tests/verify_test.py tests/backend_test.py -k rust` and `python benchmarks/f404/studio_benchmark.py` | **Pass** with `om-pycycle` present; full suite without `om-pycycle` **pending PR 1 and PR 2** |
-| Clean `cp39-abi3` wheels build, install without Rust or `om-pycycle`, and pass `f404 verify` on Linux, macOS, and Windows | Release wheel workflow + clean-venv `f404 verify` | **Partial** (macOS arm64 verified in spike; Linux, macOS x86_64, Windows **pending PR 2**) |
-| `om-pycycle` remains installable as `f404[pycycle]` and passes pyCycle tests | `uv sync --extra pycycle --extra test && pytest tests -m "not slow"` | **Pending PR 1 and PR 2** |
+| N+3 matches pyCycle (`< 1e-6` values and totals, same table) | `python benchmarks/n3_turbofan/benchmark.py` | **Pass** on 4.4.1 table (`2.10e-08` values, `1.95e-07` totals; reported in `HANDOFF.md` Wave 2 summary, not re-run in this spike) |
+| F404 `v0.11.0` deck parity (`< 3e-5` non-exempt, `< 1e-4` stall/R-line, `Ps9` exempt) | `python benchmarks/f404/benchmark.py` | **Pass** (`1.51e-05` dry / `2.08e-05` wet non-exempt; `4.13e-05` / `5.45e-05` stall margins; `only_pyc=0`; committed `benchmarks/f404/parity_summary.md`, not re-run in this spike) |
+| F404 current-`main` model & ADR-0018 table parity (decks + tight `atol=1e-7` `< 1e-6`) | `python benchmarks/f404/benchmark.py` after ADR-0018 merges | **Pending ADR-0018 merge** (on 4.4.1 table: `1.04e-07` `DesignInputs` grid, `6.31e-08` OD grid in committed `benchmarks/f404/parity_summary.md`) |
+| Design-point retry converges wherever pyCycle converges on sampled `DesignInputs` | `python benchmarks/f404/benchmark.py` (100-case grid, seed `20261225`) | **Pass on 4.4.1 table** (`only_pyc=0`, `only_rust=1` in committed `benchmarks/f404/parity_summary.md`); re-run after ADR-0018 merges |
+| `f404.studio`, calibration, CLI, and deck tests pass on Rust | `pytest tests/studio_test.py tests/calibration_test.py tests/cli_test.py tests/verify_test.py tests/backend_test.py -k rust` and `python benchmarks/f404/studio_benchmark.py` | **Pass** with `om-pycycle` present (committed `benchmarks/f404/studio_summary.md` and `solver_ci.yml`); full suite without `om-pycycle` **pending PR 1 and PR 2** |
+| Clean `cp39-abi3` wheels build, install without Rust or `om-pycycle`, and pass `f404 verify` on Linux, macOS, and Windows | Release wheel workflow + clean-venv `f404 verify` | **Partial** (macOS arm64 verified directly in this spike, 21/21 checks within `1.44e-08`; Linux, macOS x86_64, Windows **pending PR 2**) |
+| `om-pycycle` remains installable as `f404[pycycle]` and passes pyCycle tests | `uv sync --extra pycycle --extra test && pytest tests -m "not slow"` | **Pending PR 1 and PR 3** |
 
 Matching pyCycle on the same gas table is verification, not validation.
 
@@ -180,9 +224,9 @@ Matching pyCycle on the same gas table is verification, not validation.
 
 Implement Phase 2 only after this ADR is accepted and [ADR-0018](0018-finer-gas-table.md) merges to `main`, split into three targeted PRs:
 
-1. **PR 1 (`refactor/optional-pycycle-boundary`):** Extract `src/f404/_constants.py`, consolidate local unit conversion, flip `DesignConvergenceError` base to `RuntimeError`, lazy-import OpenMDAO/pyCycle across the 12 modules, add the missing-`pycycle` `ImportError`, and add a blocked-import test proving `import f404` and the Rust path load zero OpenMDAO/pyCycle modules. Keep `pycycle` as default and leave `pyproject.toml` dependencies unchanged.
-2. **PR 2 (`feat/rust-wheel-and-tables`):** Add `GasTable.from_arrays` to `cycle-core`/`cycle-py`, switch `solver/python/cycle_solver/` to relative imports, commit `src/f404/data/atm_us1976.json` and `src/f404/data/f404_maps.json` with `NOTICE.txt` attribution, switch root packaging to `setuptools-rust` + `setup.cfg` (`cp39-abi3`), move `openmdao`/`om-pycycle` to `f404[pycycle]`, load packaged tables by default in `RustBackend`, and update CI workflows for the fast Linux PR gate and 5-platform wheel matrix. Keep `pycycle` as default until all gate items pass on `main`.
-3. **PR 3 (`feat/rust-default-solver`):** Flip default `solver` from `"pycycle"` to `"rust"` across the Python API, CLI, YAML config, and `f404.studio`; verify every checklist item in section 8 against the merged ADR-0018 table; update `README.md`, `docs/architecture.md`, `docs/guide/`, and `HANDOFF.md`.
+1. **PR 1 (`refactor/optional-pycycle-boundary`):** Extract `src/f404/_constants.py` (leaving `saturated_balances()` in `engine_model.py`), consolidate local unit conversion, flip `DesignConvergenceError` base to `RuntimeError`, update `cli.py` exit-code handling and resolved-snapshot table paths, lazy-import OpenMDAO/pyCycle across the 12 modules, add the missing-`pycycle` `ImportError`, and add blocked-import and CLI exit-code tests. Keep `pycycle` as default and keep `openmdao`/`om-pycycle` in required `[project].dependencies`.
+2. **PR 2 (`feat/rust-wheel-and-tables`):** Add `GasTable.from_arrays` to `cycle-core`/`cycle-py`, switch `solver/python/cycle_solver/` to relative imports, commit `src/f404/atm_us1976.json` and `src/f404/f404_maps.json` alongside `src/f404/air_jeta_f404.npz` with `NOTICE.txt` and `THIRD_PARTY_LICENSES.txt` attribution, switch root packaging to `setuptools-rust` + `setup.cfg` (`cp39-abi3`), load packaged tables by default in `RustBackend`, update `tests/conftest.py` to check `f404._solver`, update the `packaging-check` job in `solver_ci.yml`, and add the 5-platform wheel workflow. **Keep `pycycle` as default and keep `openmdao`/`om-pycycle` as required dependencies** so a plain install still works on `f404 design`; test Rust without `openmdao`/`om-pycycle` in CI by installing the wheel with `--no-deps` plus the non-pyCycle dependencies.
+3. **PR 3 (`feat/rust-default-solver`):** Flip default `solver` from `"pycycle"` to `"rust"` across the Python API, CLI, YAML config, and `f404.studio`; move `openmdao` and `om-pycycle` from required dependencies to `f404[pycycle]`; verify every checklist item in section 8 against the merged ADR-0018 table; update `README.md`, `docs/architecture.md`, `docs/guide/`, and `HANDOFF.md`.
 
 ## Spike Evidence
 
@@ -221,6 +265,7 @@ All measurements below were collected on macOS arm64 (Apple Silicon), Python 3.1
 - PRs no longer block on macOS runner queues; full 5-platform wheels build on `main`, `full-ci`, and release tags.
 
 **Harder:**
-- `uv sync` on `main` requires Rust `1.100.1` once PR 2 merges; Python-only contributors use a prebuilt wheel or `uv sync --no-install-project --extra all`.
+- `uv sync` on `main` requires Rust `1.100.1` once PR 2 merges; Python-only contributors working on pyCycle or non-solver code use `uv sync --no-install-project --extra all`.
+- Changing `DesignConvergenceError`'s base from `om.AnalysisError` to `RuntimeError` breaks downstream callers that catch `om.AnalysisError` instead of `DesignConvergenceError`.
 - Maintaining `setup.cfg` (2 lines for `py_limited_api = cp39`) alongside `pyproject.toml` is required until `setuptools` stabilizes `[tool.distutils]` or adds a non-experimental `bdist_wheel` table.
 - Committing `atm_us1976.json` and `f404_maps.json` adds 28.6 KB to the repository and requires updating them if upstream maps ever change.
