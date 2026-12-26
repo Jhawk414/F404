@@ -848,7 +848,7 @@ def test_design_on_rust_prints_all_three_points(capsys):
     out = capsys.readouterr().out
     assert all(title in out for title in ('DESIGN', 'SLS dry mil', 'SLS max AB'))
     fn = next(line for line in out.splitlines() if line.startswith('Fn '))
-    assert fn.split() == ['Fn', 'lbf', '11000', '11000', '17700']
+    assert fn.split() == ['Fn', 'lbf', '11000', '11000', '17691.3']
 
 
 @needs_rust

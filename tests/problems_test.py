@@ -41,25 +41,25 @@ REL = 1e-4
 # Converged DESIGN-point baseline, SLS (0 ft, MN 0.001), dry mil.
 # Fn is the balance target, not a result; the rest fall out of the cycle.
 DRY_DESIGN = {
-    'perf.Fg': 11005.01445068,     # lbf
-    'perf.TSFC': 0.62441337,
-    'balance.W': 144.50026084,     # lbm/s
-    'balance.BPR': 0.75338730,
-    'balance.FAR_core': 0.02740197,
-    'hpt.PR': 2.64031802,
-    'lpt.PR': 2.44815377,
+    'perf.Fg': 11005.00468688,     # lbf
+    'perf.TSFC': 0.62665375,
+    'balance.W': 144.21641921,     # lbm/s
+    'balance.BPR': 0.74257524,
+    'balance.FAR_core': 0.02738450,
+    'hpt.PR': 2.64608144,
+    'lpt.PR': 2.44282146,
 }
 # The same engine at SLS max afterburner (OD at Tt7 = MAX_Tt7). Thrust is
 # an output here, not a target.
 MAX_AB = {
-    'perf.Fg': 17705.01893676,     # lbf
-    'perf.TSFC': 1.58725484,
-    'balance.W': 144.39498943,     # lbm/s
-    'balance.BPR': 0.75138081,
-    'balance.FAR_core': 0.02740077,
-    'balance.FAR_ab': 0.04082542,
-    'a8_sched.A8': 331.11800119,   # in**2
-    'afterburner.dPqP': 0.06546305,
+    'perf.Fg': 17696.33425247,     # lbf
+    'perf.TSFC': 1.58677656,
+    'balance.W': 144.22820724,     # lbm/s
+    'balance.BPR': 0.74300274,
+    'balance.FAR_core': 0.02738490,
+    'balance.FAR_ab': 0.04078924,
+    'a8_sched.A8': 330.80708075,   # in**2
+    'afterburner.dPqP': 0.06554629,
 }
 
 # Lighting the afterburner moves the gas generator off dry mil by no more

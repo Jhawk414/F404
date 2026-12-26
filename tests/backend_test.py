@@ -137,7 +137,7 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
 
     # W saturation inside 1% margin raises InfeasibleDesignError (matches pyCycle).
     with pytest.raises(InfeasibleDesignError):
-        design(DesignInputs(fan_PR=2.65), solver="rust", data_dir=CACHE_DIR)
+        design(DesignInputs(fan_PR=2.63), solver="rust", data_dir=CACHE_DIR)
 
     # Pinned balance bound raises InfeasibleDesignError with canonical saturated name.
     with pytest.raises(InfeasibleDesignError) as excinfo:

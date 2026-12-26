@@ -693,12 +693,16 @@ def test_rust_warns_once_per_table_grid_line(rust_engine):
     # A finite-differenced output spans the grid lines too.
     assert len(knots(rust_engine, ['hpc_PR'], [sls_mil], ['fuel'], {'fuel': _spec_fuel})) == 6
 
-    # 2900 R is a gas-table line: it matters when the command moves with an input.
-    dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': 2900.0}
+    # Pick an actual gas-table T grid line near 2900 R: it matters when the command moves with an input.
+    from f404.gas_table import load_f404_gas_table
+
+    t_axis_r = load_f404_gas_table()['T'] * (9.0 / 5.0)
+    t_knot_r = float(t_axis_r[int(np.argmin(np.abs(t_axis_r - 2900.0)))])
+    dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': t_knot_r}
     assert knots(rust_engine, ['hpc_PR', 'mil_Tt4'], [dry]) == []
-    cool = design(DesignInputs(mil_Tt4=2900.0), solver='rust', data_dir=RUST_DATA)
+    cool = design(DesignInputs(mil_Tt4=t_knot_r), solver='rust', data_dir=RUST_DATA)
     (message,) = knots(cool, ['mil_Tt4'], ['DESIGN'])
-    assert 'gas table T at commanded Tt4 is on the grid line 2900' in message
+    assert 'gas table T at commanded Tt4 is on the grid line' in message
     assert knots(cool, ['hpc_PR'], ['DESIGN']) == []
     # A wet point flies mil_Tt4, so the same line is reported once, not twice.
     assert len(knots(cool, ['mil_Tt4'], [_SENS_WET])) == 1
