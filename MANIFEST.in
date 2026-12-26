@@ -6,6 +6,7 @@ prune tests
 prune .github
 prune solver
 prune benchmarks
+prune proofs
 exclude .gitignore
 exclude .gitattributes
 exclude .git_archival.txt
