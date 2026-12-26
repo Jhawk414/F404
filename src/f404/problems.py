@@ -42,7 +42,7 @@ from f404.sweep_utils import (
     _f404_command,
 )
 
-MAX_AB_FN = 17700.  # lbf — SLS max AB of the default engine; MAX_Tt7 is calibrated to it
+MAX_AB_FN = 17691.33  # lbf; SLS max AB at MAX_Tt7 (calibrated to 17,700 lbf on 4.4.1, ADR-0018)
 
 # ── Design-point conditions and component performance ─────────────────────────
 DSN_ALT = 0.0   # ft  — sea level static
@@ -651,7 +651,7 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
     solver : {'pycycle', 'rust'}, optional
         Solver backend (default ``'pycycle'``; ADR-0016).
     data_dir : path-like, optional
-        Directory holding ``air_jeta_full.gtgas``, ``atm_us1976.json``, and
+        Directory holding ``air_jeta_f404.gtgas``, ``atm_us1976.json``, and
         ``f404_maps.json`` when ``solver='rust'`` (defaults to ``F404_DATA_DIR``).
     gas_table : path-like, optional
         Optional ``.gtgas`` override when ``solver='rust'`` (defaults to

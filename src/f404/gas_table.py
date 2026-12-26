@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 import hashlib
 from importlib import resources
+from pathlib import Path
 
 import numpy as np
 
@@ -55,13 +56,21 @@ def gas_table_sha256(spec: Mapping[str, np.ndarray]) -> str:
 @lru_cache(maxsize=1)
 def load_f404_gas_table() -> dict[str, np.ndarray]:
     """Load the bundled F404 Jet-A/air gas table as a dict of read-only float64 arrays."""
-    resource = resources.files("f404").joinpath(F404_GAS_TABLE_FILENAME)
+    local_path = Path(__file__).resolve().with_name(F404_GAS_TABLE_FILENAME)
+    if local_path.is_file():
+        with np.load(local_path, allow_pickle=False) as data:
+            return _extract_readonly_arrays(data)
+    resource = resources.files(__package__).joinpath(F404_GAS_TABLE_FILENAME)
     with resources.as_file(resource) as path, np.load(path, allow_pickle=False) as data:
-        table: dict[str, np.ndarray] = {}
-        for key in F404_GAS_TABLE_KEYS:
-            arr = np.ascontiguousarray(data[key], dtype=np.float64)
-            arr.setflags(write=False)
-            table[key] = arr
+        return _extract_readonly_arrays(data)
+
+
+def _extract_readonly_arrays(data) -> dict[str, np.ndarray]:
+    table: dict[str, np.ndarray] = {}
+    for key in F404_GAS_TABLE_KEYS:
+        arr = np.ascontiguousarray(data[key], dtype=np.float64)
+        arr.setflags(write=False)
+        table[key] = arr
     return table
 
 

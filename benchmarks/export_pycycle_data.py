@@ -43,7 +43,16 @@ def _spec_sha256(spec) -> str:
     return h.hexdigest()
 
 
-def export_gtgas(spec, out_path: Path, pycycle_version: str, *, label: str, test_only: bool = False) -> None:
+def export_gtgas(
+    spec,
+    out_path: Path,
+    pycycle_version: str,
+    *,
+    label: str,
+    source_library: str | None = None,
+    attribution: str = ATTRIBUTION,
+    test_only: bool = False,
+) -> None:
     from cycle_solver.tables import load_gas_table, write_gtgas
 
     values = np.stack([np.asarray(spec[p], dtype="<f8") for p in PROPS], axis=-1)
@@ -56,11 +65,11 @@ def export_gtgas(spec, out_path: Path, pycycle_version: str, *, label: str, test
         values=values,
         properties=PROPS,
         units=UNITS,
-        source_library=f"om-pycycle ({label})",
+        source_library=source_library or f"om-pycycle ({label})",
         source_version=pycycle_version,
         source_sha256=src_sha,
         far_extrap_limit=0.068,
-        attribution=ATTRIBUTION,
+        attribution=attribution,
         test_only=test_only,
     )
     loaded = load_gas_table(out_path)
@@ -126,6 +135,22 @@ def export_all(
         out_dir / "air_jeta_full.gtgas",
         pycycle.__version__,
         label="AIR_JETA_TAB_SPEC",
+    )
+
+    from f404.gas_table import (
+        F404_GAS_TABLE_ATTRIBUTION,
+        F404_GAS_TABLE_FILENAME,
+        F404_GAS_TABLE_SOURCE_COMMIT,
+        load_f404_gas_table,
+    )
+
+    export_gtgas(
+        load_f404_gas_table(),
+        out_dir / "air_jeta_f404.gtgas",
+        f"pr135-{F404_GAS_TABLE_SOURCE_COMMIT[:12]}",
+        label=F404_GAS_TABLE_FILENAME,
+        source_library=f"f404 ({F404_GAS_TABLE_FILENAME})",
+        attribution=F404_GAS_TABLE_ATTRIBUTION,
     )
 
     coarse_pkl = Path(pycycle.__file__).parent / "thermo" / "tabular" / "air_jetA_coarse.pkl"

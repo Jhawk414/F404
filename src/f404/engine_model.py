@@ -12,6 +12,8 @@ from pycycle.passthrough import PassThrough
 from pycycle.thermo import static_ps_resid
 from pycycle.thermo.thermo import Thermo, ThermoAdd
 
+from f404.gas_table import load_f404_gas_table
+
 # PsResid prints whenever Newton tries a non-physical state (gamma*R*Ts < 0).
 # SweepRunner already detects those, so shadow print() in that module only.
 static_ps_resid.print = lambda *args, **kwargs: None
@@ -448,7 +450,7 @@ class MixedFlowTurbofan(pyc.Cycle):
 
         if USE_TABULAR:
             self.options['thermo_method'] = 'TABULAR'
-            self.options['thermo_data'] = pyc.AIR_JETA_TAB_SPEC
+            self.options['thermo_data'] = load_f404_gas_table()
             FUEL_TYPE = "FAR"
         else:
             self.options['thermo_method'] = 'TABULAR'

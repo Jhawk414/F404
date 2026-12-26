@@ -36,7 +36,7 @@ REQUIRED_SOLVER_MIN = (0, 3, 0)
 REQUIRED_SOLVER_MAX = (0, 4, 0)
 
 # Exact filenames inside data_dir (ADR-0016 §1; never selected by globbing).
-DEFAULT_GAS_TABLE_NAME = "air_jeta_full.gtgas"
+DEFAULT_GAS_TABLE_NAME = "air_jeta_f404.gtgas"
 ATMOSPHERE_FILENAME = "atm_us1976.json"
 F404_MAPS_FILENAME = "f404_maps.json"
 
