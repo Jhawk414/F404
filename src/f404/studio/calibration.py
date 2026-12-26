@@ -1,7 +1,7 @@
 """Gradient-assisted weighted least-squares calibration for ``f404.studio`` (#48).
 
 See ``docs/adr/0012-calibration-fitter.md`` for the mathematical formulation,
-projected active-set Levenberg-Marquardt solver, and provenance schema.
+bounded Levenberg-Marquardt solver, and provenance schema.
 """
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Optional, Union
 import numpy as np
 import openmdao.api as om
 from pydantic import Field, PositiveFloat, StringConstraints, model_validator
+from scipy.optimize import lsq_linear
 import yaml
 
 from f404.backend import _check_field_names
@@ -350,6 +351,21 @@ def _active_bounds_and_grad_norm(grad, z, z_lo, z_hi):
     return active, gnorm
 
 
+def _bounded_step(J_scaled, r_data, z, reg, mu, z_lo, z_hi):
+    """Return the step ``d`` with ``z_lo <= z + d <= z_hi`` that minimizes the damped local model.
+
+    The model is ``|J d + r|^2 + reg |z + d|^2 + mu |d|^2``. Solving it inside the
+    bounds replaces clipping, which can turn a downhill step uphill.
+    """
+    n = z.size
+    eye = np.eye(n)
+    A = np.vstack([J_scaled, math.sqrt(reg) * eye, math.sqrt(mu) * eye])
+    b = -np.concatenate([r_data, math.sqrt(reg) * z, np.zeros(n)])
+    # Rounding can leave z a hair outside a bound; d = 0 must stay allowed.
+    lo, hi = np.minimum(z_lo - z, 0.0), np.maximum(z_hi - z, 0.0)
+    return lsq_linear(A, b, (lo, hi), method='bvls', max_iter=100 * n).x
+
+
 def _check_finite_jacobian(J_curr, conv_curr, target_list, param_names):
     """Raise ``RuntimeError`` naming the target and parameter for any non-finite Jacobian entry."""
     for i in np.flatnonzero(conv_curr):
@@ -430,7 +446,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
               fd_step: float = 1e-4, derived=None,
               svd_rtol: float = 1e-3, solver: str = 'pycycle', data_dir=None,
               gas_table=None) -> CalibrationResult:
-    """Fit cycle parameters to weighted targets via projected Levenberg-Marquardt.
+    """Fit cycle parameters to weighted targets via bounded Levenberg-Marquardt.
 
     Minimizes::
 
@@ -576,8 +592,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
             termination = 'gtol'
             break
 
-        free = ~active
-        if not np.any(free):
+        if np.all(active):
             converged = True
             termination = 'active_bounds'
             break
@@ -588,16 +603,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
         step_norm = 0.0
 
         while mu <= damping_max:
-            # The step before clipping points downhill: `posDef_damped` and `descent` in
-            # proofs/CycleProofs/Calibration.lean. Clipping is not covered.
-            J_f = J_scaled[:, free]
-            g_f = grad[free]
-            A_f = J_f.T @ J_f + (reg + mu) * np.eye(int(np.sum(free)), dtype=np.float64)
-            dz_f, *_ = np.linalg.lstsq(A_f, -g_f, rcond=None)
-            dz = np.zeros(n_params, dtype=np.float64)
-            dz[free] = dz_f
-            z_trial = np.clip(z_curr + dz, z_lo, z_hi)
-            actual_dz = z_trial - z_curr
+            actual_dz = _bounded_step(J_scaled, r_data, z_curr, reg, mu, z_lo, z_hi)
             step_norm = float(np.linalg.norm(actual_dz))
             if step_norm <= xtol * max(1.0, float(np.linalg.norm(z_curr))):
                 if step_rejected:

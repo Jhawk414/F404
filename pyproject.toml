@@ -20,6 +20,8 @@ dependencies = [
     # numpy arrives transitively via openmdao, but f404 imports it
     # directly, so it is declared rather than relied on.
     "numpy",
+    # Same as numpy: openmdao requires it, and calibrate() imports it directly.
+    "scipy",
     # f404 only: the f404 command's --help is rendered as rounded
     # panels. Falls back to plain text when output isn't a terminal.
     "rich",
