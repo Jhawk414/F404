@@ -7,6 +7,7 @@ installs and ``uv sync`` do not require Rust.
 
 from __future__ import annotations
 
+from importlib.metadata import version
 import math
 import os
 from pathlib import Path
@@ -201,7 +202,7 @@ def _resolve_rust_data_paths(
 
     if not raw_dir:
         raise FileNotFoundError(
-            "solver='rust' requires data_dir=... or F404_DATA_DIR pointing to a directory "
+            "solver='rust' requires data_dir=... (--data-dir) or F404_DATA_DIR pointing to a directory "
             f"containing {DEFAULT_GAS_TABLE_NAME}, {ATMOSPHERE_FILENAME}, and {F404_MAPS_FILENAME}. "
             f"{export_hint}"
         )
@@ -545,6 +546,22 @@ def _extract_canonical(sol) -> dict[str, float]:
     }
 
 
+def _format_points(points: Mapping[str, tuple[Mapping[str, float], Any]]) -> str:
+    """Table of every named output, one column per ``{title: (values, solution)}``."""
+    lines = [f"{'output':<11}{'units':<20}" + "".join(f"{title:>14}" for title in points)]
+    for name in _RUST_VAR_MAP:
+        cells = (vals[name] for vals, _ in points.values())
+        lines.append(
+            f"{name:<11}{_COLUMN_UNITS.get(name) or '':<20}"
+            + "".join(f"{'-' if math.isnan(v) else format(v, '.6g'):>14}" for v in cells)
+        )
+    lines += [
+        f"{title}: outside the tables at {', '.join(sol.off_map)}"
+        for title, (_, sol) in points.items() if sol.off_map
+    ]
+    return "\n".join(lines)
+
+
 def _check_field_names(cycle, names: Sequence[str]) -> None:
     """Reject inputs that Rust cannot vary: it has no raw OpenMDAO paths."""
     models = (cycle.inputs_model, cycle.schedules_model)
@@ -693,6 +710,8 @@ class SolverBackend(Protocol):
 
     def restore_anchor(self, engine) -> None: ...
 
+    def versions(self) -> dict[str, str]: ...
+
 
 class PyCycleBackend:
     """Thin wrapper over the existing OpenMDAO/pyCycle solver (zero behavior change)."""
@@ -803,6 +822,9 @@ class PyCycleBackend:
         from f404.problems import _od_outputs
 
         _od_outputs(engine._prob)[:] = engine.anchor
+
+    def versions(self) -> dict[str, str]:
+        return {"om-pycycle": version("om-pycycle")}
 
 
 class RustBackend:
@@ -1013,10 +1035,11 @@ class RustBackend:
 
         ab_vals = _extract_canonical(sol_ab)
         if verbose:
-            print(
-                f"Rust F404 design: Fn_mil={mil_vals['Fn']:.1f} lbf  "
-                f"Fn_maxAB={ab_vals['Fn']:.1f} lbf  W={des_vals['W']:.2f} lbm/s"
-            )
+            print(_format_points({
+                "DESIGN": (des_vals, sol_des),
+                "SLS dry mil": (mil_vals, sol_mil),
+                "SLS max AB": (ab_vals, sol_ab),
+            }))
         anchor_state = {
             "sizes": sizes,
             "design_values": des_vals,
@@ -1399,6 +1422,9 @@ class RustBackend:
     def restore_anchor(self, engine) -> None:
         # RustBackend solves every point from fixed anchor/design guesses.
         return None
+
+    def versions(self) -> dict[str, str]:
+        return {"cycle_solver": self._cs.__version__, "gas_table": self.gas_table_sha256[:12]}
 
 
 def get_backend(

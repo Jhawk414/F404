@@ -207,13 +207,15 @@ def run_point(engine, *, mode=None, alt, mach, dts, throttle=None, pla=None,
 def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
                dry_powers=None, wet_powers=None,
                machs=DEFAULT_MACHS, out_dir='.', inputs=DesignInputs(),
-               pla=None, schedules=PlaSchedule()):
+               pla=None, schedules=PlaSchedule(),
+               solver='pycycle', data_dir=None, gas_table=None):
     """Size the engine from ``inputs``, run dry/wet or PLA sweeps, and write
     the decks: the driver behind ``f404 sweep`` and YAML runs.
 
     With ``pla`` set (mutually exclusive with ``mode``), runs one unified PLA
     sweep and writes ``cycle_deck_pla.csv``. Otherwise ``mode`` is ``'dry'``,
     ``'wet'`` or ``'both'``; ``'both'`` also writes ``cycle_deck_full_envelope.csv``.
+    ``solver``, ``data_dir`` and ``gas_table`` go to ``design()``.
     Returns ``{name: Deck}`` for the sweeps that ran.
     """
     if pla is not None:
@@ -228,7 +230,8 @@ def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
     out_dir.mkdir(parents=True, exist_ok=True)
 
     st_total = time.time()
-    engine = design(inputs, schedules=schedules, verbose=True)
+    engine = design(inputs, schedules=schedules, verbose=True,
+                    solver=solver, data_dir=data_dir, gas_table=gas_table)
     if pla is not None:
         deck = sweep(engine, mach=machs, alt=alts, dts=dTs_vals,
                      pla=pla, out_dir=out_dir, verbose=True)

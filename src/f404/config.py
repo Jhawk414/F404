@@ -398,7 +398,25 @@ class SweepConfig(StrictModel):
         return self
 
 
-class RunConfig(StrictModel):
+class SolverOptions(StrictModel):
+    """Which solver backend runs, and where the Rust one reads its tables (ADR-0016)."""
+    solver: Literal['pycycle', 'rust'] = 'pycycle'
+    data_dir: Optional[Path] = None
+    gas_table: Optional[Path] = None
+
+    @field_validator('data_dir', 'gas_table', mode='before')
+    @classmethod
+    def normalize_path(cls, value):
+        return Path(value).expanduser() if isinstance(value, str) and value else value
+
+    @model_validator(mode='after')
+    def _check_tables(self):
+        if self.solver != 'rust' and (self.data_dir or self.gas_table):
+            raise ValueError("data_dir and gas_table need solver 'rust'")
+        return self
+
+
+class RunConfig(SolverOptions):
     design: DesignInputs = DesignInputs()
     schedules: PlaSchedule = PlaSchedule()
     sweep: SweepConfig
@@ -453,6 +471,9 @@ def load_config(path) -> RunConfig:
 
 EXAMPLE_YAML = '''\
 # f404 sweep run: f404 <file>.yml. Every sweep key is required.
+# solver is optional: pycycle (default) or rust, which reads its tables from
+# F404_DATA_DIR or from a data_dir key.
+solver: pycycle
 # design is optional; any key left out keeps the calibrated default engine.
 design:
   fn_target: 11000          # lbf, SLS dry mil thrust that sizes the engine
