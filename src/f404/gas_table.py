@@ -123,11 +123,17 @@ def out_of_table_pt(prob, pt: str):
     p_lo, p_hi, t_lo, t_hi = f404_gas_table_bounds()
     for station in _F404_STATION_PREFIXES:
         p_path = f"{pt}.{station}:P"
-        p_val = float(np.asarray(prob.get_val(p_path, units="Pa")).item())
+        try:
+            p_val = float(np.asarray(prob.get_val(p_path, units="Pa")).item())
+        except KeyError:
+            continue
         if not (math.isfinite(p_val) and p_lo <= p_val <= p_hi):
             return (f"{station}:P", p_val, p_lo, p_hi, "Pa")
         t_path = f"{pt}.{station}:T"
-        t_val = float(np.asarray(prob.get_val(t_path, units="degK")).item())
+        try:
+            t_val = float(np.asarray(prob.get_val(t_path, units="degK")).item())
+        except KeyError:
+            continue
         if not (math.isfinite(t_val) and t_lo <= t_val <= t_hi):
             return (f"{station}:T", t_val, t_lo, t_hi, "K")
     return None

@@ -140,6 +140,16 @@ def test_out_of_table_pt_guard_and_scope():
     assert out_of_table_pt(prob_custom, "OD") is None
     assert SweepRunner(prob_custom, "OD", command=lambda _pt: None, bounds={})._run_point() is None
 
+    # A custom CycleSpec reusing load_f404_gas_table() without F404 station names
+    # skips absent stations instead of raising KeyError.
+    class _PartialStub(_StubProblem):
+        def get_val(self, path, units=None):
+            if "afterburner" in path or "mixer" in path:
+                raise KeyError(path)
+            return super().get_val(path, units=units)
+
+    assert out_of_table_pt(_PartialStub(f404_table), "OD") is None
+
 
 @pytest.mark.slow
 def test_table_matches_cea_between_points():

@@ -629,6 +629,13 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
         })
 
     cycle.prepare_anchor(prob, od, inputs, verbose=verbose)
+    oob_od = out_of_table_pt(prob, od)
+    if oob_od is not None:
+        var, val, lo, hi, units = oob_od
+        raise OffTableError(
+            f"{od} {var} = {val:.4g} {units} is outside the F404 gas table "
+            f"[{lo:.4g}, {hi:.4g}] {units} (ADR-0018)."
+        )
     if verbose and isinstance(cycle, F404CycleSpec):
         page_viewer(prob, od)
     return Engine(
