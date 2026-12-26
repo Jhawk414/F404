@@ -47,7 +47,8 @@ impl Num for f64 {
     }
 }
 
-/// Forward-mode dual number carrying `N` partial derivatives.
+/// Forward-mode dual number carrying `N` partial derivatives. The rules below are proved in
+/// `proofs/CycleProofs/Dual.lean`: `Expr.hasDerivAt_dual`.
 #[derive(Clone, Copy, Debug)]
 pub struct Dual<const N: usize> {
     pub v: f64,

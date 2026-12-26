@@ -31,6 +31,7 @@ F404/
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
 ├── solver/                     # Wave 1 generic Rust cycle solver crate and PyO3 bindings (ADR-0015)
 ├── benchmarks/                 # pyCycle parity benchmarks on shared gas tables (ADR-0015)
+├── proofs/                     # Optional Lean proofs of the solver formulas; nothing depends on Lean
 ├── HANDOFF.md                  # session handoff notes
 ├── run.yml                     # default sweep configuration
 ├── example_cycles/             # upstream pyCycle examples; tests use two of them

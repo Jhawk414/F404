@@ -140,7 +140,7 @@ jobs:
   packaging-check:
     timeout-minutes: 5
     runs-on: ubuntu-latest
-    name: Root sdist/wheel excludes solver and benchmarks
+    name: Root sdist/wheel excludes solver, benchmarks and proofs
 
     steps:
       - name: Checkout code
@@ -164,12 +164,12 @@ jobs:
         run: |
           set -euo pipefail
           uv build --out-dir dist-check
-          if tar -tzf dist-check/*.tar.gz | grep -E '(^|/)(solver|benchmarks)(/|$)'; then
-            echo "ERROR: solver/ or benchmarks/ leaked into sdist"
+          if tar -tzf dist-check/*.tar.gz | grep -E '(^|/)(solver|benchmarks|proofs)(/|$)'; then
+            echo "ERROR: solver/, benchmarks/ or proofs/ leaked into sdist"
             exit 1
           fi
-          if python -m zipfile -l dist-check/*.whl | grep -E '(solver|benchmarks)'; then
-            echo "ERROR: solver/ or benchmarks/ leaked into wheel"
+          if python -m zipfile -l dist-check/*.whl | grep -E '(solver|benchmarks|proofs)'; then
+            echo "ERROR: solver/, benchmarks/ or proofs/ leaked into wheel"
             exit 1
           fi
-          echo "CLEAN: neither sdist nor wheel contains solver/ or benchmarks/"
+          echo "CLEAN: neither sdist nor wheel contains solver/, benchmarks/ or proofs/"

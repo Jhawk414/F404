@@ -1,0 +1,57 @@
+# Check the Lean proofs of the solver's formulas. Nothing else in the repo needs Lean.
+name: Proofs CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'proofs/**'
+      - '.github/workflows/proofs_ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'proofs/**'
+      - '.github/workflows/proofs_ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proofs:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    name: Lean proofs
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: proofs
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # elan reads proofs/lean-toolchain and installs that Lean version on first use.
+      - name: Install elan 4.5.0
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/elan.tar.gz" \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the prebuilt Mathlib modules
+        run: lake exe cache get CycleProofs | tail -c 300
+
+      - name: Build the proofs
+        run: lake build
+
+      # `lake build` only warns about an unfinished proof. This step fails on one.
+      - name: Check the axioms
+        run: lake env lean Axioms.lean

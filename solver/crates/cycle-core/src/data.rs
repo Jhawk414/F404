@@ -332,6 +332,8 @@ impl GasTable {
         let (nf, np, nt) = (far.len(), p.len(), t.len());
 
         // h(T) and S(T) must be strictly increasing along T so inverse lookups are unique.
+        // With the FAR-limit check below, this is exactly the condition needed; proved in
+        // `proofs/CycleProofs/Inversion.lean`: `loaderCheck_iff`.
         for fi in 0..nf {
             for pi in 0..np {
                 let base = (fi * np + pi) * nt * n_props;
