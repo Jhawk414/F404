@@ -108,7 +108,9 @@ afterburning F404 turbofan.
   throat (A8). Wet opens A8 by choked-throat continuity, just enough to pass the
   hotter flow, which keeps the gas generator close to the dry state
   ([#8](https://github.com/Jhawk414/F404/issues/8), wet half). Max AB is Tt7
-  3584.20 R, calibrated to 17,700 lbf at SLS. See
+  3584.20 R, calibrated to 17,700 lbf at SLS on the `om-pycycle` 4.4.1 table
+  (giving 17,691 lbf on the bundled finer gas table,
+  [ADR-0018](adr/0018-finer-gas-table.md)). See
   [ADR-0001](adr/0001-single-engine-sizing.md) for the sizing and
   [ADR-0002](adr/0002-single-od-topology.md) for the single OD topology, the loss
   and the A8 law.

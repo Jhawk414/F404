@@ -30,8 +30,10 @@ Convergence coverage is in [`docs/status.md`](docs/status.md).
 *Source: [`docs/f404_cycle.typ`](docs/f404_cycle.typ).*
 
 The engine is sized once, at SLS dry mil (11,000 lbf, Tt4 3100 R). Max AB is Tt7
-3584.20 R, calibrated to 17,700 lbf at SLS with combustion efficiency
-([ADR-0014](docs/adr/0014-combustion-efficiency.md)). Component details are in
+3584.20 R, calibrated to 17,700 lbf at SLS on the `om-pycycle` 4.4.1 table with
+combustion efficiency ([ADR-0014](docs/adr/0014-combustion-efficiency.md)); on
+the bundled finer gas table ([ADR-0018](docs/adr/0018-finer-gas-table.md)) it
+gives 17,691 lbf. Component details are in
 [`docs/architecture.md`](docs/architecture.md#cycle-model), with the reasoning in
 [ADR-0001](docs/adr/0001-single-engine-sizing.md) and
 [ADR-0002](docs/adr/0002-single-od-topology.md).
