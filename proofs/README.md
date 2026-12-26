@@ -1,0 +1,143 @@
+# Lean proofs of the solver's formulas
+
+**You do not need Lean or Mathlib to use or develop `f404`.** `uv sync`, the `f404` command and
+`solver/` never touch this folder. It matters only if you want to check or change a proof.
+
+[Lean](https://lean-lang.org/) is a language in which a computer checks each step of a
+mathematical proof. [Mathlib](https://github.com/leanprover-community/mathlib4) is its library of
+existing mathematics. The files here prove that some formulas in the Rust solver and the
+calibration fit are correct for real numbers.
+
+## What the proofs do not cover
+
+- **The code.** The definitions were copied from the Rust and Python by hand. If someone changes a
+  formula in the code, no proof fails until the Lean copy changes too.
+- **Rounding.** Computers use `f64`, not real numbers. The randomized test
+  [`inversion_property.rs`](../solver/crates/cycle-core/tests/inversion_property.rs) samples the
+  rounding error of the table inversion.
+- **Convergence.** Nothing here says that Newton's method or the calibration fit reaches an answer.
+- **Table knots.** Slopes jump at grid lines, so the derivative theorems exclude them. The totals
+  theorems also assume a differentiable residual and a nonsingular $R_x$.
+- **Component maps and full thermodynamic operations.** The 2-D map lookup is not modelled, and
+  neither are operations such as `static_state` as a whole.
+- **The real engine.** Correct formulas do not make the model match F404 test data.
+
+## What is proved
+
+| File | Theorem | Statement | Code |
+| --- | --- | --- | --- |
+| [`Inversion.lean`](CycleProofs/Inversion.lean) | `cell_spec` | The binary search returns a cell that contains the value. | `cell` in `thermo.rs` |
+| | `loaderCheck_iff` | For one FAR and pressure cell, the loader's checks pass if and only if `h` and `S` increase with temperature at each blend up to the FAR limit. | `GasTable::from_bytes` in `data.rs` |
+| | `temperature_inversion` | On such a table, each in-range `h` or `S` has exactly one temperature. | `Gas::inv` in `thermo.rs` |
+| | `lookup_lookup` | `inv` undoes `at`, and `at` undoes `inv`, including at knots. | `Gas::at`, `Gas::inv` |
+| | `hasDerivAt_lookup` | Between knots, the lookup has the slope of its cell. | `Gas::at` |
+| [`Dual.lean`](CycleProofs/Dual.lean) | `Expr.hasDerivAt_dual` | Dual numbers carry a value and its derivative together. Their derivative is exact for programs built from add, subtract, multiply, divide, power, square root, exp, log, max and 1-D tables, away from knots, ties and domain edges. | `Dual` in `num.rs`, scalar operations in `tape.rs` |
+| [`Totals.lean`](CycleProofs/Totals.lean) | `hasFDerivAt_total` | Outputs of a converged solve have derivative $y_u - y_x R_x^{-1} R_u$. | `eval_at` in `solve.rs` |
+| | `hasFDerivAt_through_design` | The off-design derivative is the size block times the DESIGN derivative, plus the direct block. | `through_design` in `engine.py` |
+| | `hasDerivAt_root_newton` | One Newton step on dual numbers, taken at a scalar root, gives the root's exact derivative. | `static_state`, `flight` in `thermo.rs` |
+| [`Calibration.lean`](CycleProofs/Calibration.lean) | `posDef_damped` | $J^T J + \lambda I$ is positive definite for $\lambda > 0$. | fit step in `calibration.py` |
+| | `descent` | The full fit step points downhill. The step after clipping to the bounds is not covered. | fit step in `calibration.py` |
+
+## Set up from scratch
+
+These steps are for macOS and Linux. You need `git`, `curl`, about 6.2 GB of free disk and a 0.9 GB download. These commands keep
+everything inside the repo, in folders that git ignores. Run them from the repo root in one shell.
+
+Install [elan](https://github.com/leanprover/elan), which manages Lean versions:
+
+```bash
+export ELAN_HOME="$PWD/.toolchains/elan"
+export MATHLIB_CACHE_DIR="$PWD/.toolchains/mathlib-cache"
+export PATH="$ELAN_HOME/bin:$PATH"
+curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --no-modify-path --default-toolchain none
+```
+
+Fetch Lean and the prebuilt Mathlib modules that these files import:
+
+```bash
+cd proofs
+lake exe cache get CycleProofs
+```
+
+Keep the `CycleProofs` argument. Without it, the command fetches all of Mathlib, which unpacks to
+7.3 GB instead of 2.3 GB. If the shell cannot find `lake`, rerun the `export` lines.
+
+Measured from an empty folder on an Apple M5 Mac:
+
+| Part | Download | On disk | Time |
+| --- | ---: | ---: | ---: |
+| Lean 4.37.1 | 690 MB | 3.3 GB | 25 s |
+| Mathlib source and prebuilt modules | about 210 MB | 2.9 GB | 47 s |
+| Building the proofs | none | 15 MB | 7 s |
+
+## Check the proofs
+
+```bash
+lake build
+lake env lean Axioms.lean
+```
+
+`lake build` checks each proof. It prints many warnings about the "module system", which you can
+ignore.
+
+`Axioms.lean` lists the axioms, or unproved assumptions, behind each theorem. A good line looks
+like this:
+
+```text
+CycleProofs.lookup_lookup: [propext, Classical.choice, Quot.sound]
+```
+
+Those three are Lean's standard axioms. The command fails on any other. `sorryAx` means a proof is
+unfinished, and `lake build` only warns about that, so run both commands. CI does the same when
+`proofs/` changes.
+
+The Rust test for rounding needs the Rust toolchain but not Lean:
+
+```bash
+cargo test --manifest-path ../solver/Cargo.toml -p cycle-core --test inversion_property -- --nocapture
+```
+
+It checks 1,500 random tables. Two effects of rounding show up in its output:
+
+- At the first or last temperature of a table, `inv` can refuse a value that `at` just returned.
+  This happened in 54 of 7,284 end-of-table cases with plain numbers and 742 with dual numbers. No
+  case inside a table was refused.
+- Exactly on a knot, a lookup and its inverse can round into neighbouring cells and mix their
+  slopes. This happened in 251 of 23,204 knot cases.
+
+## Change a formula
+
+When you change a formula in the code, change its Lean copy in the same PR. To see a proof fail,
+open `CycleProofs/Dual.lean` and change the `+` in the derivative of `mul` to `-`:
+
+```lean
+def mul (a b : Dual) : Dual := ⟨a.v * b.v, a.d * b.v - a.v * b.d⟩
+```
+
+`lake build` then stops in `hasDerivAt_dual` with `unsolved goals` at `case mul`. The last lines show
+the two sides that no longer match: the true derivative with `+`, and yours with `-`. Restore the
+`+` and the build passes.
+
+## Add a theorem
+
+1. Put it in the file for that part of the solver. For a new file, add an `import` line to
+   `CycleProofs.lean`, or neither `lake build` nor the axiom check will see it.
+2. Copy the formula from the code as written, and name the function it models in the comment above.
+3. Write `sorry` for a proof you have not finished. `lake build` accepts it, so you can work in
+   steps.
+4. Import the Mathlib modules you need rather than all of `Mathlib`. After adding one, run
+   `lake exe cache get CycleProofs` again.
+5. Run both commands from [Check the proofs](#check-the-proofs). `Axioms.lean` finds new theorems
+   by itself.
+6. Add a comment at the function in the code that names the theorem, and a row to the table above.
+
+The Lean and Mathlib versions are pinned in `lean-toolchain`, `lakefile.toml` and
+`lake-manifest.json`. Upgrade them together.
+
+## Remove the downloads
+
+From the repo root:
+
+```bash
+rm -rf proofs/.lake .toolchains/elan .toolchains/mathlib-cache
+```
