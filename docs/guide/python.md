@@ -11,7 +11,7 @@ from f404 import (
     PlaSchedule, design, run_point, sweep,
 )
 
-eng = design(DesignInputs(hpc_PR=7.0, hpc_cool1_frac_W=0.04))   # ~3 s
+eng = design(DesignInputs(hpc_PR=7.0, hpc_cool1_frac_W=0.04))
 row = run_point(eng, mode='dry', alt=5000, mach=0.8, dts=-30, throttle=2700)
 pla_row = run_point(eng, alt=0, mach=0, dts=0, pla=87)
 row['Fn'], row['TSFC'], row['converged']
@@ -87,12 +87,20 @@ out-of-range PLA values, and returns `PowerCommand(mode, Tt4_cmd, Tt7_cmd)`.
 Angles below `idle_pla` (including ground idle `18.1°`) are intentionally
 rejected until `#25`/`#8` calibrate idle with dry `A8` opening.
 
-## `design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False)`
+## `design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False, solver='rust', data_dir=None, gas_table=None)`
 
 Sizes the engine, solves OD at the cycle's anchor condition (SLS dry mil and
-then SLS max AB for F404), and returns an `Engine`:
+then SLS max AB for F404), and returns an `Engine`. `run_point()` and `sweep()`
+use the solver that sized it.
 
-- `eng.prob`: the solved `openmdao.api.Problem`; the OD point is
+`solver='rust'` is bundled. `solver='pycycle'` runs NASA's pyCycle and needs
+the `pycycle` extra (`uv sync --extra pycycle`). Use it for `eng.prob`, raw OpenMDAO paths and your
+own `CycleSpec`; on Rust, each raises an error that says so. A solver that is
+missing raises `ImportError`, and `f404` never switches to the other one.
+`data_dir` and `gas_table` replace the packaged Rust tables
+([CLI guide](cli.md#choosing-the-solver)).
+
+- `eng.prob` (pyCycle only): the solved `openmdao.api.Problem`; the OD point is
   `eng.prob.model.od_pt` (`'OD'`).
 - `eng.inputs`: the validated `cycle.inputs_model` instance (`DesignInputs`
   for F404).
@@ -104,11 +112,12 @@ then SLS max AB for F404), and returns an `Engine`:
   engine's active off-design `BalanceComp` bounds (with `W` scaled by
   `fn_target / 11000`, `25–350 lbm/s` at the default sizing) and the set of
   states whose lower bound is not treated as saturation (`{'FAR_ab'}`).
-- `eng.anchor`: the OD output vector at SLS max AB that every OD call
-  starts from. `eng.restore_anchor()` puts it back. After an OD call the OD
-  Newton solver keeps the sweeps' 20-iteration cap; `design()` uses 50.
+- `eng.anchor`: the state every OD call starts from. On pyCycle it is the OD
+  output vector at SLS max AB, and `eng.restore_anchor()` puts it back. After an
+  OD call pyCycle's OD Newton solver keeps the sweeps' 20-iteration cap;
+  `design()` uses 50.
 
-`verbose=True` prints Newton iterations and the result tables, as
+`verbose=True` prints the result tables, and Newton iterations on pyCycle, as
 `f404 design` does. `design()` distinguishes bound-infeasible inputs from
 solver convergence failures
 ([ADR-0007](https://github.com/Jhawk414/F404/blob/main/docs/adr/0007-single-source-bounds-and-design-feasibility.md)):
@@ -124,12 +133,12 @@ solver convergence failures
   `DESIGN` `W` bounds.
 - `f404.problems.MaxTt7TooLowError` (subclass of `InfeasibleDesignError`):
   raised when `max_Tt7` is at or below the SLS-mil augmentor inlet temperature.
-- `DesignConvergenceError` (an `openmdao.api.AnalysisError` subclass exported
-  from `f404`): raised when `DESIGN` fails to converge with no balance at
+- `DesignConvergenceError` (a `RuntimeError` subclass exported from `f404`): raised when `DESIGN` fails to converge with no balance at
   bounds (e.g. cold-start basin miss), signaling a failure worth retrying with
   a closer warm start.
-- `openmdao.api.AnalysisError`: raised if off-design fails to converge after a
-  feasible `DESIGN` solve.
+- `f404.AnchorConvergenceError` (a `DesignConvergenceError` subclass): raised when
+  an SLS anchor fails to converge after a feasible `DESIGN` solve. pyCycle can
+  raise `openmdao.api.AnalysisError` here instead.
 
 Treat an `Engine` as fixed. To change the design, call `design()` again;
 setting a design value on `eng.prob` directly leaves `inputs` and `anchor`
@@ -147,12 +156,13 @@ Solves one OD condition and returns its deck row as a dict. Pass either
   `'PLA'` to the returned dict (`PLA_INPUT_COLUMNS`).
 - `alt` ft, `mach` below 1 (0 is flown at 0.001), `dts` R off ISA.
 
-Every call restores the anchor and bridges from SLS to the point, as a sweep
-reaches its first point, so earlier calls don't steer the result: the same
+On pyCycle, every call restores the anchor and bridges from SLS to the point, as a
+sweep reaches its first point. Rust solves the point on its own. Either way,
+earlier calls don't steer the result: the same
 call gives the same row bit for bit, whatever ran before. A
 point that fails is returned, not raised: `converged` is False, the outputs
-are NaN, and `failure` says why. When the point converged, `eng.prob` is left
-solved there, so you can read any other variable or call
+are NaN, and `failure` says why. On pyCycle, when the point converged, `eng.prob`
+is left solved there, so you can read any other variable or call
 `eng.prob.compute_totals()`. After a failure it is not at a solution.
 
 The keys are the deck columns: `INPUT_COLUMNS` (or `PLA_INPUT_COLUMNS` for
@@ -182,8 +192,8 @@ for PLA sweeps). Call `deck.converged()` to filter converged rows, or
   there; by default nothing is written.
 
 The sweep visits points in snake order (throttle, then Mach, altitude and
-dts), warm-starting each from the last and bridging large jumps, as the CLI
-does. It starts from the anchor, so two calls with the same arguments give the
+dts), as the CLI does. pyCycle warm-starts each from the last and bridges large
+jumps. Every sweep starts from the anchor, so two calls with the same arguments give the
 same deck, bit for bit.
 
 ## Multiple cycle topologies (`CycleSpec`)
@@ -200,13 +210,15 @@ A `CycleSpec` supplies Pydantic `inputs_model` (and optional
 'OPR')`), `design_columns`, `od_unchecked_lower`, and the solver/sweep hooks
 (`build_model`, `apply_design_inputs`, `apply_od_inputs`, `prepare_anchor`,
 `home`, `default_throttle`, `bridge_threshold`, `input_columns`,
-`power_axis_meta`, `resolve_command`). Pass `cycle=my_spec` to `design()`; `run_point()` and `sweep()` read
+`power_axis_meta`, `resolve_command`). Only pyCycle runs custom cycles, so pass
+`cycle=my_spec, solver='pycycle'` to `design()`; `run_point()` and `sweep()` read
 `engine.cycle` automatically. For parametric sizing, design-to-OD studies,
 carpet plots, and analytic sensitivities, see the
 [Studio guide](https://github.com/Jhawk414/F404/blob/main/docs/guide/studio.md).
 
 ## Performance and parallel use
 
-`design()` takes about 3 s; a point takes 1–4 s. Each `Engine` owns one
-OpenMDAO Problem and isn't thread-safe. For parallel studies use processes,
-one engine per process.
+On Rust, `design()` takes milliseconds once the tables are loaded, and a point well
+under one. On pyCycle, `design()` takes about 3 s and a point 1 to 4 s. A pyCycle
+`Engine` owns one OpenMDAO Problem and isn't thread-safe, so use processes for
+parallel studies, one engine per process.

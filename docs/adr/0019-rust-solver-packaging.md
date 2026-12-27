@@ -1,6 +1,6 @@
 # ADR-0019: Packaging the Rust solver inside `f404`
 
-**Status:** Proposed
+**Status:** Accepted. All three PRs are done. Section 8 has the gate results, including one open failure.
 **Date:** 2026-12-26
 **Deciders:** @Jhawk414
 **Builds on:** [ADR-0008](0008-package-identity-and-pycycle-vendoring.md), [ADR-0015](0015-rust-cycle-solver.md), [ADR-0016](0016-solver-backend-contract.md), [ADR-0017](0017-rust-studio-gradients.md), [ADR-0018](0018-finer-gas-table.md).
@@ -208,15 +208,27 @@ GitHub Releases lets `v0.12.0` ship prebuilt wheels with no external account set
 
 [ADR-0015](0015-rust-cycle-solver.md) section 5 defines the gate required before flipping the default solver from `pycycle` to `rust`. Issues `#8` and `#25` do not block the switch: the gate applies to the model and gas table on `main` at switch time (including [ADR-0018](0018-finer-gas-table.md) once merged). A second first-party engine topology belongs to Wave 5.
 
-| Gate item | Exact verification command / test | Current status and source |
+Results from 2026-12-26 on macOS arm64, Python 3.12.14, `om-pycycle` 4.4.1 and OpenMDAO 3.45.2, on the ADR-0018 table unless a row says otherwise.
+
+| Gate item | Verification command / test | Result |
 |---|---|---|
-| N+3 matches pyCycle (`< 1e-6` values and totals, same table) | `python benchmarks/n3_turbofan/benchmark.py` | **Pass** on 4.4.1 table (`2.10e-08` values, `1.95e-07` totals; reported in `HANDOFF.md` Wave 2 summary, not re-run in this spike) |
-| F404 `v0.11.0` deck parity (`< 3e-5` non-exempt, `< 1e-4` stall/R-line, `Ps9` exempt) | `python benchmarks/f404/benchmark.py` | **Pass** (`1.51e-05` dry / `2.08e-05` wet non-exempt; `4.13e-05` / `5.45e-05` stall margins; `only_pyc=0`; committed `benchmarks/f404/parity_summary.md`, not re-run in this spike) |
-| F404 current-`main` model & ADR-0018 table parity (decks + tight `atol=1e-7` `< 1e-6`) | `python benchmarks/f404/benchmark.py` after ADR-0018 merges | **Pending ADR-0018 merge** (on 4.4.1 table: `1.04e-07` `DesignInputs` grid, `6.31e-08` OD grid in committed `benchmarks/f404/parity_summary.md`) |
-| Design-point retry converges wherever pyCycle converges on sampled `DesignInputs` | `python benchmarks/f404/benchmark.py` (100-case grid, seed `20261225`) | **Pass on 4.4.1 table** (`only_pyc=0`, `only_rust=1` in committed `benchmarks/f404/parity_summary.md`); re-run after ADR-0018 merges |
-| `f404.studio`, calibration, CLI, and deck tests pass on Rust | `pytest tests/studio_test.py tests/calibration_test.py tests/cli_test.py tests/verify_test.py tests/backend_test.py -k rust` and `python benchmarks/f404/studio_benchmark.py` | **Pass** with `om-pycycle` present (committed `benchmarks/f404/studio_summary.md` and `solver_ci.yml`); full suite without `om-pycycle` **pending PR 1 and PR 2** |
-| Clean `cp39-abi3` wheels build, install without Rust or `om-pycycle`, and pass `f404 verify` on Linux, macOS, and Windows | Release wheel workflow + clean-venv `f404 verify` | **Partial** (macOS arm64 verified directly in this spike, 21/21 checks within `1.44e-08`; Linux, macOS x86_64, Windows **pending PR 2**) |
-| `om-pycycle` remains installable as `f404[pycycle]` and passes pyCycle tests | `uv sync --extra pycycle --extra test && pytest tests -m "not slow"` | **Pending PR 1 and PR 3** |
+| N+3 matches pyCycle (`< 1e-6` values and totals, same table) | `python benchmarks/n3_turbofan/benchmark.py` | **Pass**: `2.10e-08` values, `1.95e-07` totals |
+| F404 `v0.11.0` deck parity (`< 3e-5` non-exempt, `< 1e-4` stall/R-line, `Ps9` exempt) | The deck check in `benchmarks/f404/benchmark.py`, on the `v0.11.0` decks and their 4.4.1 table | **Pass**: `1.51e-05` dry / `2.08e-05` wet non-exempt; `4.13e-05` / `5.45e-05` stall margins; `only_pyc=0` |
+| F404 current-`main` model & ADR-0018 table parity (decks + tight `atol=1e-7` `< 1e-6`) | `python benchmarks/f404/benchmark.py`, its checks run as separate parts | **Pass**: decks `1.93e-05` dry / `1.61e-05` wet non-exempt, `4.20e-05` / `5.84e-05` stall margins, `only_pyc=0`; `1.01e-07` `DesignInputs` grid; `4.25e-08` OD grid |
+| Design-point retry converges wherever pyCycle converges on sampled `DesignInputs` | `python benchmarks/f404/benchmark.py` (100-case grid, seed `20261225`) | **Pass**: `only_pyc=0`, `only_rust=0` |
+| `f404.studio`, calibration, CLI, and deck tests pass on Rust | `pytest tests/studio_test.py tests/calibration_test.py tests/cli_test.py tests/verify_test.py tests/backend_test.py -k rust` and `python benchmarks/f404/studio_benchmark.py` | Tests **pass**, also without `om-pycycle`. The benchmark **fails** its last check, on `main` too; see below |
+| Clean `cp39-abi3` wheels build, install without Rust or `om-pycycle`, and pass `f404 verify` on Linux, macOS, and Windows | `wheels.yml` + clean-venv `f404 verify` | **Partial**: Linux `x86_64`, Linux `aarch64` and Windows passed on `main` after PR 2; macOS `arm64` passed locally on Python 3.9 and 3.12 with this change. macOS `x86_64` builds locally but has not been run |
+| `om-pycycle` remains installable as `f404[pycycle]` and passes pyCycle tests | `uv sync --extra pycycle --extra test && pytest tests -m "not slow"` | **Pass**: 455 passed, 1 skipped; slow tests 69 passed. `f404 verify --solver pycycle` 21/21 from the wheel |
+
+**The studio benchmark failure.** On the full `f404_targets.yml` fit, the check needs Rust's final objective to be no more than `1e-6` (relative) above pyCycle's. Rust reports `513.634210` and pyCycle `513.633558`, a gap of `1.27e-06`. `main` gives the same pyCycle result. pyCycle's figure carries error from its own stopping tolerance (`atol=1e-5`):
+
+| Data objective at pyCycle's final point | Value |
+|---|---|
+| Rust | `513.631815` |
+| pyCycle, fresh solve, `atol=1e-5` | `513.631635` |
+| pyCycle, fresh solve, `atol=1e-7` | `513.631815` |
+
+With both final points scored on Rust, the full objective is `513.634210` for Rust's and `513.634377` for pyCycle's. The gas table is not the cause: with pyCycle at `atol=1e-7`, the solvers agree within `1.5e-08` at the points compared on either table. The check and its limit are unchanged, and `studio_summary.md` was not regenerated.
 
 Matching pyCycle on the same gas table is verification, not validation.
 

@@ -16,13 +16,13 @@ Current state and next work only. Earlier session history is in
 - Dry A8 is the DESIGN throat. Wet A8 uses explicit choked-flow continuity,
   holding the gas generator near its dry state. Dry PLA/A8 scheduling is open.
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
-  levels: **792 points per mode**. Committed decks converge
+  levels: **792 points per mode**. The committed decks are from pyCycle and converge
   **775/792** dry and **724/792** wet.
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **523 tests (454 fast, 69 slow)**, some skipped unless `f404._solver` is built, covering
+- The full local suite collects **525 tests (456 fast, 69 slow)**, some skipped unless `f404._solver` is built or without `f404[pycycle]`, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -93,21 +93,31 @@ Architecture records:
   `OpenMDAO/pyCycle#135`), shared by pyCycle and Rust (`air_jeta_f404.gtgas`),
   with a pyCycle post-solve `P`/`T` range check (`OffTableError` / `table_range`).
 - [ADR-0019](docs/adr/0019-rust-solver-packaging.md): one `cp39-abi3` wheel per
-  platform with the Rust solver inside as `f404._solver`, in three PRs. PR 1
-  (optional pyCycle imports) and PR 2 (wheel and tables) are done.
+  platform with the Rust solver inside as `f404._solver`. All three PRs are done:
+  optional pyCycle imports, wheel and tables, and Rust as the default.
 
 ## Latest work
 
+- **Rust is the default solver** (ADR-0019 PR 3): `design()`, the studio, the CLI
+  and YAML runs use `solver='rust'`. OpenMDAO and `om-pycycle` moved to
+  `f404[pycycle]`, which `Engine.prob`, raw OpenMDAO paths and custom `CycleSpec`
+  cycles need. Neither solver falls back to the other. A run file with no `solver`
+  key runs on Rust and prints a notice, because v0.11.0 snapshots have no key and
+  pyCycle solved them. `run.yml` writes to `decks/`, so it cannot overwrite the
+  pyCycle decks in `deck/` that the parity benchmark reads. Name the solver in any
+  test or benchmark that needs pyCycle: an omitted one now compares Rust with itself.
+  The gate results are in ADR-0019 section 8. The full `studio_benchmark.py` fails its last
+  objective check by a `1.27e-06` gap against a `1e-6` limit, on `main` too, because of
+  pyCycle's stopping tolerance. Decide how that check should score the two fits, then
+  release v0.12.0.
+
 - **Rust solver and tables in the f404 wheel** (ADR-0019 PR 2): `setuptools-rust`
-  builds `solver/` into `f404._solver`, so `uv sync` now needs Rust 1.100.1
-  (`uv sync --no-install-project --extra all` skips it). `solver='rust'` works with
-  no `F404_DATA_DIR`: the gas table is built in memory from `air_jeta_f404.npz` with
-  `GasTable.from_arrays`, and `atm_us1976.json` and `f404_maps.json` are committed
-  in `src/f404/`. After a change to `solver/Cargo.lock`, run
-  `python solver/third_party_licenses.py`; CI fails if the file is stale. `pycycle`
-  is still the default, and `openmdao` and `om-pycycle` are still required.
-  Next is PR 3, `feat/rust-default-solver`: switch the default, move both to
-  `f404[pycycle]`, and run the ADR-0019 section 8 checklist.
+  builds `solver/` into `f404._solver`, so `uv sync` needs Rust 1.100.1
+  (`uv sync --no-install-project --extra all` skips it). The gas table is built in
+  memory from `air_jeta_f404.npz` with `GasTable.from_arrays`, and
+  `atm_us1976.json` and `f404_maps.json` are committed in `src/f404/`. After a
+  change to `solver/Cargo.lock`, run `python solver/third_party_licenses.py`; CI
+  fails if the file is stale.
 
 - **Finer CEA gas table** (`#106`, [ADR-0018](docs/adr/0018-finer-gas-table.md)):
   Bundled `src/f404/air_jeta_f404.npz` (`7.47 MB`, `16 x 100 x 125`, cropped
@@ -141,7 +151,7 @@ Architecture records:
 
 - **Rust in the CLI** (first part of Wave 4): `f404 sweep`, `design` and `verify`
   take `--solver rust`, `--data-dir` and `--gas-table`, and YAML runs take the same
-  settings as top-level keys. `pycycle` stays the default. The Rust decks match the
+  settings as top-level keys. The Rust decks match the
   committed ones, and every point pyCycle converges also converges on Rust.
 
 - **Bounded calibration step** (`#117`,
@@ -153,7 +163,7 @@ Architecture records:
 
 - **Wave 3** ([ADR-0017](docs/adr/0017-rust-studio-gradients.md)):
   `DesignStudy`, `jacobian()`, `sensitivities()` and `calibrate()` run on
-  `solver="rust"`. `pycycle` stays the default.
+  `solver="rust"`.
   - `solver/` is now `0.3.0`. A
     balance pinned at its limit reports `at_bound` instead of `not_converged`.
   - `SolverBackend.evaluate_point()` returns values and derivatives for one
@@ -164,13 +174,9 @@ Architecture records:
     [`benchmarks/f404/studio_summary.md`](benchmarks/f404/studio_summary.md).
     Rebuild it with `python benchmarks/f404/studio_benchmark.py --write-summary`
     (several minutes, nearly all of it pyCycle).
-  - Next: the rest of Wave 4 (the default-solver switch, optional `om-pycycle`, a
-    README and architecture diagram that describe the Rust solver, and the next
-    release).
 
 - **Wave 2a & 2b** ([ADR-0016](docs/adr/0016-solver-backend-contract.md)):
-  Added the selectable `solver="rust"` F404 backend while keeping `pycycle` as
-  default.
+  Added the selectable `solver="rust"` F404 backend.
   - `solver/` bumped to `0.2.0`: added the `far_extrap_limit` monotonicity
     check in `cycle-core/src/data.rs`, generic cycle components in
     `cycle_solver.components`, `Kind::Check` handling in `unused_inputs`, and
@@ -200,10 +206,7 @@ Architecture records:
   API, and `simple_turbojet`), `.gtgas`/atmosphere/map loaders with
   `payload_sha256` verification, `benchmarks/simple_turbojet/` (`1.09e-09`
   worst parity vs. pyCycle on `AIR_JETA_TAB_SPEC`, `2.14e-11` vs.
-  `compute_totals()`), and `solver_ci.yml`. `pycycle` remains the default
-  solver; root `pyproject.toml`, `uv.lock`, decks, and `verify_reference.json`
-  are unchanged. Next: write ADR-0016 (Solver Backend Contract), then start
-  Wave 2 (`benchmarks/n3_turbofan/` and selectable `solver="rust"` F404).
+  `compute_totals()`), and `solver_ci.yml`.
 
 - **#35** ([ADR-0014](docs/adr/0014-combustion-efficiency.md)): Added main-burner
   and afterburner combustion efficiency (`burner_eff_ref=0.995`,
@@ -457,7 +460,7 @@ PDF searches when available.
 - `design()` and `sweep()` are quiet by default; the CLI passes
   `verbose=True`. Exercise printing paths when changing them. `printer.py` passes `file` because pyCycle helpers bind
   stdout at import, otherwise defeating `capsys`.
-- Keep the machine awake with `caffeinate -i` for sweeps. Each mode takes
+- Keep the machine awake with `caffeinate -i` for pyCycle sweeps (Rust takes under a second). Each mode takes
   roughly 30–35 minutes in the reference environment (10 dry and 17 wet on
   Python 3.12 / OpenMDAO 3.45.2); run modes in separate
   processes for parallel proof. OS thread count alone does not measure useful

@@ -1,6 +1,6 @@
 # ADR-0010: Multi-topology `CycleSpec` contract
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR-0019](0019-rust-solver-packaging.md): custom cycles need `solver='pycycle'` and `f404[pycycle]`.
 **Date:** 2026-12-20
 **Deciders:** @Jhawk414
 **Issues:** [#82](https://github.com/Jhawk414/F404/issues/82).

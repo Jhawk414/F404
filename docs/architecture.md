@@ -6,28 +6,30 @@ records are in [`adr/`](adr/).
 
 ## Repo layout
 
-F404 application code lives in `src/f404/`. The `pycycle` library comes from
-PyPI as `om-pycycle`
-([ADR-0008](adr/0008-package-identity-and-pycycle-vendoring.md)).
+F404 application code lives in `src/f404/`. The optional `pycycle` library comes
+from PyPI as `om-pycycle`, through the `f404[pycycle]` extra
+([ADR-0008](adr/0008-package-identity-and-pycycle-vendoring.md),
+[ADR-0019](adr/0019-rust-solver-packaging.md)).
 
 ```text
 F404/
 ├── src/f404/                   # F404 application code
-│   ├── engine_model.py         # MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule, CombustionEfficiency, EfficientCombustor
-│   ├── mp_cycle.py             # MPMixedFlowTurbofan: DESIGN (dry mil) feeding one OD point; augmentor-loss constants
+│   ├── backend.py              # RustBackend (default) and PyCycleBackend behind one SolverBackend contract; the F404 cycle for Rust
+│   ├── engine_model.py         # pyCycle model: MixedFlowTurbofan cycle, single-source balance bounds, AugmentorControl, NozzleSchedule, CombustionEfficiency, EfficientCombustor
+│   ├── mp_cycle.py             # pyCycle model: MPMixedFlowTurbofan, DESIGN (dry mil) feeding one OD point; augmentor-loss constants
 │   ├── cycle_spec.py           # CycleSpec protocol, ODCommand, CORE_DECK_COLUMNS, validation, column extraction
 │   ├── deck.py                 # immutable columnar Deck container (stdlib csv + numpy; optional pandas bridge)
 │   ├── studio/                 # parametric sizing, design-to-OD studies, carpet plots, analytic jacobian/sensitivities
 │   ├── problems.py             # F404_CYCLE, design() -> Engine: applies inputs, checks DESIGN feasibility, prepares anchor
-│   ├── sweep_utils.py          # snake grid, bridge warm-starting, SweepRunner, result extraction
+│   ├── sweep_utils.py          # snake grid, deck columns; SweepRunner, the pyCycle sweep loop with bridge warm-starting
 │   ├── sweep_full_envelope.py  # sweep(), run_point(), run_sweeps() CLI driver, deck CSV writer
 │   ├── config.py               # Pydantic input models, YAML loading, range parsing
 │   ├── cli.py                  # f404 command: YAML runs, design, sweep, compare, verify
 │   ├── compare_decks.py        # column-by-column deck comparison behind f404 compare
 │   ├── verify.py               # install check behind f404 verify (verify_reference.json holds the expected values)
-│   └── printer.py              # console tables for DESIGN and OD results
+│   └── printer.py              # pyCycle console tables for DESIGN and OD results
 ├── tests/                      # pytest suite, one <module>_test.py per module
-├── deck/                       # cycle-deck CSVs, column nomenclature.md; example/ holds sample resolved run configs
+├── deck/                       # pyCycle reference decks, column nomenclature.md
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
 ├── solver/                     # generic Rust cycle solver, compiled into the package as f404._solver (ADR-0015, ADR-0019)
 ├── benchmarks/                 # pyCycle parity benchmarks on shared gas tables (ADR-0015)
@@ -50,8 +52,9 @@ archived in
 
 ![F404 architecture and public API](f404_architecture.svg)
 
-`printer.py` prints the console tables for `verbose=True` and is left off the
-diagram. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
+The diagram shows the pyCycle path. On Rust, `backend.py` does the work of
+`SweepRunner` and the cycle model. `printer.py`, which prints pyCycle's console
+tables for `verbose=True`, is left off. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
 `DesignConvergenceError`, `DesignInputs`, `Engine`, `F404_CYCLE`,
 `InfeasibleDesignError`, `ODCommand`, `PlaSchedule`, `design`, `run_point`,
 `studio`, `sweep` and `validate_cycle_spec`
@@ -61,6 +64,24 @@ diagram. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
 [ADR-0009](adr/0009-deck-container-and-optional-pandas.md),
 [ADR-0010](adr/0010-multi-topology-cycle-spec.md),
 [ADR-0011](adr/0011-f404-studio.md)).
+
+## Solver backends
+
+`design()`, the studio and the CLI take `solver`, and the returned `Engine` keeps
+that backend for every later call ([ADR-0016](adr/0016-solver-backend-contract.md)).
+
+| | `rust` (default) | `pycycle` |
+|---|---|---|
+| Install | included in `f404` | `f404[pycycle]` |
+| Cycles | F404 | F404 and any `CycleSpec` |
+| Off-design points | each solved on its own, from the DESIGN and anchor states | warm-started from the last point, with bridges |
+| `Engine.prob` and raw OpenMDAO paths | no | yes |
+
+A backend that is missing or fails raises an error. `f404` never switches to the
+other one. Both use the same equations, maps and gas table, and
+[`benchmarks/`](../benchmarks/README.md) compares them. The sections below name
+the pyCycle classes and paths. The Rust cycle in `backend.py` has the same
+stations and laws.
 
 ## DESIGN and OD
 
@@ -119,9 +140,8 @@ afterburning F404 turbofan.
 
 `design()` sizes the engine once. `sweep()` and `run_point()` then reuse it,
 restoring the SLS max-AB anchor before every call so earlier calls don't steer
-later ones. The restore also resets pyCycle's static-pressure guess caches,
-which live outside the model's vectors
-([#59](https://github.com/Jhawk414/F404/issues/59)), so results don't depend on
-call history.
+later ones ([#59](https://github.com/Jhawk414/F404/issues/59)). The diagram shows
+pyCycle. The Rust backend keeps no solver state between calls, so it has nothing
+to restore.
 
 ![Engine lifecycle](f404_engine_lifecycle.svg)

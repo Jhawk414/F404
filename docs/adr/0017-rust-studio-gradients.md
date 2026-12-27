@@ -1,6 +1,6 @@
 # ADR-0017: Gradients, studio, and calibration on the Rust backend
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR-0019](0019-rust-solver-packaging.md): the studio defaults to `solver="rust"`.
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#8](https://github.com/Jhawk414/F404/issues/8), [#25](https://github.com/Jhawk414/F404/issues/25).

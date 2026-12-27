@@ -120,7 +120,9 @@ Every column from `DECK_COLUMNS` appears in the order listed below, grouped here
 
 ## Failure status column
 
-`failure` (`FAILURE_COLUMN`) is the last column in every deck CSV.
+`failure` (`FAILURE_COLUMN`) is the last column in every deck CSV. Rust writes
+`<code>:<variable>` for a solve that fails, for example
+`not_converged:balance.nozzle area`. The committed decks are from pyCycle.
 
 | Value | Meaning |
 |---|---|

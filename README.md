@@ -6,9 +6,10 @@
 
 # F404
 
-A GE F404 twin-spool, low-bypass, mixed-flow, afterburning turbofan cycle model,
-built on [NASA Glenn's pyCycle](https://github.com/OpenMDAO/pyCycle) and
-[OpenMDAO](https://openmdao.org/).
+A GE F404 twin-spool, low-bypass, mixed-flow, afterburning turbofan cycle model.
+It runs on a bundled Rust solver whose equations, component maps and gas
+properties come from [NASA Glenn's pyCycle](https://github.com/OpenMDAO/pyCycle).
+pyCycle itself is an optional second solver.
 
 Given a target thrust and component parameters (fan and HPC pressure ratios,
 component efficiencies, cooling bleed fractions), the model sizes the engine at
@@ -46,7 +47,7 @@ The CLI and Python calls share one path through `config`, `cycle_spec`,
 `problems` and the sweep modules. `sweep()` returns an immutable `Deck`
 ([ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)), and
 `design()` accepts any topology implementing `CycleSpec`
-([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)). See
+([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)) on pyCycle. See
 [`docs/architecture.md`](docs/architecture.md) for the repo layout and the life
 of an `Engine`.
 
@@ -63,14 +64,16 @@ uv sync --locked --extra all
 ```
 
 The development environment defaults to Python 3.12, matching the fast CI job.
-F404 supports Python 3.9+, OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+.
+F404 supports Python 3.9+.
 
-With pip, run `python -m pip install -e ".[all]"` in an active virtual environment.
+With pip, run `python -m pip install -e .` in an active virtual environment. The
+extras are `pycycle` (OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+), `pandas`, `plot`,
+`test` and `all`.
 
 To work on the Python code without Rust, run
 `uv sync --locked --no-install-project --extra all` and then
-`uv run --no-sync pytest`. Tests that need the Rust solver are skipped, and the
-`f404` command is not installed.
+`uv run --no-sync pytest`. Tests that need the Rust solver are skipped, the
+`f404` command is not installed, and `design()` needs `solver='pycycle'`.
 
 If a non-editable install of F404 0.9.0 or older is in the environment, run
 `pip uninstall f404` before upgrading. Those releases shipped their own copy of
@@ -80,7 +83,7 @@ just installed.
 Check the install with:
 
 ```bash
-uv run --locked --extra all f404 verify    # ~3 s
+uv run --locked --extra all f404 verify    # under 1 s
 ```
 
 `verify` solves DESIGN, SLS dry mil and SLS max AB, and compares the results to
@@ -93,10 +96,11 @@ Run the default sweep from the committed [`run.yml`](run.yml), or size the engin
 and sweep it from Python:
 
 ```bash
-f404 run.yml                              # dry + wet grid; decks in deck/ (columns in deck/nomenclature.md)
+f404 run.yml                              # dry + wet grid; decks in decks/ (columns in deck/nomenclature.md)
 f404 sweep --pla 31,130,33                # unified dry-to-max-AB PLA sweep
 f404 sweep --mode wet --alt 0,10000,2500  # a custom temperature-driven sweep
 f404 design                               # size the engine and print the results
+f404 design --solver pycycle              # the same on pyCycle; needs f404[pycycle]
 f404 compare old.csv new.csv              # % change per shared column, points converged in both
 ```
 
@@ -122,11 +126,10 @@ uv run --locked --extra all pytest tests                  # full suite, ~3 min w
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in [`HANDOFF.md`](HANDOFF.md). The bundled Rust solver in `solver/` runs sizing,
-sweeps, studies, gradients and calibration with `solver='rust'` in Python or
-`--solver rust` on the command line ([usage](docs/guide/cli.md#choosing-the-solver)), checked against
-pyCycle in `benchmarks/` ([ADR-0015](docs/adr/0015-rust-cycle-solver.md),
-[ADR-0017](docs/adr/0017-rust-studio-gradients.md)); pyCycle remains the default. Next up are dry A8 scheduling
+in [`HANDOFF.md`](HANDOFF.md). The Rust solver is in `solver/`, and
+[`benchmarks/`](benchmarks/README.md) checks it against pyCycle on the same gas
+table ([ADR-0015](docs/adr/0015-rust-cycle-solver.md)). That is verification of
+the solver, not validation of the engine model. Next up are dry A8 scheduling
 ([#8](https://github.com/Jhawk414/F404/issues/8)) and idle/part-power
 calibration ([#25](https://github.com/Jhawk414/F404/issues/25)). For parametric sizing and
 sensitivity studies, see the [Studio guide](docs/guide/studio.md).
@@ -134,9 +137,11 @@ sensitivity studies, see the [Studio guide](docs/guide/studio.md).
 ## Acknowledgments
 
 This repo is a fork of NASA Glenn's [pyCycle](https://github.com/OpenMDAO/pyCycle)
-(`om-pycycle` on PyPI), built on [OpenMDAO](https://openmdao.org/). It installs
-pyCycle as a dependency; `example_cycles/` is upstream code, synced to 4.4.1. To cite this model, use
-[`CITATION.cff`](CITATION.cff). If you use pyCycle itself, please cite:
+(`om-pycycle` on PyPI, Apache 2.0), built on [OpenMDAO](https://openmdao.org/).
+The Rust solver's component equations, maps, atmosphere and gas table derive from
+pyCycle ([`NOTICE.txt`](NOTICE.txt)), and pyCycle is the reference it is checked
+against. `example_cycles/` is upstream code, synced to 4.4.1. To cite this model,
+use [`CITATION.cff`](CITATION.cff). Please also cite pyCycle:
 
 > E. S. Hendricks and J. S. Gray, "pyCycle: A Tool for Efficient
 > Optimization of Gas Turbine Engine Cycles," *Aerospace*, vol. 6, iss. 87,

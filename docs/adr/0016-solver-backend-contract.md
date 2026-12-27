@@ -1,6 +1,6 @@
 # ADR-0016: Solver backend contract for F404
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR-0019](0019-rust-solver-packaging.md): `solver` defaults to `"rust"`, which ships in `f404` as `f404._solver`, and pyCycle needs `f404[pycycle]`.
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#106](https://github.com/Jhawk414/F404/issues/106).

@@ -7,14 +7,14 @@ studies, carpet plots, and analytic sensitivities on top of the public API
 
 ## Choosing a solver
 
-Studies, gradients and calibration run on pyCycle by default. Pass
-`solver='rust'` to `DesignStudy`, `ProblemSession`, `calibrate()` or `design()`
-to use the Rust solver, which takes well under a second for the
-examples below. `jacobian()` and `sensitivities()` use the solver that sized the
-engine.
+Studies, gradients and calibration run on the bundled Rust solver, which takes
+well under a second for the examples below. To use pyCycle, install
+`f404[pycycle]` and pass `solver='pycycle'` to `DesignStudy`, `ProblemSession`,
+`calibrate()` or `design()`. `jacobian()` and `sensitivities()` use the solver that
+sized the engine.
 
 ```python
-study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='rust')
+study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='pycycle')
 ```
 
 The Rust solver and its tables ship inside `f404`. `data_dir` (or
@@ -82,7 +82,8 @@ studio.save_study(study, dk, 'studies/opr_trade')
   optional one, is called as `fn(prob, pt)`. On Rust, a function that requires
   two raises `TypeError` before any solve.
 - **`save_study(study, dk, out_dir)`** writes `study_results.csv` and
-  `study.resolved.yml`.
+  `study.resolved.yml`, which records the solver. In a file from before v0.12.0,
+  no `solver` key means pyCycle.
 
 ## Plotting (optional `f404[plot]`)
 
@@ -172,13 +173,14 @@ studio.save_calibration(res, 'studies/f404_cal')
   on Rust, the SHA-256 of the gas table.
 - **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
   central finite differences instead of analytic totals.
-- **Solver:** Pass `solver='rust'` to run the same fit on the Rust solver.
+- **Solver:** Pass `solver='pycycle'` to run the same fit on pyCycle.
   On `f404_targets.yml` both reach an objective of 517.355, but pyCycle stops as
   `stalled` instead of `ftol`. A8 is fixed, so the 1500 R idle point is close to
   the lowest power either can solve and trial steps can lose it.
 
 ## Other cycle topologies
 
-Pass any `CycleSpec` (`ADR-0010`) to `DesignStudy(..., cycle=my_spec)`, and
-`studio.sensitivities(eng, ...)` and `studio.calibrate(..., cycle=my_spec)`
-work automatically from the spec.
+These need pyCycle. Pass any `CycleSpec` (`ADR-0010`) to
+`DesignStudy(..., cycle=my_spec, solver='pycycle')`, and
+`studio.sensitivities(eng, ...)` and
+`studio.calibrate(..., cycle=my_spec, solver='pycycle')` work from the spec.
