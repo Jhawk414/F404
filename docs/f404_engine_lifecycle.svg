@@ -77,10 +77,10 @@
 <text x="120" y="352" fill="#4f5d75" font-size="8" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.04em">[each later call]</text>
 <!-- actors -->
 <rect x="32" y="32" width="144" height="64" rx="6" fill="#ffffff"/>
-<rect x="32" y="32" width="144" height="64" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-<text x="44" y="48" fill="#5a6580" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.12em">CALLER</text>
+<rect x="32" y="32" width="144" height="64" rx="6" fill="#d3d8e1" stroke="#4f5d75" stroke-width="1"/>
+<text x="44" y="48" fill="#2d3142" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.12em">CALLER</text>
 <text x="104" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your code</text>
-<text x="104" y="84" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">or the f404 CLI</text>
+<text x="104" y="84" fill="#2d3142" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">or the f404 CLI</text>
 <rect x="216" y="32" width="144" height="64" rx="6" fill="#ffffff"/>
 <rect x="216" y="32" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
 <text x="228" y="48" fill="#5a6580" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.12em">API</text>
