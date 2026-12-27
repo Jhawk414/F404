@@ -471,6 +471,7 @@ F404_CYCLE = F404CycleSpec()
 
 
 def _default_pycycle_backend():
+    # An Engine built without a backend wraps an OpenMDAO Problem, whatever design() defaults to.
     from f404.backend import PyCycleBackend
     return PyCycleBackend()
 
@@ -662,7 +663,7 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
 
 
 def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
-           solver='pycycle', data_dir=None, gas_table=None):
+           solver='rust', data_dir=None, gas_table=None):
     """Size the engine and solve OD at its anchor condition.
 
     Parameters
@@ -678,8 +679,9 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
         Cycle topology specification (defaults to ``F404_CYCLE``).
     verbose : bool
         Print Newton iterations and the DESIGN/OD result tables.
-    solver : {'pycycle', 'rust'}, optional
-        Solver backend (default ``'pycycle'``; ADR-0016).
+    solver : {'rust', 'pycycle'}, optional
+        Solver backend (default ``'rust'``; ADR-0016). ``'pycycle'`` needs
+        ``f404[pycycle]``, and is the only one with ``Engine.prob`` and custom cycles.
     data_dir : path-like, optional
         Directory holding ``air_jeta_f404.gtgas``, ``atm_us1976.json``, and
         ``f404_maps.json`` when ``solver='rust'`` (defaults to ``F404_DATA_DIR``,
@@ -704,8 +706,7 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
     OffTableError
         Strict-mode lookup fell outside a gas table or component map bound.
     DesignConvergenceError
-        DESIGN did not converge without saturating any balance bound (a
-        subclass of ``openmdao.api.AnalysisError`` through Wave 3).
+        DESIGN did not converge without saturating any balance bound.
     AnchorConvergenceError
         SLS dry-mil or max-AB anchor failed after a converged DESIGN.
     openmdao.api.AnalysisError
@@ -732,7 +733,7 @@ def _solve_pycycle(inputs, verbose, schedules, *, cycle=F404_CYCLE):
 
 
 def _solve(inputs, verbose, schedules, *, cycle=F404_CYCLE,
-           solver='pycycle', data_dir=None, gas_table=None):
+           solver='rust', data_dir=None, gas_table=None):
     """Internal ``design()`` wrapper dispatching through ``get_backend()``."""
     from f404.backend import get_backend
 

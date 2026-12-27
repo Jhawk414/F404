@@ -7,12 +7,18 @@ pytest tests -m "not slow"      # structural and unit tests only, ~6 s
 
 `pytest` needs no prior install. `pythonpath` in `pyproject.toml` puts `src/`
 on the path. Tests of the Rust solver are skipped unless `f404._solver` is
-built, which `uv sync --extra all` does.
+built, and tests of pyCycle are skipped without `f404[pycycle]`.
+`uv sync --extra all` provides both.
+
+Name the solver in a test that checks one of them: `design(solver='pycycle')`. The
+`engine` and `problem` fixtures are pyCycle, `rust_engine` is Rust, and
+`solver_args` and `solver_engine` run a test on both. To test an installed wheel
+instead of `src/`, run `pytest tests -o pythonpath=` in its environment.
 
 ## Layout
 
 Each module has one `tests/<module>_test.py` ([#5](https://github.com/Jhawk414/F404/issues/5)).
-Tests marked `slow` build and solve a full `om.Problem`. The rest call pure
+Tests marked `slow` build and solve a full `om.Problem`, or repeat such a test on Rust. The rest call pure
 functions or build a model without solving it. The baseline sizing checks and
 the convergence regressions are all `slow`.
 
@@ -23,7 +29,7 @@ CI is defined in [`.github/workflows/f404_test_workflow.yml`](../.github/workflo
 
 | Trigger | What runs |
 |---|---|
-| Pull request to `main` | `f404 verify` on both solvers, the fast tests (`-m "not slow"`), and `f404 verify --solver rust` from the built wheel without Rust, OpenMDAO or pyCycle, on Ubuntu, Python 3.12 |
+| Pull request to `main` | `f404 verify` on both solvers and the fast tests (`-m "not slow"`). Then, from the built wheel without Rust, OpenMDAO or pyCycle: `verify`, `design`, `sweep` and the full suite, which skips the pyCycle tests. Last, `f404 verify --solver pycycle` from the wheel's `pycycle` extra. Ubuntu, Python 3.12 |
 | Push to `main`, manual dispatch, or a PR with the `full-ci` label | The full suite on Ubuntu (3.9, 3.12) and macOS (3.12) |
 
 [`wheels.yml`](../.github/workflows/wheels.yml) builds and checks the five

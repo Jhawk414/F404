@@ -1,7 +1,7 @@
 """F404 mixed-flow turbofan cycle model.
 
-Application code for the GE F404 cycle deck, built on NASA Glenn's pyCycle
-(the ``om-pycycle`` dependency).
+Application code for the GE F404 cycle deck, derived from NASA Glenn's pyCycle.
+Runs on the bundled Rust solver, or on pyCycle itself with ``f404[pycycle]``.
 
 The public Python API (docs/guide/python.md, docs/adr/0005-public-python-api.md)::
 

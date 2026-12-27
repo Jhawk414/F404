@@ -1,6 +1,6 @@
 # ADR-0008: Package identity (`f404`), PEP 621 packaging, and pyCycle vendoring
 
-**Status:** Accepted. Decision 3 was superseded on 2026-12-22 by [Option C](#addendum-2026-12-22-depend-on-om-pycycle-option-c).
+**Status:** Accepted. Decision 3 was superseded on 2026-12-22 by [Option C](#addendum-2026-12-22-depend-on-om-pycycle-option-c). `om-pycycle` has been the optional extra `f404[pycycle]` since [ADR-0019](0019-rust-solver-packaging.md).
 **Date:** 2026-12-06
 **Deciders:** @Jhawk414
 **Issues:** [#80](https://github.com/Jhawk414/F404/issues/80), [#100](https://github.com/Jhawk414/F404/issues/100).

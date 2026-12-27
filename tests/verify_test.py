@@ -1,10 +1,9 @@
 """Tests for the ``f404 verify`` install check."""
 import json
 
-import openmdao.api as om
 import pytest
 
-from conftest import needs_rust
+from conftest import needs_pycycle, needs_rust, openmdao_analysis_error
 from f404 import cli, verify
 from f404.problems import AnchorConvergenceError, DesignConvergenceError, InfeasibleDesignError
 
@@ -34,7 +33,7 @@ def test_verify_names_the_failing_check_and_exits_1(perturbed_run, capsys):
     assert cli.main(['verify']) == 1
 
     out = capsys.readouterr().out
-    assert 'openmdao' in out and 'numpy' in out
+    assert 'gas_table' in out and 'numpy' in out
     assert 'FAIL: 1 of 21 checks outside relative tolerance 1e-06: SLS max AB A8' in out
 
 
@@ -43,17 +42,19 @@ def test_verify_json_reports_the_failure(perturbed_run, capsys):
 
     result = json.loads(capsys.readouterr().out)
     assert result['passed'] is False and result['rel_tol'] == 1e-6
-    assert {'python', 'openmdao', 'numpy', 'scipy'} <= set(result['versions'])
+    assert {'python', 'gas_table', 'numpy', 'scipy'} <= set(result['versions'])
     assert [c['quantity'] for c in result['checks'] if not c['ok']] == ['A8']
 
 
 @pytest.mark.parametrize('error, msg', [
-    (om.AnalysisError('Newton failed'), 'Newton failed'),
+    (openmdao_analysis_error, 'Newton failed'),
     (DesignConvergenceError('DESIGN failed'), 'DESIGN failed'),
     (AnchorConvergenceError('anchor failed'), 'anchor failed'),
     (InfeasibleDesignError('saturated'), 'saturated'),
 ])
 def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys, error, msg):
+    error = error() if callable(error) else error
+
     def diverge(**kwargs):
         raise error
     monkeypatch.setattr(verify, 'measure', diverge)
@@ -63,14 +64,16 @@ def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys, er
 
 
 @needs_rust
-def test_verify_passes_on_rust_and_names_the_gas_table(capsys):
-    assert cli.main(['verify', '--json', '--solver', 'rust']) == 0
+def test_verify_runs_on_rust_by_default_and_names_the_gas_table(capsys):
+    assert cli.main(['verify', '--json']) == 0
     result = json.loads(capsys.readouterr().out)
     assert result['passed'] is True
     assert {'cycle_solver', 'gas_table'} <= set(result['versions'])
 
 
+@needs_pycycle
 @pytest.mark.slow
-def test_verify_passes_on_this_install(capsys):
-    assert cli.main(['verify']) == 0
-    assert 'PASS: all 21 checks' in capsys.readouterr().out
+def test_verify_passes_on_pycycle(capsys):
+    assert cli.main(['verify', '--solver', 'pycycle']) == 0
+    out = capsys.readouterr().out
+    assert 'om-pycycle' in out and 'PASS: all 21 checks' in out

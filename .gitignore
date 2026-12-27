@@ -15,7 +15,8 @@ __pycache__/
 *_out/
 
 # Cycle decks are only committed once reviewed, and only under deck/.
-# Sweep runs drop them in the working directory.
+# Sweep runs drop them in the working directory, and run.yml in decks/.
+/decks/
 /cycle_deck_*.csv
 src/**/cycle_deck_*.csv
 # Resolved run snapshots include machine-specific absolute output paths.

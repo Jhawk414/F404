@@ -115,8 +115,8 @@ class _PanelHelpParser(argparse.ArgumentParser):
 
 def _add_solver_flags(command):
     command.add_argument(
-        '--solver', choices=['pycycle', 'rust'], default='pycycle',
-        help="solver to run (default: pycycle)")
+        '--solver', choices=['rust', 'pycycle'], default='rust',
+        help="solver to run; pycycle needs f404[pycycle] (default: rust)")
     command.add_argument(
         '--data-dir', metavar='DIR',
         help="tables for --solver rust, in place of the packaged ones "
@@ -220,7 +220,7 @@ def build_parser():
 
     check = sub.add_parser(
         'verify',
-        help="check this install reproduces the reference results (~3 s)",
+        help="check this install reproduces the reference results (under 1 s on Rust)",
         description="Solve DESIGN, and OD at sea-level static dry mil and "
                     "max AB, and compare Fn, TSFC, BPR, W, A8, T4 and T7 with "
                     "the packaged reference values to a relative tolerance. "
@@ -447,6 +447,10 @@ def main(argv=None):
             parser.error(f"invalid run config {argv[0]}:\n{_validation_errors(exc)}")
         except ValueError as exc:
             parser.error(str(exc))
+        if 'solver' not in config.model_fields_set:
+            # Files from v0.11.0 and earlier, run snapshots included, have no solver key.
+            print(f"f404: {argv[0]} has no 'solver' key, so it runs on rust. It ran on pycycle "
+                  "before v0.12.0; set 'solver' to choose one.", file=sys.stderr)
         return _run_sweep(config.sweep, parser, config, config.design, config.schedules)
 
     args = parser.parse_args(_join_negative_ranges(argv))

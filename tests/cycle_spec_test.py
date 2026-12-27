@@ -11,9 +11,12 @@ from pathlib import Path
 from types import MappingProxyType
 
 import numpy as np
+import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
 import openmdao.api as om
 import pycycle.api as pyc
-import pytest
 from pydantic import PositiveFloat
 
 from f404 import (
@@ -396,7 +399,7 @@ def test_validate_cycle_spec_rejects_invalid_models_and_modes():
 
 def test_design_rejects_schedules_when_cycle_has_none():
     with pytest.raises(ValueError, match='does not accept schedules'):
-        design(cycle=SIMPLE_TURBOJET_CYCLE, schedules={'foo': 1})
+        design(cycle=SIMPLE_TURBOJET_CYCLE, schedules={'foo': 1}, solver='pycycle')
 
 
 def test_sweep_rejects_pla_on_non_pla_cycle():
@@ -527,7 +530,7 @@ def test_extract_columns_accepts_length_one_array_from_callable():
 
 @pytest.mark.slow
 def test_simple_turbojet_design_run_point_and_sweep(tmp_path):
-    eng = design(cycle=SIMPLE_TURBOJET_CYCLE)
+    eng = design(cycle=SIMPLE_TURBOJET_CYCLE, solver='pycycle')
     assert eng.cycle is SIMPLE_TURBOJET_CYCLE
     assert eng.schedules is None
 
@@ -557,7 +560,7 @@ def test_simple_turbojet_design_run_point_and_sweep(tmp_path):
 
 @pytest.mark.slow
 def test_high_bypass_turbofan_design_run_point_and_sweep(tmp_path):
-    eng = design(cycle=HBTF_CYCLE)
+    eng = design(cycle=HBTF_CYCLE, solver='pycycle')
     assert eng.cycle is HBTF_CYCLE
     assert eng.schedules is None
 

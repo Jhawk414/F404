@@ -10,16 +10,16 @@ warnings.filterwarnings() calls in a conftest are overridden and silently do
 nothing.
 """
 from importlib import resources
+from importlib.util import find_spec
 import os
 import shutil
 import tempfile
+from types import SimpleNamespace
 
 import numpy as np
-import openmdao.api as om
 import pytest
 
 from f404.config import DesignInputs
-from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.problems import _apply_design_inputs, _apply_od_inputs, design
 
 
@@ -33,6 +33,13 @@ def has_rust():
 
 
 needs_rust = pytest.mark.skipif(not has_rust(), reason='requires the compiled f404._solver')
+HAS_PYCYCLE = bool(find_spec('openmdao') and find_spec('pycycle'))
+needs_pycycle = pytest.mark.skipif(not HAS_PYCYCLE, reason='requires f404[pycycle]')
+
+
+def openmdao_analysis_error():
+    """An OpenMDAO convergence error; skips the test without ``f404[pycycle]``."""
+    return pytest.importorskip('openmdao.api').AnalysisError('Newton failed')
 
 
 def pytest_configure(config):
@@ -50,6 +57,8 @@ def pytest_configure(config):
         workdir = os.path.join(workdir, worker)
         os.makedirs(workdir, exist_ok=True)
     os.environ['OPENMDAO_WORKDIR'] = workdir
+    if HAS_PYCYCLE:   # in pyproject.toml, pytest would fail to import it without f404[pycycle]
+        config.addinivalue_line('filterwarnings', 'ignore::openmdao.utils.om_warnings.SolverWarning')
 
 
 def pytest_collection_modifyitems(items):
@@ -62,17 +71,26 @@ def pytest_collection_modifyitems(items):
     items.sort(key=lambda item: item.get_closest_marker('slow') is None)
 
 
+@pytest.fixture(autouse=not has_rust())
+def cli_without_rust(monkeypatch):
+    """Let the CLI start in a checkout with no compiled solver, for tests that replace the solve."""
+    monkeypatch.setattr('f404.cli.get_backend', lambda solver, **tables: SimpleNamespace(
+        name=solver, versions=lambda: {'gas_table': 'none'}, **tables))
+
+
 @pytest.fixture(scope='session')
 def problem():
-    """Converged single-engine problem, OD at SLS max AB. Read-only."""
-    prob = design().prob
+    """Converged pyCycle problem, OD at SLS max AB. Read-only."""
+    pytest.importorskip('pycycle')
+    prob = design(solver='pycycle').prob
     return prob, prob.model
 
 
 @pytest.fixture(scope='session')
 def engine():
-    """A default Engine for OD calls; each restores its anchor, so share it."""
-    return design()
+    """A default pyCycle Engine for OD calls; each restores its anchor, so share it."""
+    pytest.importorskip('pycycle')
+    return design(solver='pycycle')
 
 
 @pytest.fixture(scope='session')
@@ -101,16 +119,16 @@ def rust_tables(tmp_path_factory):
     return out
 
 
-@pytest.fixture(params=['pycycle', pytest.param('rust', marks=needs_rust)])
+@pytest.fixture(params=[pytest.param('pycycle', marks=needs_pycycle), pytest.param('rust', marks=needs_rust)])
 def solver_args(request):
     """Solver keyword arguments: the test runs on each available backend."""
-    return {} if request.param == 'pycycle' else {'solver': 'rust'}
+    return {'solver': request.param}
 
 
 @pytest.fixture
 def solver_engine(request, solver_args):
     """The shared default Engine of the backend in ``solver_args``."""
-    return request.getfixturevalue('rust_engine' if solver_args else 'engine')
+    return request.getfixturevalue('rust_engine' if solver_args['solver'] == 'rust' else 'engine')
 
 
 @pytest.fixture(scope='session')
@@ -121,6 +139,10 @@ def dry_mil():
     design()'s wet max-AB step and re-solving dry. This mirrors the dry-mil
     first half of ``f404.problems._solve()``.
     """
+    om = pytest.importorskip('openmdao.api')
+    pytest.importorskip('pycycle')
+    from f404.mp_cycle import MPMixedFlowTurbofan
+
     inputs = DesignInputs()
     prob = om.Problem(reports=False)
     prob.model = mp = MPMixedFlowTurbofan()

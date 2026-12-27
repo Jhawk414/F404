@@ -61,7 +61,7 @@ def _rust(inputs, data_dir, schedules=None):
 
 def _tight_pycycle(inputs):
     """A pyCycle engine with DESIGN and OD converged to atol=1e-7."""
-    session = studio.ProblemSession(inputs)
+    session = studio.ProblemSession(inputs, solver="pycycle")
     for name in ("DESIGN", session.od_pt):
         options = session.prob.model._get_subsystem(name).nonlinear_solver.options
         options["atol"], options["rtol"] = 1e-7, 1e-14
@@ -181,7 +181,7 @@ def check_study(data_dir):
         derived={"spec_fn": studio.specific_thrust, "eta_th": studio.thermal_efficiency},
     )
     t0 = time.perf_counter()
-    pyc = studio.DesignStudy(**kwargs).run()
+    pyc = studio.DesignStudy(**kwargs, solver="pycycle").run()
     t1 = time.perf_counter()
     study = studio.DesignStudy(**kwargs, solver="rust", data_dir=data_dir)
     rust = study.run()
@@ -231,7 +231,7 @@ def _fit_problem(case, data_dir):
 
 
 def run_fit(case, solver, gradient, data_dir):
-    args = {"solver": "rust", "data_dir": data_dir} if solver == "rust" else {}
+    args = {"solver": solver, **({"data_dir": data_dir} if solver == "rust" else {})}
     return studio.calibrate(**_fit_problem(case, data_dir), gradient=gradient, **args)
 
 
@@ -252,24 +252,28 @@ def check_fits(case, rust, pyc, rust_fd, data_dir):
     assert max(out["starting objective"], out["objective after the first step"]) < 1e-4, (case, out)
 
     if case == "full":
-        assert cost_r[-1] <= cost_p[-1] * (1.0 + 1e-6), (cost_r[-1], cost_p[-1])
         same = [k for k in range(min(len(cost_r), len(cost_p))) if rel(cost_r[k], cost_p[k]) < 1e-3]
         out["split"] = next(k for k in range(len(cost_r) + 1) if k not in same)
         idle = {"mode": "dry", "throttle": 1500.0, **SLS}
         cross = {}
         for at, fit in (("Rust", rust), ("pyCycle", pyc)):
-            for solver, args in (("Rust", {"solver": "rust", "data_dir": data_dir}), ("pyCycle", {})):
+            for solver, args in (("Rust", {"solver": "rust", "data_dir": data_dir}), ("pyCycle", {"solver": "pycycle"})):
                 try:
                     row = run_point(design(fit.inputs, **args), **idle)
                     cross[at, solver] = "converges" if row["converged"] else f"fails (`{row['failure']}`)"
                 except (InfeasibleDesignError, DesignConvergenceError) as exc:
                     cross[at, solver] = f"fails (`{type(exc).__name__}`)"
         out["idle"] = cross
+        at_pyc = cost_p[-1]
         if "fails" not in cross["pyCycle", "Rust"]:
             again = studio.calibrate(studio.load_targets(TARGETS).targets, list(pyc.parameters), base=pyc.inputs,
                                      max_iter=0, regularization=0.0, solver="rust", data_dir=data_dir)
             out["data objective at pyCycle's final point"] = rel(again.history["data_cost"][-1], pyc.history["data_cost"][-1])
             assert out["data objective at pyCycle's final point"] < 1e-4, out
+            # pyCycle's own value carries more solver error than the limit below (ADR-0017 section 6).
+            at_pyc = again.history["data_cost"][-1] + pyc.history["reg_cost"][-1]
+            out["Rust's final objective minus pyCycle's, both scored on Rust"] = float(cost_r[-1] / at_pyc - 1.0)
+        assert cost_r[-1] <= at_pyc * (1.0 + 1e-6), (cost_r[-1], at_pyc)
         return out
 
     out["final parameters"] = rel(rust.x_final, pyc.x_final)

@@ -194,7 +194,7 @@ def test_synthetic_lm_convergence_bounds_regularization_and_save(monkeypatch, tm
         _make_target(name='t2', output='y2', value=1.0, sigma=0.1, units=None),
     ]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.2), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.2), cycle=fake_cycle, solver='pycycle',
     )
     assert res.converged
     assert abs(res.x_final[0] - 2.0) < 1e-4
@@ -205,7 +205,7 @@ def test_synthetic_lm_convergence_bounds_regularization_and_save(monkeypatch, tm
         targets,
         ['a', studio.ParameterSpec(name='b', upper=0.5)],
         base=FakeInputs(a=0.5, b=0.2),
-        cycle=fake_cycle,
+        cycle=fake_cycle, solver='pycycle',
     )
     assert res_bnd.converged
     assert res_bnd.x_final[1] == pytest.approx(0.5, abs=1e-6)
@@ -215,7 +215,7 @@ def test_synthetic_lm_convergence_bounds_regularization_and_save(monkeypatch, tm
         targets,
         [studio.ParameterSpec(name='a', prior=0.0), studio.ParameterSpec(name='b', prior=0.0)],
         base=FakeInputs(a=0.5, b=0.2),
-        cycle=fake_cycle,
+        cycle=fake_cycle, solver='pycycle',
         regularization=1000.0,
     )
     assert np.linalg.norm(res_reg.x_final) < 0.5
@@ -285,7 +285,7 @@ def test_synthetic_lm_drops_unconverged_and_rejects_infeasible(monkeypatch):
         ),
     ]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
     )
     assert res.x_final[0] <= 1.5
     assert abs(res.x_final[0] - 1.2) < 1e-3
@@ -304,7 +304,7 @@ def test_lm_all_trials_rejected_reports_stall_not_converged(monkeypatch):
     )
     targets = [_make_target(name='t1', output='y1', value=4.0, sigma=0.1, units=None)]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
     )
     assert res.converged is False
     assert res.termination in ('stalled', 'damping_max')
@@ -330,7 +330,7 @@ def test_lm_rejects_trial_value_error(monkeypatch):
     monkeypatch.setattr(studio.calibration, 'ProblemSession', ValueErrSession)
     targets = [_make_target(name='t1', output='y1', value=3.0, sigma=0.1, units=None)]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
     )
     assert res.x_final[0] <= 1.2
 
@@ -352,7 +352,7 @@ def test_lm_compares_cost_on_common_target_set(monkeypatch):
         _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
     ]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, max_iter=1,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle', max_iter=1,
     )
     assert res.x_final[0] > 0.5
     by_name = {r['target']: r for r in res.residuals.to_dicts()}
@@ -375,7 +375,7 @@ def test_lm_swapped_converged_set_rejected(monkeypatch):
         _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
     ]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
     )
     assert res.converged is False
     assert res.x_final[0] == pytest.approx(0.5)
@@ -389,7 +389,7 @@ def test_lm_nan_jacobian_raises_descriptive_error(monkeypatch):
     targets = [_make_target(name='t_nan', output='y1', value=2.0, sigma=0.1, units=None)]
     with pytest.raises(RuntimeError, match="target 't_nan'.*parameter 'b'"):
         studio.calibrate(
-            targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+            targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
         )
 
 
@@ -448,6 +448,7 @@ def test_raw_overrides_saved_and_callable_units_rejected(monkeypatch, tmp_path):
         [studio.ParameterSpec(name='DESIGN.raw.p', lower=1.0, upper=10.0)],
         base=FakeInputs(),
         cycle=FakeCycle(),
+        solver='pycycle',
     )
     assert res.converged
     assert res.raw_overrides == {'DESIGN.raw.p': pytest.approx(3.5, abs=1e-4)}
@@ -530,7 +531,7 @@ def test_unknown_parameter_validated_before_solve(monkeypatch):
     FakeInputs, fake_cycle = _patch_synthetic_session(monkeypatch, eval_fn)
     targets = [_make_target(name='t1', output='y1', value=1.0, sigma=0.1, units=None)]
     with pytest.raises(ValueError, match="unknown calibration parameter 'nonexistent'"):
-        studio.calibrate(targets, ['nonexistent'], base=FakeInputs(), cycle=fake_cycle)
+        studio.calibrate(targets, ['nonexistent'], base=FakeInputs(), cycle=fake_cycle, solver='pycycle')
 
 
 def test_lm_ftol_after_rejected_trials_does_not_falsely_converge(monkeypatch):
@@ -551,7 +552,7 @@ def test_lm_ftol_after_rejected_trials_does_not_falsely_converge(monkeypatch):
         _make_target(name='t2', output='y2', value=0.0, sigma=0.1, units=None, condition=od_cond),
     ]
     res = studio.calibrate(
-        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle,
+        targets, ['a', 'b'], base=FakeInputs(a=0.5, b=0.0), cycle=fake_cycle, solver='pycycle',
         ftol=1e-4, xtol=1e-12, max_iter=5,
     )
     assert res.converged is False
@@ -625,7 +626,7 @@ def test_f404_targets_file_end_to_end(tmp_path, solver_args):
     out_dir = studio.save_calibration(res, tmp_path / 'f404_cal')
     assert (out_dir / 'calibrated_design.yml').is_file()
     summary = yaml.safe_load((out_dir / 'summary.yml').read_text(encoding='utf-8'))
-    assert summary['solver'] == solver_args.get('solver', 'pycycle')
+    assert summary['solver'] == solver_args['solver']
     assert (summary['gas_table_sha256'] is None) == (summary['solver'] == 'pycycle')
 
 
@@ -633,7 +634,7 @@ def test_f404_targets_file_end_to_end(tmp_path, solver_args):
 def test_calibration_multi_topology_simple_turbojet():
     tj_spec = _make_turbojet_spec()
     truth = tj_spec.inputs_model(comp_PR=14.0)
-    sess = studio.ProblemSession(truth, cycle=tj_spec)
+    sess = studio.ProblemSession(truth, cycle=tj_spec, solver='pycycle')
     eng = sess.solve_engine(truth)
     opr_target = float(eng.prob.get_val('DESIGN.perf.OPR').item())
     targets = [
@@ -645,6 +646,7 @@ def test_calibration_multi_topology_simple_turbojet():
         base=tj_spec.inputs_model(comp_PR=12.5),
         cycle=tj_spec,
         gradient='analytic',
+        solver='pycycle',
     )
     assert res.converged
     assert abs(res.x_final[0] - 14.0) < 1e-3

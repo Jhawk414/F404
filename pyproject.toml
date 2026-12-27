@@ -5,7 +5,7 @@ requires = ["setuptools>=77", "setuptools-scm>=8", "setuptools-rust>=1.10"]
 [project]
 name = "f404"
 dynamic = ["version"]
-description = "GE F404 mixed-flow, afterburning turbofan cycle model built on pyCycle and OpenMDAO"
+description = "GE F404 mixed-flow, afterburning turbofan cycle model with a bundled Rust solver, derived from NASA pyCycle"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE.txt", "NOTICE.txt", "THIRD_PARTY_LICENSES.txt"]
@@ -14,14 +14,9 @@ authors = [
     { name = "Ryan Medlin" },
 ]
 dependencies = [
-    "openmdao>=3.17.0",
-    # 4.4.1 is the first release F404 runs on unpatched (ADR-0008).
-    "om-pycycle>=4.4.1",
-    # numpy arrives transitively via openmdao, but f404 imports it
-    # directly, so it is declared rather than relied on.
-    "numpy",
-    # Same as numpy: openmdao requires it, and calibrate() imports it directly.
-    "scipy",
+    # The oldest numpy and scipy tested, on Python 3.9 with the Rust solver only.
+    "numpy>=1.21",
+    "scipy>=1.7",
     # f404 only: the f404 command's --help is rendered as rounded
     # panels. Falls back to plain text when output isn't a terminal.
     "rich",
@@ -30,6 +25,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The second solver backend, and what most of the test suite compares against.
+pycycle = [
+    "openmdao>=3.17.0",
+    # 4.4.1 is the first release F404 runs on unpatched (ADR-0008).
+    "om-pycycle>=4.4.1",
+]
 test = [
     # pythonpath ini needs 7+.
     "pytest>=7.0",
@@ -39,7 +40,7 @@ test = [
 ]
 pandas = ["pandas"]
 plot = ["matplotlib"]
-all = ["f404[test,pandas,plot]"]
+all = ["f404[test,pandas,plot,pycycle]"]
 
 [project.scripts]
 f404 = "f404.cli:main"
@@ -109,7 +110,7 @@ filterwarnings = [
     # the linesearch then pulls back. Expected, and loud enough to bury real
     # output: ~80 per run of this suite.
     "ignore::RuntimeWarning",
-    "ignore::openmdao.utils.om_warnings.SolverWarning",
+    # conftest.py adds OpenMDAO's SolverWarning when f404[pycycle] is installed.
     # OpenMDAO hands back length-1 arrays; float() on them is deprecated and
     # will raise in a future NumPy. Reads go through sweep_utils._scalar —
     # promote the deprecation so a new bare float() can't slip back in.

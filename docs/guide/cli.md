@@ -7,7 +7,7 @@ Activate your environment to run the commands below, or prefix them with
 `uv run --locked --extra all`.
 
 ```bash
-f404 run.yml                    # run the committed YAML grid; decks in deck/
+f404 run.yml                    # run the committed YAML grid; decks in decks/
 f404 --example-yaml             # print a runnable commented example
 f404 sweep                      # dry + wet, default grid, decks in the cwd
 f404 sweep --mode wet           # one mode only
@@ -15,31 +15,35 @@ f404 sweep --mach 0             # static only (flown at Mach 0.001)
 f404 sweep --alt 0 --dts -20,20,10   # one altitude, a dTs range
 f404 design                     # solve and print DESIGN, and OD at mil and max AB
 f404 compare old.csv new.csv    # % change of every deck column, new vs old
-f404 verify                     # check the install reproduces the reference (~3 s)
-f404 verify --solver rust       # run on the Rust solver (also sweep, design)
+f404 verify                     # check the install reproduces the reference (under 1 s)
+f404 verify --solver pycycle    # run on pyCycle (also sweep, design)
 f404 --help                     # and `f404 sweep --help`, `f404 design --help`
                                 # (rich panels; plain argparse text for usage errors)
 ```
 
 ## Choosing the solver
 
-`sweep`, `design` and `verify` run on pyCycle by default. `--solver rust` runs
-them on the Rust solver, which writes the default 1,584-point dry and wet decks
-in under a second once Python has started.
+`sweep`, `design` and `verify` run on the bundled Rust solver, which writes the
+default 1,584-point dry and wet decks in under a second once Python has started.
+`--solver pycycle` runs them on NASA's pyCycle instead, which takes 10 to 20
+minutes per mode for the same decks. It needs an extra:
 
 ```bash
-f404 verify --solver rust
-f404 sweep --solver rust --out /tmp/rust1
+uv sync --extra pycycle          # from a checkout; or: pip install -e ".[pycycle]"
+f404 verify --solver pycycle
+f404 sweep --solver pycycle --out /tmp/pyc1
 ```
 
-The Rust solver and its tables ship inside `f404`, so there is nothing else to
-install. To run on other tables, pass a gas table, or a directory holding
+If the solver you asked for is missing, the command exits 2. It never runs the
+other one instead.
+
+The Rust solver's tables ship inside `f404`. To run on other tables, pass a gas table, or a directory holding
 `air_jeta_f404.gtgas`, `atm_us1976.json` and `f404_maps.json`. If a file is
 missing, the command exits 2 before it writes anything.
 
 | Flag | YAML key | Meaning | Default |
 |---|---|---|---|
-| `--solver` | `solver` | `pycycle` or `rust` | `pycycle` |
+| `--solver` | `solver` | `rust` or `pycycle` | `rust` |
 | `--data-dir DIR` | `data_dir` | directory with tables to use instead of the packaged ones | `F404_DATA_DIR`, if set |
 | `--gas-table FILE` | `gas_table` | gas table to use instead of the packaged one or the one in that directory | `F404_GAS_TABLE`, if set |
 
@@ -50,7 +54,11 @@ directory is recorded together with the gas table loaded from it. Packaged table
 are not recorded, so unset `F404_DATA_DIR` and `F404_GAS_TABLE` before you rerun a
 snapshot that lacks `data_dir`.
 
-Rust decks have an extra `off_table` column. It names the tables that a
+A run file with no `solver` key runs on Rust and prints a notice. Snapshots from
+v0.11.0 and earlier have no such key, and pyCycle solved them. Add
+`solver: pycycle` at the top level to rerun one as it was.
+
+Rust decks have an `off_table` column that pyCycle decks lack. It names the tables that a
 converged point extrapolates, or says `none`. Its `failure` tags are more
 specific than pyCycle's, for example `not_converged:balance.nozzle area`.
 
@@ -59,9 +67,10 @@ specific than pyCycle's, for example `not_converged:balance.nozzle area`.
 Pass a single `.yml` or `.yaml` filename: `f404 run.yml`. Extra arguments are
 rejected; edit the file to change settings. The committed
 [`run.yml`](https://github.com/Jhawk414/F404/blob/main/run.yml) reproduces the
-default dry and wet grids, with output in `deck/`.
+default dry and wet grids, with output in `decks/`.
 
 ```yaml
+solver: rust
 sweep:
   mode: both
   mach: [0.001, 0.2, 0.4, 0.6, 0.8, 0.95]
@@ -70,7 +79,7 @@ sweep:
   throttle:
     dry: "2500,3100,200"
     wet: "2984.20,3584.20,200"
-  out: deck
+  out: decks
 ```
 
 Every key shown is required (`solver` is optional, see above), including both `throttle` keys even when running
@@ -161,8 +170,7 @@ f404 custom.yml
 The example writes a small grid to `deck/example/`; it is distinct from the
 full default envelope in the committed `run.yml`. `--example-yaml` runs without
 a subcommand. Existing `sweep`, `design`, and `compare` commands remain available.
-Help and validation import OpenMDAO eagerly, but no model is built or solved
-until inputs and snapshot writes succeed.
+No model is built or solved until inputs and snapshot writes succeed.
 
 ## `f404 sweep`
 
@@ -183,6 +191,7 @@ Every requested point is a row, failed ones included
   - `bound:<state>`: a balance state saturated at its bound;
   - `target`: T4/T7 missed;
   - `eff_range`: active combustion efficiency non-finite or `<= 0`;
+  - on Rust, `<code>:<variable>`, for example `not_converged:balance.nozzle area`;
   - `table_range`: converged pyCycle station `P` or `T` fell outside `air_jeta_f404.npz` bounds (ADR-0018).
 - `df[df.converged]` is the converged deck.
 
@@ -234,10 +243,10 @@ evenly (so the sweep would silently stop short of `max`), an unusable
 
 ## `f404 design`
 
-Sizes the engine and prints the DESIGN result tables, then those of `OD` at
-mil (dry) and at max AB at sea-level static, without sweeping. There is one engine, so
-there is no `--mode`. On Rust the three points share one table of the deck's
-outputs, instead of pyCycle's component tables. Three flags override the targets:
+Sizes the engine and prints the DESIGN point, and `OD` at mil (dry) and at max AB
+at sea-level static, without sweeping. There is one engine, so there is no
+`--mode`. The three points share one table of the deck's outputs. On pyCycle, each
+point prints its own component tables. Three flags override the targets:
 
 - `--fn-target`: dry mil sizing thrust.
 - `--mil-tt4`: core burner exit temperature.
@@ -300,11 +309,13 @@ f404 compare old.csv new.csv --cols Fn,TSFC,BPR --changed-only
 
 ## `f404 verify`
 
-Checks that an install reproduces the model, in about 3 s. It solves DESIGN,
+Checks that an install reproduces the model, in under a second (about 3 s on
+pyCycle). It solves DESIGN,
 then OD at sea-level static dry mil and max AB, and compares Fn, TSFC, BPR, W,
 A8, T4 and T7 at each point with `src/f404/verify_reference.json` (shipped
-with the package) to a relative tolerance of 1e-6. Output: the solver,
-Python, OpenMDAO, NumPy, SciPy and platform versions (on Rust, also the start of
+with the package) to a relative tolerance of 1e-6. pyCycle produced those values,
+so on Rust this also checks the two solvers against each other. Output: the
+solver, Python, NumPy, SciPy and platform versions (on Rust, also the start of
 the gas table's SHA-256), one row per check (value,
 expected, relative difference, PASS or FAIL) and a summary line.
 
@@ -323,4 +334,4 @@ f404 verify --json
   [ADR-0004](https://github.com/Jhawk414/F404/blob/main/docs/adr/0004-verify-install-check.md).
 - **Updating the reference.** Only when a change to the model is meant to
   move these numbers: copy the `value` fields of `f404 verify --json` into
-  `verify_reference.json`, in the same PR, and say there why they moved.
+  `verify_reference.json` (from `--solver pycycle`), in the same PR, and say there why they moved.

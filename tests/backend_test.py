@@ -31,14 +31,17 @@ def test_invalid_solver_and_pycycle_arg_rejection(monkeypatch):
     # Exported env vars must be ignored when solver='pycycle'.
     monkeypatch.setenv("F404_DATA_DIR", "/nonexistent")
     monkeypatch.setenv("F404_GAS_TABLE", "/nonexistent/x.gtgas")
+    pytest.importorskip("pycycle")
     assert get_backend("pycycle").name == "pycycle"
 
 
 def test_missing_extension_error_says_how_to_build_it(monkeypatch):
     monkeypatch.delattr(f404, "_solver", raising=False)
     monkeypatch.setitem(sys.modules, "f404._solver", None)
+    # The default solver, and an error even where pyCycle is installed and could run instead.
     with pytest.raises(ImportError, match="uv sync --extra all") as excinfo:
-        get_backend("rust")
+        design()
+    assert "solver='pycycle'" in str(excinfo.value) and "f404[pycycle]" in str(excinfo.value)
     assert "pip install cycle-solver" not in str(excinfo.value)
 
 
@@ -69,10 +72,33 @@ def test_packaged_tables_match_the_override_files(monkeypatch, rust_tables, tmp_
 
 
 @needs_rust
+def test_pycycle_only_features_name_the_solver_and_the_extra():
+    from f404 import studio
+    from f404.problems import F404CycleSpec
+
+    class _CustomSpec(F404CycleSpec):
+        name = "custom_dummy"
+
+    eng = design()
+    assert eng.backend.name == "rust"
+    path, custom = "DESIGN.burner.dPqP", _CustomSpec()
+    for error, call in (
+        (AttributeError, lambda: eng.prob),
+        (NotImplementedError, lambda: design(cycle=custom)),
+        (NotImplementedError, lambda: studio.DesignStudy(cycle=custom).run()),
+        (ValueError, lambda: studio.DesignStudy(cases=[{path: 0.08}])),
+        (ValueError, lambda: studio.jacobian(eng, [path], ["Fn"])),
+        (ValueError, lambda: studio.jacobian(eng, ["hpc_PR"], [path])),
+        (TypeError, lambda: studio.DesignStudy(derived={"x": lambda prob, pt: 1.0})),
+    ):
+        with pytest.raises(error) as excinfo:
+            call()
+        assert "solver='pycycle'" in str(excinfo.value) and "f404[pycycle]" in str(excinfo.value)
+
+
+@needs_rust
 def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
     eng = design(solver="rust")
-    with pytest.raises(AttributeError, match="does not expose an OpenMDAO Problem"):
-        _ = eng.prob
 
     # verify.measure() works identically on RustBackend.
     measured = measure(solver="rust")
@@ -96,15 +122,6 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
     assert "off_table" in deck
     reloaded = Deck.read_csv(tmp_path / "cycle_deck_dry.csv")
     assert list(reloaded["off_table"]) == list(deck["off_table"])
-
-    # Custom CycleSpec without a Rust builder raises NotImplementedError.
-    from f404.problems import F404CycleSpec
-
-    class _CustomSpec(F404CycleSpec):
-        name = "custom_dummy"
-
-    with pytest.raises(NotImplementedError, match="custom_dummy"):
-        design(cycle=_CustomSpec(), solver="rust")
 
     # max_Tt7 below Tt6 raises MaxTt7TooLowError.
     with pytest.raises(MaxTt7TooLowError):

@@ -1,6 +1,6 @@
 # ADR-0017: Gradients, studio, and calibration on the Rust backend
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR-0019](0019-rust-solver-packaging.md): the studio defaults to `solver="rust"`.
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#8](https://github.com/Jhawk414/F404/issues/8), [#25](https://github.com/Jhawk414/F404/issues/25).
@@ -98,7 +98,7 @@ Every comparison uses the same gas table. "Relative to row scale" divides by the
 | `DESIGN`-only F404 fit | Final parameters, residuals, objective, and SVD match pyCycle |
 | Synthetic fit with `DESIGN`, dry, and wet targets | Same, and both recover the known parameters |
 | Analytic and finite-difference fits on Rust | Final parameters match |
-| Full `f404_targets.yml` | Start and first accepted step match. Report the iteration and cause where the paths split. Rust's final objective is no higher than pyCycle's |
+| Full `f404_targets.yml` | Start and first accepted step match. Report the iteration and cause where the paths split. Rust's final objective is no higher than pyCycle's, with both final points scored on Rust (amended by [ADR-0019](0019-rust-solver-packaging.md) section 8) |
 | Existing pyCycle behavior | Full test suite passes; `f404 verify` and committed decks unchanged |
 
 The last calibration row is a check on this file, not a general property. Two local fits that split at an unsolvable point can stop anywhere. Compare the objectives again at each solver's final point wherever the other solver converges there.

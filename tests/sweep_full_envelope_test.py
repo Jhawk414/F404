@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
 from f404 import sweep_full_envelope as sfe, sweep_utils as su
 from f404.config import DesignInputs, PlaSchedule
 from f404.deck import Deck
@@ -220,7 +222,7 @@ def test_a_sweep_holds_the_temperatures_the_engine_was_built_with(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     # An engine built with custom targets and handed in via engine= must keep
     # its own mil Tt4 in the wet sweep, not the module default (3100 R).
-    engine = design(DesignInputs(mil_Tt4=3000.))
+    engine = design(DesignInputs(mil_Tt4=3000.), solver='pycycle')
 
     wet = sweep(engine, mode='wet', mach=0, alt=0, dts=0, throttle=3608.)
 
@@ -255,7 +257,7 @@ def test_a_dry_sweep_does_not_steer_a_later_wet_sweep(engine):
     # Take `alone` from a fresh design() so the baseline cannot share a
     # dry-polluted cache left by an earlier test on this worker.
     grid = dict(mach=0.001, alt=0, dts=0)
-    alone = sweep(design(), mode='wet', throttle=engine.inputs.max_Tt7, **grid)
+    alone = sweep(design(solver='pycycle'), mode='wet', throttle=engine.inputs.max_Tt7, **grid)
     sweep(engine, mode='dry', throttle=engine.inputs.mil_Tt4, **grid)
 
     repeated = sweep(engine, mode='wet', throttle=engine.inputs.max_Tt7, **grid)
@@ -280,7 +282,7 @@ def test_both_modes_sweep_one_problem_and_survive_a_failed_point(tmp_path, monke
     monkeypatch.setattr(su, 'SWEEP_MAXITER', 5)
     results = run_sweeps('both', alts=[0.], dTs_vals=[0.],
                          dry_powers=[3100., 800.], wet_powers=[3584.2],
-                         machs=[0.001], out_dir=tmp_path)
+                         machs=[0.001], out_dir=tmp_path, solver='pycycle')
 
     # Converged plus failed rows are the whole attempted grid (#27).
     assert list(results['dry']['converged']) == [True, False]

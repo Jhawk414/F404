@@ -12,7 +12,7 @@ from types import MappingProxyType
 import numpy as np
 
 from f404._constants import _pycycle_analysis_errors
-from f404.backend import _check_field_names, _off_table_token, get_backend
+from f404.backend import PYCYCLE_HINT, _check_field_names, _off_table_token, get_backend
 from f404.cycle_spec import CycleSpec, extract_columns
 from f404.problems import (
     F404_CYCLE,
@@ -63,7 +63,7 @@ def _check_derived(derived, solver):
         if solver == 'rust' and _accepts(fn, 1) is False:
             raise TypeError(
                 f"derived[{name!r}] must take one positional argument with solver='rust': a "
-                "read-only mapping of named outputs. (prob, pt) needs solver='pycycle'."
+                f"read-only mapping of named outputs. For (prob, pt), {PYCYCLE_HINT}."
             )
 
 
@@ -109,7 +109,7 @@ class ProblemSession:
     """
 
     def __init__(self, base_inputs=None, *, schedules=None, cycle: CycleSpec = F404_CYCLE,
-                 solver='pycycle', data_dir=None, gas_table=None, _backend=None):
+                 solver='rust', data_dir=None, gas_table=None, _backend=None):
         self.backend = _backend or get_backend(solver, data_dir=data_dir, gas_table=gas_table)
         validated_inputs, validated_schedules = _validate_cycle_args(
             cycle, base_inputs, schedules,

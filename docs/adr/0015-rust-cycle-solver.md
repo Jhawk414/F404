@@ -1,6 +1,6 @@
 # ADR-0015: Rust cycle solver and multi-wave migration plan
 
-**Status:** Accepted
+**Status:** Accepted. Waves 1 to 4 are done except the v0.12.0 release: Rust is the default solver ([ADR-0019](0019-rust-solver-packaging.md)).
 **Date:** 2026-12-25
 **Deciders:** @Jhawk414
 **Issues:** Related: [#106](https://github.com/Jhawk414/F404/issues/106).

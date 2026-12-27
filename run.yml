@@ -1,4 +1,5 @@
 # Full-envelope sweep using the calibrated default grid.
+solver: rust # optional; rust or pycycle (needs f404[pycycle], as used for the reference decks in deck/)
 sweep:
   mode: both # required; dry, wet, or both
   mach: [0.001, 0.2, 0.4, 0.6, 0.8, 0.95] # required; number, min,max,step string, or numeric list (Mach)
@@ -7,4 +8,4 @@ sweep:
   throttle: # required; dry and wet axes, number, range string, or numeric list (degR)
     dry: [3100, 2900, 2700, 2500] # required dry Tt4 levels
     wet: [3584.20, 3384.20, 3184.20, 2984.20] # required wet Tt7 levels
-  out: deck # required output directory
+  out: decks # required output directory

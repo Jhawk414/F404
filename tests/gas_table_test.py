@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from conftest import needs_pycycle
 from f404.gas_table import (
     F404_GAS_TABLE_KEYS,
     F404_GAS_TABLE_P_SLICE,
@@ -108,6 +109,7 @@ class _StubProblem:
         return np.array([1.0])
 
 
+@needs_pycycle
 def test_out_of_table_pt_guard_and_scope():
     """P/T guard flags out-of-crop stations on F404 and skips other tables."""
     f404_table = load_f404_gas_table()
@@ -151,6 +153,7 @@ def test_out_of_table_pt_guard_and_scope():
     assert out_of_table_pt(_PartialStub(f404_table), "OD") is None
 
 
+@needs_pycycle
 @pytest.mark.slow
 def test_table_matches_cea_between_points():
     """Bundled table agrees with pyCycle CEA within 0.5 J/(kg K) in S between knots.
