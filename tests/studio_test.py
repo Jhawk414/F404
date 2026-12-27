@@ -5,22 +5,18 @@ from types import MappingProxyType, SimpleNamespace
 import warnings
 
 import numpy as np
-import openmdao.api as om
-from openmdao.utils.units import convert_units
-import pycycle.api as pyc
 import pytest
 import yaml
 from pydantic import PositiveFloat
 
-from conftest import needs_rust
+from conftest import needs_pycycle, needs_rust
 from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, run_point, studio
 from f404.backend import _UNITS, _command_slopes, _unit_conversion
 from f404.config import Efficiency, PressureRatio, StrictModel
-from f404.engine_model import _scalar
 from f404.problems import F404_CYCLE
 from f404.studio.sensitivities import _guarded_elasticity, _pla_derivatives_wrt_targets
 from f404.studio.session import _bind_derived
-from f404.sweep_utils import DIAGNOSTIC_COLUMNS, STATIC_MN, SweepRunner
+from f404.sweep_utils import DIAGNOSTIC_COLUMNS, STATIC_MN, SweepRunner, _scalar
 
 
 def _load_turbojet_cycle():
@@ -32,6 +28,7 @@ def _load_turbojet_cycle():
 
 
 def _make_turbojet_spec():
+    pyc = pytest.importorskip('pycycle.api')
     Turbojet = _load_turbojet_cycle()
 
     class TJInputs(StrictModel):
@@ -165,7 +162,7 @@ def test_design_study_validation_errors():
 def test_design_study_rejects_unpicklable_derived_for_parallel():
     study = studio.DesignStudy(
         vary={'hpc_PR': [6.5]},
-        derived={'bad': lambda prob, pt: 1.0},
+        derived={'bad': lambda outputs: 1.0},
     )
     with pytest.raises(TypeError, match='picklable'):
         study.run(workers=2)
@@ -207,6 +204,7 @@ def test_command_slopes_stay_in_the_schedule_segment():
 
 
 def test_rust_unit_table_matches_openmdao():
+    convert_units = pytest.importorskip('openmdao.utils.units').convert_units
     defaults = {'Fn': 'lbf', 'W': 'lbm/s', 'TSFC': 'lbm/h/lbf', 'Ps3': 'psi', 'T4': 'degR',
                 'LP_Nmech': 'rpm', 'A8': 'inch**2', 'V9': 'ft/s'}
     for column, default in defaults.items():
@@ -246,6 +244,7 @@ def test_derived_functions_select_their_argument_form():
 
 
 def test_sweep_runner_diagnostics_opt_in_captures_before_rollback():
+    om = pytest.importorskip('openmdao.api')
     class FakeRes:
         def get_norm(self):
             return 42.5
@@ -328,6 +327,8 @@ def test_save_study_writes_csv_and_resolved_yaml(tmp_path):
     meta = yaml.safe_load(yml_path.read_text(encoding='utf-8'))
     assert meta['cycle'] == 'f404'
     assert meta['cases'] == [{'hpc_PR': 6.0}, {'hpc_PR': 6.5}]
+    assert meta['solver'] == 'rust'
+    assert studio.DesignStudy(solver='pycycle').resolved_config()['solver'] == 'pycycle'
 
 
 def test_derived_metrics_on_solved_engine(engine):
@@ -565,6 +566,7 @@ def test_design_study_raw_override_does_not_leak(engine):
             {'DESIGN.burner.dPqP': 0.08},
             {},
         ],
+        solver='pycycle',
     )
     dk1 = study.run(workers=1)
     dk2 = study.run(workers=2)
@@ -576,12 +578,14 @@ def test_design_study_raw_override_does_not_leak(engine):
         np.testing.assert_array_equal(dk1[col], dk2[col])
 
 
+@needs_pycycle
 @pytest.mark.slow
 def test_design_study_fresh_problem_failure_diagnostics():
     study = studio.DesignStudy(
         cases=[{'fn_target': 11000.0, 'max_Tt7': 1000.0},
                {'fn_target': 25000.0, 'mil_Tt4': 2800.0, 'max_Tt7': 1000.0}],
         diagnostics=True,
+        solver='pycycle',
     )
     dk = study.run(workers=1)
     assert dk['converged'][0] == False  # noqa: E712
@@ -598,6 +602,7 @@ def test_design_study_runs_on_second_topology():
     study = studio.DesignStudy(
         vary={'comp_PR': [12.5, 13.5]},
         cycle=tj_spec,
+        solver='pycycle',
         od_points=[{'name': 'part', 'alt': 0.0, 'mach': STATIC_MN, 'dts': 0.0, 'throttle': 10000.0}],
     )
     dk = study.run(workers=1)
@@ -606,13 +611,14 @@ def test_design_study_runs_on_second_topology():
     assert 'in_comp_PR' in dk and 'OPR' in dk
 
 
+@needs_pycycle
 @pytest.mark.slow
 def test_problem_session_matches_fresh_design_bit_for_bit():
     from f404.studio.session import ProblemSession
 
     # Run fresh design() first so any failure separates cold-start vs session state.
-    fresh = design(DesignInputs(hpc_PR=5.5))
-    session = ProblemSession(DesignInputs())
+    fresh = design(DesignInputs(hpc_PR=5.5), solver='pycycle')
+    session = ProblemSession(DesignInputs(), solver='pycycle')
     # Dirty the session with the base case first, then re-solve hpc_PR=5.5.
     session.solve_engine(DesignInputs(hpc_PR=6.5))
     eng = session.solve_engine(DesignInputs(hpc_PR=5.5))

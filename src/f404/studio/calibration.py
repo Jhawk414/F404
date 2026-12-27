@@ -188,7 +188,7 @@ class CalibrationResult:
     wall_time_s: float
     gradient_mode: str
     raw_overrides: Optional[dict[str, float]] = None
-    solver: str = 'pycycle'
+    solver: str = 'rust'
     gas_table_sha256: Optional[str] = None  # Rust only
 
     def summary(self) -> str:
@@ -444,7 +444,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
               gtol: float = 1e-6, damping_init: float = 1e-2,
               damping_max: float = 1e8, gradient: str = 'analytic',
               fd_step: float = 1e-4, derived=None,
-              svd_rtol: float = 1e-3, solver: str = 'pycycle', data_dir=None,
+              svd_rtol: float = 1e-3, solver: str = 'rust', data_dir=None,
               gas_table=None) -> CalibrationResult:
     """Fit cycle parameters to weighted targets via bounded Levenberg-Marquardt.
 

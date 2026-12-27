@@ -190,7 +190,7 @@ class DesignStudy:
     def __init__(self, base=None, *, vary=None, cases=None, od_points=None,
                  cycle: CycleSpec = F404_CYCLE, schedules=None,
                  derived=None, diagnostics=False,
-                 solver='pycycle', data_dir=None, gas_table=None):
+                 solver='rust', data_dir=None, gas_table=None):
         if solver not in SUPPORTED_SOLVERS:
             raise ValueError(f"solver must be one of {SUPPORTED_SOLVERS}, got {solver!r}")
         if vary is not None and cases is not None:
@@ -359,9 +359,9 @@ class DesignStudy:
             'od_points': [dict(p) for p in self.od_points],
             'derived': list(self.derived),
             'diagnostics': self.diagnostics,
+            'solver': self.solver,   # not written for pycycle before v0.12.0
         }
-        if self.solver != 'pycycle':
-            payload['solver'] = self.solver
+        if self.solver == 'rust':
             payload['gas_table_sha256'] = self._gas_table_sha256   # None before run()
         if self.schedules is not None:
             payload['schedules'] = self.schedules.model_dump(mode='json')

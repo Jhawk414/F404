@@ -10,8 +10,11 @@ differences in BLAS/LAPACK across platforms.
 """
 from types import SimpleNamespace
 
-import openmdao.api as om
 import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
+import openmdao.api as om
 
 import f404
 from f404 import problems as problems_mod
@@ -88,7 +91,7 @@ def test_max_ab_target_at_or_below_the_augmentor_inlet_is_rejected():
     # as dry. design() promises max AB, so it must raise rather than
     # hand back a dry engine with no error.
     with pytest.raises(MaxTt7TooLowError, match=r'max_Tt7 must exceed .* Tt6 = 150\d\.\d R'):
-        design(DesignInputs(max_Tt7=1500.))
+        design(DesignInputs(max_Tt7=1500.), solver='pycycle')
 
 
 def test_design_is_sized_at_the_sweeps_static_mach():
@@ -239,7 +242,7 @@ def test_every_design_input_moves_the_solved_engine(problem):
 @pytest.mark.slow
 def test_hp_power_extraction_loads_the_hp_spool(problem):
     base, _ = problem
-    prob = design(DesignInputs(HPX=250.)).prob
+    prob = design(DesignInputs(HPX=250.), solver='pycycle').prob
 
     def ratio(path):
         return _scalar(prob.get_val(path)) / _scalar(base.get_val(path))
@@ -263,7 +266,7 @@ def test_hp_power_extraction_loads_the_hp_spool(problem):
 ])
 def test_design_validates_its_inputs_before_building_anything(inputs):
     with pytest.raises(ValueError, match='fan_eff'):
-        design(inputs)
+        design(inputs, solver='pycycle')
 
 
 @pytest.mark.slow
@@ -271,7 +274,7 @@ def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
     # 1800 R sits above Tt6 (~1502 R) and below both MIL_Tt4 (3100 R) and the
     # default PlaSchedule.min_ab_Tt7 (1900 R), so it is a valid min-AB setting
     # that still burns augmentor fuel.
-    eng = design(DesignInputs(max_Tt7=1800.0))
+    eng = design(DesignInputs(max_Tt7=1800.0), solver='pycycle')
     od = eng.prob.model.od_pt
     assert eng.inputs.max_Tt7 == 1800.0
     assert _scalar(eng.prob.get_val(f'{od}.afterburner.Fl_O:tot:T', units='degR')) == pytest.approx(1800.0, abs=0.05)
@@ -282,7 +285,7 @@ def test_design_allows_valid_temperature_only_engine_below_default_min_ab_tt7():
 def test_a_lower_thrust_target_sizes_a_smaller_engine():
     # Confirms fn_target is wired to the sizing balance and scaled OD W guesses
     # keep smaller engines (W ≈ 78.8 lbm/s < 100 lbm/s) from choking in OD (#57).
-    prob = design(DesignInputs(fn_target=6000.0)).prob
+    prob = design(DesignInputs(fn_target=6000.0), solver='pycycle').prob
 
     assert _scalar(prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(
         6000.0, rel=1e-6)
@@ -492,7 +495,7 @@ def test_scale_w_bounds_scales_proportionally_and_fails_fast_on_degenerate_range
 def test_near_bound_converged_design_is_accepted():
     # Regression for #76 review: mil_Tt4=2800 converges with hpt_PR ≈ 2.983
     # and must not be rejected as saturated.
-    eng = design(DesignInputs(mil_Tt4=2800.0))
+    eng = design(DesignInputs(mil_Tt4=2800.0), solver='pycycle')
     assert _scalar(eng.prob.get_val('DESIGN.perf.Fn', units='lbf')) == pytest.approx(DRY_DSN_FN, rel=1e-6)
     assert 2.95 < _scalar(eng.prob.get_val('DESIGN.balance.hpt_PR')) < 3.0
 
@@ -502,14 +505,14 @@ def test_infeasible_low_specific_thrust_design_reports_w_range():
     # fan_PR=2.5 lowers specific thrust enough that 11,000 lbf saturates the
     # 200 lbm/s DESIGN W ceiling while the rest of the cycle closes cleanly.
     with pytest.raises(InfeasibleDesignError, match=r'specific thrust.*Fn/W ≈') as excinfo:
-        design(DesignInputs(fan_PR=2.5))
+        design(DesignInputs(fan_PR=2.5), solver='pycycle')
     assert excinfo.value.saturated == ('balance.W',)
 
 
 @pytest.mark.slow
 def test_infeasible_low_tt4_design_raises_with_accurate_saturated():
     with pytest.raises(InfeasibleDesignError) as excinfo:
-        design(DesignInputs(mil_Tt4=2200.0))
+        design(DesignInputs(mil_Tt4=2200.0), solver='pycycle')
     assert excinfo.value.saturated == ('balance.BPR',)
 
 
@@ -525,7 +528,7 @@ def test_infeasible_low_tt4_design_raises_with_accurate_saturated():
 def test_widened_off_f404_cycles_converge_design_and_od(kwargs):
     from f404.sweep_full_envelope import run_point
 
-    eng = design(DesignInputs(**kwargs))
+    eng = design(DesignInputs(**kwargs), solver='pycycle')
     tt4 = kwargs.get('mil_Tt4', 3100.0)
     row = run_point(eng, mode='dry', alt=10000, mach=0.6, dts=0, throttle=tt4 - 200)
     assert row['converged']
@@ -546,7 +549,7 @@ def test_a_failed_max_ab_solve_retries_with_a_linesearch(monkeypatch):
         return real_run_model(prob, *args, **kwargs)
 
     monkeypatch.setattr(om.Problem, 'run_model', fail_first_wet_solve)
-    retried = design()
+    retried = design(solver='pycycle')
 
     assert wet_linesearch_maxiters == [0, 5]
     od = retried.prob.model.od_pt
@@ -560,7 +563,7 @@ def test_a_failed_max_ab_solve_retries_with_a_linesearch(monkeypatch):
 def test_scaled_w_bounds_support_a_small_engine():
     from f404.sweep_full_envelope import run_point, sweep
 
-    small = design(DesignInputs(fn_target=3500.0))
+    small = design(DesignInputs(fn_target=3500.0), solver='pycycle')
     assert _scalar(small.prob['DESIGN.balance.W']) == pytest.approx(45.98, rel=1e-2)
     assert small.od_bounds['W'][0] < 10.0
     idle = run_point(small, mode='dry', alt=20000, mach=0.6, dts=0, throttle=2500)
@@ -577,7 +580,7 @@ def test_scaled_w_bounds_support_a_small_engine():
 def test_scaled_w_bounds_support_a_large_engine():
     from f404.sweep_full_envelope import run_point
 
-    large = design(DesignInputs(fn_target=25000.0))
+    large = design(DesignInputs(fn_target=25000.0), solver='pycycle')
     assert _scalar(large.prob['DESIGN.balance.W']) > 200.0
     sls = run_point(large, mode='dry', alt=0, mach=0, dts=0, throttle=3100)
     assert sls['converged'] and sls['W'] > 200.0
@@ -600,11 +603,11 @@ def test_early_newton_failure_distinguishes_convergence_error_and_omits_bogus_ra
 
     # Unbound DESIGN failure raises DesignConvergenceError (not InfeasibleDesignError).
     with pytest.raises(DesignConvergenceError):
-        design(DesignInputs())
+        design(DesignInputs(), solver='pycycle')
 
     # W-only bound hit with unclosed non-W residuals omits the specific-thrust range.
     monkeypatch.setitem(problems_mod.DESIGN_BALANCE_BOUNDS, 'W', (25.0, 130.0))
     with pytest.raises(InfeasibleDesignError) as excinfo:
-        design(DesignInputs())
+        design(DesignInputs(), solver='pycycle')
     assert excinfo.value.saturated == ('balance.W',)
     assert 'specific thrust' not in str(excinfo.value)

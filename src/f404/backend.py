@@ -1,8 +1,8 @@
 """Solver backend protocol and the pyCycle and Rust F404 backends (ADR-0016).
 
-``pycycle`` is the default. The Rust solver ships inside f404 as
-``f404._solver`` with its tables (ADR-0019), and is imported only when
-``solver="rust"`` is requested, so a source tree without it still works.
+``rust`` is the default. It ships inside f404 as ``f404._solver`` with its
+tables; ``pycycle`` needs the ``f404[pycycle]`` extra (ADR-0019). Each is
+imported only when requested, and neither falls back to the other.
 """
 
 from __future__ import annotations
@@ -42,7 +42,10 @@ from f404.sweep_utils import (
     build_snake_sweep,
 )
 
-SUPPORTED_SOLVERS = ("pycycle", "rust")
+SUPPORTED_SOLVERS = ("rust", "pycycle")
+
+# Ends the error for anything only the pyCycle backend can do.
+PYCYCLE_HINT = "use solver='pycycle', which needs f404[pycycle]"
 
 # Exact filenames inside data_dir (ADR-0016 §1; never selected by globbing).
 DEFAULT_GAS_TABLE_NAME = "air_jeta_f404.gtgas"
@@ -139,7 +142,8 @@ def _import_solver():
         raise ImportError(
             "solver='rust' needs the compiled f404._solver extension, which this install does not have. "
             "f404 wheels include it. From a repository checkout, install Rust 1.100.1 and run: "
-            "uv sync --extra all"
+            "uv sync --extra all. "
+            f"To run without it, {PYCYCLE_HINT}."
         ) from exc
     return _solver
 
@@ -538,7 +542,7 @@ def _check_field_names(cycle, names: Sequence[str]) -> None:
     if unknown:
         raise ValueError(
             f"unknown input(s) {unknown} with solver='rust', which has no OpenMDAO paths; "
-            f"supported: {sorted(fields)}"
+            f"supported: {sorted(fields)}. For raw paths, {PYCYCLE_HINT}."
         )
 
 
@@ -888,8 +892,7 @@ class RustBackend:
         cyc = F404_CYCLE if cycle is None else cycle
         if type(cyc) is not F404CycleSpec:
             raise NotImplementedError(
-                f"solver='rust' does not have a Rust builder for custom cycle {cyc.name!r}. "
-                "Use solver='pycycle' or register a Rust builder."
+                f"solver='rust' only builds the F404 cycle, not custom cycle {cyc.name!r}; {PYCYCLE_HINT}."
             )
 
         design_bounds = cyc.design_bounds(inputs)
@@ -1270,7 +1273,7 @@ class RustBackend:
             else:
                 raise ValueError(
                     f"unknown output {name!r} with solver='rust', which has no OpenMDAO paths; "
-                    f"supported: {sorted(columns)}"
+                    f"supported: {sorted(columns)}. For raw paths, {PYCYCLE_HINT}."
                 )
 
         cmd = pt = sol = None
@@ -1392,8 +1395,8 @@ class RustBackend:
 
     def get_prob(self, engine):
         raise AttributeError(
-            "RustBackend does not expose an OpenMDAO Problem via Engine.prob; "
-            "use engine.backend.design_values(), mil_values(), or anchor_values()."
+            f"Engine.prob is an OpenMDAO Problem, which solver='rust' does not have; {PYCYCLE_HINT}. "
+            "For values, use run_point() or engine.backend.design_values(), mil_values() or anchor_values()."
         )
 
     def restore_anchor(self, engine) -> None:
@@ -1405,7 +1408,7 @@ class RustBackend:
 
 
 def get_backend(
-    solver: str = "pycycle",
+    solver: str = "rust",
     *,
     data_dir: Optional[Union[str, Path]] = None,
     gas_table: Optional[Union[str, Path]] = None,

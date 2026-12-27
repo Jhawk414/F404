@@ -14,8 +14,11 @@ from types import SimpleNamespace
 import math
 
 import numpy as np
-import openmdao.api as om
 import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
+import openmdao.api as om
 
 from f404 import sweep_utils as su
 from f404.engine_model import BOUND_TOL_FRAC, OD_BALANCE_BOUNDS

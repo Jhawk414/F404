@@ -7,9 +7,12 @@ the error lands in the deck as a plausible-looking number — exactly the
 two-engines problem of #2. Everything below inspects the built model without
 solving.
 """
+import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
 import openmdao.api as om
 import pycycle.api as pyc
-import pytest
 
 from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, MPMixedFlowTurbofan
 

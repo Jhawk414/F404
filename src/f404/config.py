@@ -404,7 +404,7 @@ class SweepConfig(StrictModel):
 
 class SolverOptions(StrictModel):
     """Which solver backend runs, and where the Rust one reads its tables (ADR-0016)."""
-    solver: Literal['pycycle', 'rust'] = 'pycycle'
+    solver: Literal['rust', 'pycycle'] = 'rust'
     data_dir: Optional[Path] = None
     gas_table: Optional[Path] = None
 
@@ -475,9 +475,9 @@ def load_config(path) -> RunConfig:
 
 EXAMPLE_YAML = '''\
 # f404 sweep run: f404 <file>.yml. Every sweep key is required.
-# solver is optional: pycycle (default) or rust. data_dir and gas_table keys
-# replace the tables packaged for rust.
-solver: pycycle
+# solver: rust (default), or pycycle, which needs f404[pycycle]. data_dir and
+# gas_table keys replace the tables packaged for rust.
+solver: rust
 # design is optional; any key left out keeps the calibrated default engine.
 design:
   fn_target: 11000          # lbf, SLS dry mil thrust that sizes the engine

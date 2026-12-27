@@ -9,13 +9,12 @@ import importlib.metadata
 from pathlib import Path
 from types import SimpleNamespace
 
-import openmdao.api as om
 from f404.deck import Deck
 import pytest
 import yaml
 
 import f404
-from conftest import needs_rust
+from conftest import needs_pycycle, needs_rust, openmdao_analysis_error
 from f404 import cli, sweep_full_envelope as sfe
 from f404.problems import (
     AnchorConvergenceError, DesignConvergenceError, Engine, InfeasibleDesignError,
@@ -518,10 +517,12 @@ def write_run(path, **changes):
     (OffTableError('off map'), 2, 'OffTableError: off map'),
     (DesignConvergenceError('DESIGN failed'), 1, 'f404: the solve did not converge: DESIGN failed'),
     (AnchorConvergenceError('SLS max-AB anchor failed'), 1, 'f404: the solve did not converge: SLS max-AB anchor failed'),
-    (om.AnalysisError('Newton failed'), 1, 'f404: the solve did not converge: Newton failed'),
+    (openmdao_analysis_error, 1, 'f404: the solve did not converge: Newton failed'),
 ])
 def test_a_design_that_cannot_be_sized_ends_a_yaml_run_without_a_traceback(
         recorded, monkeypatch, tmp_path, capsys, error, code, fragment):
+    error = error() if callable(error) else error
+
     def raise_error(*args, **kwargs):
         raise error
     monkeypatch.setattr(sfe, 'run_sweeps', raise_error)
@@ -732,6 +733,7 @@ def test_printed_example_validates_and_runs_through_the_cli(recorded, tmp_path, 
     assert (tmp_path / 'deck' / 'example' / 'run_both.resolved.yml').is_file()
 
 
+@needs_pycycle   # drives the pyCycle sweep loop
 def test_single_mode_runs_preserve_other_decks_and_snapshots(monkeypatch, tmp_path, capsys):
     # Stub design() and SweepRunner so run_sweeps() executes its real CSV and
     # snapshot writes without solving three full engines.
@@ -827,10 +829,10 @@ def test_missing_rust_tables_exit_2_before_any_output(recorded, monkeypatch, cap
     assert recorded == [] and list(tmp_path.iterdir()) == []
 
 
-def test_tables_without_the_rust_solver_are_rejected(recorded, tmp_path, capsys):
-    fails(capsys, ['sweep', '--data-dir', 'x'], "data_dir and gas_table need solver 'rust'")
+def test_tables_with_pycycle_are_rejected(recorded, tmp_path, capsys):
+    fails(capsys, ['sweep', '--solver', 'pycycle', '--data-dir', 'x'], "data_dir and gas_table need solver 'rust'")
     path = write_run(tmp_path / 'run.yml')
-    path.write_text('gas_table: x.gtgas\n' + path.read_text())
+    path.write_text('solver: pycycle\ngas_table: x.gtgas\n' + path.read_text())
     fails(capsys, [str(path)], "data_dir and gas_table need solver 'rust'")
     assert recorded == []
 
@@ -841,10 +843,21 @@ def test_table_paths_are_checked_and_expanded(recorded, capsys):
     assert (options.data_dir, options.gas_table) == (Path.home() / 'tables', Path.home() / 'x.gtgas')
 
 
-def test_pycycle_is_the_default_and_is_recorded_in_the_snapshot(recorded, tmp_path):
+def test_rust_is_the_default_and_the_snapshot_pins_it(recorded, tmp_path, capsys):
     cli.main(['sweep', '--mode', 'dry'])
-    assert recorded[0][1]['solver'] == 'pycycle'
-    assert yaml.safe_load((tmp_path / 'run_dry.resolved.yml').read_text())['solver'] == 'pycycle'
+    snapshot = tmp_path / 'run_dry.resolved.yml'
+    assert recorded[0][1]['solver'] == 'rust'
+    assert yaml.safe_load(snapshot.read_text())['solver'] == 'rust'
+    assert cli.main([str(snapshot)]) == 0
+    assert capsys.readouterr().err == ''
+
+
+def test_a_run_file_without_a_solver_says_that_it_now_runs_on_rust(recorded, tmp_path, capsys):
+    # Snapshots from v0.11.0 and earlier look like this, and were solved by pyCycle.
+    path = write_run(tmp_path / 'run_dry.resolved.yml')
+    assert cli.main([str(path)]) == 0
+    assert recorded[0][1]['solver'] == 'rust'
+    assert "run_dry.resolved.yml has no 'solver' key, so it runs on rust" in capsys.readouterr().err
 
 
 @needs_rust

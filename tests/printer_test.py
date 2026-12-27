@@ -8,8 +8,11 @@ everything else reads the model programmatically.
 """
 import io
 
-import openmdao.api as om
 import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
+import openmdao.api as om
 
 from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.printer import page_viewer, print_perf

@@ -5,9 +5,12 @@ is enough to lock in the structural decisions that were paid for in
 debugging time and are easy to undo by accident. Each runs in milliseconds.
 """
 import numpy as np
+import pytest
+
+pytest.importorskip('pycycle', reason='requires f404[pycycle]')
+
 import openmdao.api as om
 import pycycle.api as pyc
-import pytest
 from openmdao.utils.assert_utils import assert_check_partials
 from pycycle.thermo.static_ps_resid import PsResid
 
@@ -393,8 +396,8 @@ def test_efficient_combustor_unit_eff_matches_pyc_combustor():
 @pytest.mark.slow
 def test_efficiency_unit_reproduces_ideal_and_lower_eff_raises_fuel():
     from f404 import DesignInputs, design, run_point
-    base = design(DesignInputs(burner_eff_ref=1.0, ab_eff_ref=1.0))
-    nom = design()
+    base = design(DesignInputs(burner_eff_ref=1.0, ab_eff_ref=1.0), solver='pycycle')
+    nom = design(solver='pycycle')
     r_base_dry = run_point(base, mode='dry', alt=0., mach=0.001, dts=0., throttle=3100.)
     r_nom_dry = run_point(nom, mode='dry', alt=0., mach=0.001, dts=0., throttle=3100.)
     assert r_base_dry['FAR_ab'] == pytest.approx(0.0, abs=1e-15)

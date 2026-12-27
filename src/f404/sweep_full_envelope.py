@@ -211,7 +211,7 @@ def run_sweeps(mode=None, alts=DEFAULT_ALTS, dTs_vals=DEFAULT_DTS,
                dry_powers=None, wet_powers=None,
                machs=DEFAULT_MACHS, out_dir='.', inputs=DesignInputs(),
                pla=None, schedules=PlaSchedule(),
-               solver='pycycle', data_dir=None, gas_table=None):
+               solver='rust', data_dir=None, gas_table=None):
     """Size the engine from ``inputs``, run dry/wet or PLA sweeps, and write
     the decks: the driver behind ``f404 sweep`` and YAML runs.
 

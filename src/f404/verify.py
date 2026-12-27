@@ -15,7 +15,7 @@ from f404.sweep_utils import DECK_COLUMNS, _scalar
 QUANTITIES = ('Fn', 'TSFC', 'BPR', 'W', 'A8', 'T4', 'T7')
 
 
-def measure(*, solver='pycycle', data_dir=None, gas_table=None):
+def measure(*, solver='rust', data_dir=None, gas_table=None):
     """Solve the engine and return ``{point: {quantity: value}}``."""
     engine = _solve(
         DesignInputs(), verbose=False, schedules=PlaSchedule(),
