@@ -41,6 +41,9 @@ python benchmarks/simple_turbojet/benchmark.py
 python benchmarks/n3_turbofan/benchmark.py --pycycle-repo /path/to/pyCycle
 python benchmarks/f404/benchmark.py --write-summary
 python benchmarks/f404/benchmark.py --ci
+
+# Compare the F404 gas table with CEA and with the limit proved in proofs/ (about 20 s)
+python -W ignore benchmarks/gas_table_limit.py
 ```
 
 Generated tables and JSON files live under the git-ignored `benchmarks/.cache/`
