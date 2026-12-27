@@ -22,7 +22,7 @@ PLA below is the GE engine scale of ADR-0006. The CF-18 and F-18 reports use an 
 | Test cell screen, 2017 (listed as MCAS Iwakuni in [open-engine-data](https://github.com/Jhawk414/open-engine-data/blob/main/engines/f404/README.md)) | Measured, ground | Nozzle reads 75.7% open at PLA 18.1 and at PLA 21.4. N2 65.0%, fuel 941 lbm/h |
 | Hadzic et al. 2010, ASME GT2010-23402, Figs. 7 and 12 | Measured, ground | Nozzle about 76% open at airframe PLA 20 and 33, 16.5% at PLA 77 to 95, 25 to 29% at intermediate. Flight idle thrust per unit airflow about 16% of intermediate |
 | NASA TM-4591, Fig. 6 (X-29A, about 19,750 ft) | Measured, flight, read from a plot | A8 about 249 to 254 in² at MIL, 248 at PLA 56, 377 near idle. The idle reading had not settled. The nozzle starts to open near PLA 45 |
-| Frith 1985, ADA164562, Fig. 28 | Published schedule | Flat and open from PLA 14 to 31, closing until PLA 43 to 60, nearly flat to MIL |
+| Frith 1985, ADA164562, Fig. 28 | Published schedule | Sketch with no area scale. Open and flat at idle (about PLA 14 to 33), closed at loiter (43 to 60), partly open at cruise (66 to 81), closed again just before MIL. Temperature trim opens it from there |
 | Yuhas and Ray 1992, NASA TM-104247 | Control description | Below MIL, A8 follows PLA alone. N2 follows PLA and T2.5 |
 | Johnson 1990, NASA TM-4240, Figs. 9(e) and 10(e) | GE model output, flight | 400 in² at PLA 31 at 35,000 ft, at both Mach 0.2 and Mach 0.7. 220 to 235 in² at MIL |
 | Ennix et al. 1993, NASA TM-4538 | Thrust and area calculated from flight measurements | 249 in² at part power and 264 at MIL on the ground |
@@ -43,7 +43,12 @@ $$f = \begin{cases} f_{\text{idle}} & \text{PLA} \le 31 \\ f_{\text{idle}} + (1 
 
 with $f_{\text{idle}} = 1.5$. PLA is the only input, a simplification of the five-input schedule Johnson describes. The factor is an input to the solve and adds no Newton unknown. It is exactly 1 at DESIGN, at MIL and through the afterburning range.
 
-The model leaves out two measured details: the nozzle closes about 6% through cruise, and temperature control trims it at MIL. Closing A8 by 6% at Tt4 1900 to 2900 R moved thrust 0.5 to 1.9%, so neither is worth a parameter yet.
+The factor stays at 1 from PLA 43 to MIL, which leaves out two details:
+
+- **Cruise.** Frith's sketch opens the nozzle partway at cruise relative to loiter and the area just before MIL. The measured areas put part power slightly below MIL instead: 249 against 264 in² in Ennix, and 16.5% against 25 to 29% open in Hadzic. Temperature trim opening the nozzle at MIL could explain both, but no source confirms it. The sketch gives no size for the cruise opening. The measured gap is about 6% of area, and closing A8 by 6% at Tt4 1900 to 2900 R moved thrust by 0.5 to 1.9%.
+- **Temperature trim at MIL.** The model fixes MIL area at DESIGN.
+
+Neither is worth a parameter until the recalibration.
 
 ### 2. Let the off-design throat unchoke
 
@@ -205,7 +210,7 @@ A trial DESIGN fit reached BPR 0.335 and TSFC 0.763, but it needed several losse
 
 | Option | Result |
 |---|---|
-| **Flat open to PLA 31, closed by PLA 43 (chosen)** | Matches the shape in Frith, Hadzic and TM-4591 |
+| **Flat open to PLA 31, closed by PLA 43 (chosen)** | Matches the idle opening and closing range in Frith, Hadzic and TM-4591. Leaves out the cruise opening Frith draws |
 | Open in proportion from MIL to idle | Rejected. Failed below PLA 57 to 62 at all conditions tried, and the data show a closed nozzle there |
 | Schedule on the five inputs Johnson lists | Rejected for now. The report gives no schedule values, and model fan speed and exhaust temperature are wrong at idle |
 | Schedule on Tt4 | Rejected. Yuhas and Ray describe PLA. Tt4 is a model command that the engine does not measure |
