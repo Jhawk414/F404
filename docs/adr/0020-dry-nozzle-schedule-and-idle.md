@@ -5,7 +5,7 @@
 **Deciders:** @Jhawk414
 **Issues:** [#8](https://github.com/Jhawk414/F404/issues/8) (dry half), [#25](https://github.com/Jhawk414/F404/issues/25). Related: [#3](https://github.com/Jhawk414/F404/issues/3), [#83](https://github.com/Jhawk414/F404/issues/83), [#115](https://github.com/Jhawk414/F404/issues/115), [#116](https://github.com/Jhawk414/F404/issues/116).
 **Builds on:** [ADR-0002](0002-single-od-topology.md), [ADR-0006](0006-pla-definition.md), [ADR-0014](0014-combustion-efficiency.md), [ADR-0016](0016-solver-backend-contract.md), [ADR-0017](0017-rust-studio-gradients.md).
-**Amends:** ADR-0006 (`idle_Tt4`, the dry PLA ramp and the default sweep axis).
+**Amends:** ADR-0002 (fixed dry throat, choked off-design nozzle and its reading of fan Rline) and ADR-0006 (`idle_Tt4`, the dry PLA ramp and the default sweep axis).
 
 ## Context
 
@@ -86,6 +86,8 @@ PLA 31 is flight idle. The provisional `idle_Tt4` drops from 2500 to 1400 R. At 
 The measured idle value is about 16. The 1600 R ramp has the lowest overall RMS only because it fits the three GE model points better. It fits the engine data worse than 1400 R does.
 
 **Fuel flow is not evidence for 1400 R.** The model gives 944 lbm/h at this point, using a burner efficiency of 0.48 that is not believable. At an assumed efficiency of 0.95 to 0.98 it would give about 465 to 480 lbm/h, or 7% of MIL. Hadzic measured 10.6% at flight idle. The test cell's 941 lbm/h is a ground idle value at PLA 18.1, so it is not a comparison for PLA 31. At the same assumed efficiency, 1600 R would give 10.5 to 10.8% of MIL. That agreement does not favor 1600 R: the model burns too little fuel per pound of thrust at MIL and at part power, so a correct idle should also read low.
+
+The efficiency error also makes fuel flow rise as the lever comes back to idle: 956 lbm/h at PLA 37, 909 at PLA 33 and 944 at PLA 31. Throttle transients (#115) should not use fuel flow in this range until the recalibration.
 
 N2 cannot define idle in this model. Neither A8 nor burner efficiency moves it below about 73% of MIL, and corrected N2 stays near 91% where Hadzic measured 88% at flight idle and 82% at ground idle. The real control does use N2, so a corrected-N2 command belongs with the recalibration and #83.
 
