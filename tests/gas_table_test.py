@@ -153,6 +153,7 @@ def test_out_of_table_pt_guard_and_scope():
     assert out_of_table_pt(_PartialStub(f404_table), "OD") is None
 
 
+@needs_pycycle
 @pytest.mark.slow
 def test_table_matches_cea_between_points():
     """Bundled table agrees with pyCycle CEA within 0.5 J/(kg K) in S between knots.

@@ -322,9 +322,10 @@ def test_documented_wet_range_sweeps_below_core_temperature(recorded, tmp_path):
     assert kw['wet_powers'] == [3608., 3008.]
 
 
+@needs_pycycle
 @pytest.mark.slow
 def test_design_prints_the_design_and_the_off_design_point_dry_and_wet(capsys):
-    assert cli.main(['design']) == 0
+    assert cli.main(['design', '--solver', 'pycycle']) == 0
 
     out = capsys.readouterr().out
     assert all(s in out for s in ('DESIGN', 'OD at SLS mil', 'OD at SLS max AB'))
@@ -862,7 +863,7 @@ def test_a_run_file_without_a_solver_says_that_it_now_runs_on_rust(recorded, tmp
 
 @needs_rust
 def test_design_on_rust_prints_all_three_points(capsys):
-    assert cli.main(['design', '--solver', 'rust']) == 0
+    assert cli.main(['design']) == 0
     out = capsys.readouterr().out
     assert all(title in out for title in ('DESIGN', 'SLS dry mil', 'SLS max AB'))
     fn = next(line for line in out.splitlines() if line.startswith('Fn '))
