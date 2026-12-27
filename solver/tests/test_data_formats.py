@@ -134,6 +134,58 @@ def test_gtgas_rejects_non_monotonic_axis(tmp_path):
     assert "increasing" in exc.value.reason
 
 
+def _array_args(tb):
+    """``GasTable.from_arrays`` arguments that rebuild ``tb``."""
+    header = tb.header()
+    shape = (*header.pop("grid_sizes"), len(header["properties"]))
+    del header["payload_sha256"]
+    return dict(header, far=tb.far_axis(), p=tb.p_axis(), t=tb.t_axis(),
+                values=tb.values_flat().reshape(shape))
+
+
+def test_from_arrays_matches_from_file_bit_for_bit():
+    from_file = load_gas_table(TEST_GAS)
+    args = _array_args(from_file)
+    # A Fortran-ordered array holds the same table, so it must give the same payload.
+    for values in (args["values"], np.asfortranarray(args["values"])):
+        built = GasTable.from_arrays(**dict(args, values=values))
+        assert built.header() == from_file.header()
+        for axis in ("far_axis", "p_axis", "t_axis", "values_flat"):
+            assert getattr(built, axis)().tobytes() == getattr(from_file, axis)().tobytes()
+    with pytest.raises(ValueError, match="values shape"):
+        GasTable.from_arrays(**dict(args, values=args["values"][:, :, 1:]))
+
+
+def _set(name, index, value):
+    def edit(args):
+        args[name][index] = value
+    return edit
+
+
+@pytest.mark.parametrize("edit, reason", [
+    (_set("p", 1, 0.0), "axis is not strictly increasing"),
+    (_set("t", 0, np.nan), "non-finite axis value"),
+    (_set("values", (0, 0, 0, 5), np.inf), "non-finite value"),
+    (_set("values", (0, 0, 1, 0), -1e9), "enthalpy h(T) is not strictly increasing at FAR[0]"),
+    (_set("values", (0, 0, 1, 1), -1e9), "entropy S(T) is not strictly increasing at FAR[0]"),
+    (lambda a: a["units"].update(P="psi"), "unsupported unit 'psi'"),
+    (lambda a: a["properties"].__setitem__(0, "enthalpy"), "missing required property 'h'"),
+    (lambda a: a.update(far_extrap_limit=0.0), "far_extrap_limit must be finite"),
+    (lambda a: a.update(far_extrap_limit=1e6), "at FAR=far_extrap_limit"),
+])
+def test_from_arrays_and_from_file_reject_the_same_tables(tmp_path, edit, reason):
+    args = _array_args(load_gas_table(TEST_GAS))
+    edit(args)
+    out = write_gtgas(tmp_path / "gas_table", **args)  # named like the from_arrays label
+    with pytest.raises(SolveError) as from_file:
+        GasTable.from_file(str(out))
+    with pytest.raises(SolveError) as from_arrays:
+        GasTable.from_arrays(**args)
+    assert reason in from_arrays.value.reason
+    for attr in ("code", "variable", "reason"):
+        assert getattr(from_arrays.value, attr) == getattr(from_file.value, attr)
+
+
 def test_atmosphere_and_maps_load_and_validate(tmp_path):
     atm = load_atmosphere(TEST_ATM)
     lo, hi = atm.alt_bounds

@@ -1,18 +1,19 @@
 //! Thin PyO3 (`abi3-py39`) bindings over `cycle-core`.
 
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use cycle_core::{
-    solve_batch, totals_batch, AtmosphereTable, ComponentMap, ErrorCode, GasTable, Kind, Program,
+    solve_batch, totals_batch, AtmosphereTable, ComponentMap, ErrorCode, GasHeader, GasTable, Kind, Program,
     SolveError,
 };
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
-    PyUntypedArrayMethods,
+    PyReadonlyArray4, PyUntypedArrayMethods,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -62,6 +63,56 @@ impl PyGasTable {
     #[staticmethod]
     fn from_file(py: Python<'_>, path: String) -> PyResult<Self> {
         let tb = guard(py, || GasTable::from_file(&path))?;
+        Ok(Self {
+            inner: Arc::new(tb),
+        })
+    }
+
+    /// Build a table from arrays; `values` has shape `(n_far, n_p, n_t, n_props)`.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, far, p, t, values, properties, units, far_extrap_limit, source_library,
+                        source_version, source_sha256, attribution, test_only=false))]
+    fn from_arrays(
+        py: Python<'_>,
+        far: PyReadonlyArray1<'_, f64>,
+        p: PyReadonlyArray1<'_, f64>,
+        t: PyReadonlyArray1<'_, f64>,
+        values: PyReadonlyArray4<'_, f64>,
+        properties: Vec<String>,
+        units: HashMap<String, String>,
+        far_extrap_limit: f64,
+        source_library: String,
+        source_version: String,
+        source_sha256: String,
+        attribution: String,
+        test_only: bool,
+    ) -> PyResult<Self> {
+        let expected = [far.len(), p.len(), t.len(), properties.len()];
+        if values.shape() != expected {
+            return Err(PyValueError::new_err(format!(
+                "values shape {:?} does not match expected {expected:?}",
+                values.shape()
+            )));
+        }
+        let header = GasHeader {
+            source_library,
+            source_version,
+            source_sha256,
+            payload_sha256: String::new(),
+            grid_sizes: [0; 3],
+            properties,
+            units,
+            far_extrap_limit,
+            attribution,
+            test_only,
+        };
+        // Iterate in index order: `as_slice` would accept a Fortran-ordered array as is.
+        let far = far.as_array().to_vec();
+        let p = p.as_array().to_vec();
+        let t = t.as_array().to_vec();
+        let values = values.as_array().iter().copied().collect();
+        let tb = guard(py, || GasTable::from_arrays(header, far, p, t, values, "gas_table"))?;
         Ok(Self {
             inner: Arc::new(tb),
         })
