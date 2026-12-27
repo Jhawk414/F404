@@ -43,6 +43,8 @@ gives 17,691 lbf. Component details are in
 
 ![F404 architecture and public API](docs/f404_architecture.svg)
 
+*Source: [`docs/f404_architecture.html`](docs/f404_architecture.html).*
+
 The CLI, the Python API and the studio all call one solver backend. The default
 backend runs the bundled Rust solver, and `solver='pycycle'` selects pyCycle
 ([ADR-0016](docs/adr/0016-solver-backend-contract.md)). `sweep()` returns an
