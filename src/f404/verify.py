@@ -49,10 +49,16 @@ def compare(measured, reference):
 
 
 def versions():
-    import numpy, openmdao, scipy
-    return {'python': platform.python_version(), 'openmdao': openmdao.__version__,
-            'numpy': numpy.__version__, 'scipy': scipy.__version__,
-            'platform': platform.platform()}
+    import numpy, scipy
+    env = {'python': platform.python_version()}
+    try:
+        import openmdao
+        env['openmdao'] = openmdao.__version__
+    except ImportError:
+        pass
+    env.update({'numpy': numpy.__version__, 'scipy': scipy.__version__,
+                'platform': platform.platform()})
+    return env
 
 
 def format_report(checks, rel_tol, env):

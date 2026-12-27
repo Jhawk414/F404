@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from reprlib import repr as short_repr
 
-import openmdao.api as om
 import yaml
 from pydantic import ValidationError
 from rich import box
@@ -16,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from f404 import sweep_full_envelope as sfe
+from f404._constants import _pycycle_analysis_errors
 from f404.backend import get_backend
 from f404.compare_decks import compare_decks, format_report, match_key, read_deck
 from f404.config import (
@@ -24,7 +24,7 @@ from f404.config import (
     throttle_axis,
 )
 from f404 import verify
-from f404.problems import InfeasibleDesignError, design
+from f404.problems import DesignConvergenceError, InfeasibleDesignError, design
 
 
 # ── argparse wiring ───────────────────────────────────────────────────────────
@@ -352,7 +352,7 @@ def _solve_or_exit(parser, prog, solve):
         # A named subclass (e.g. MaxTt7TooLowError) says what was wrong.
         name = type(exc).__name__
         parser.error(str(exc) if name == 'ValueError' else f"{name}: {exc}")
-    except om.AnalysisError as exc:
+    except (DesignConvergenceError, *_pycycle_analysis_errors()) as exc:
         print(f"{prog}: the solve did not converge: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -378,7 +378,7 @@ def _run_verify_command(args, parser):
     sfe.configure_runtime()
     try:
         measured = verify.measure(**solver_args)
-    except (om.AnalysisError, InfeasibleDesignError) as exc:
+    except (DesignConvergenceError, InfeasibleDesignError, *_pycycle_analysis_errors()) as exc:
         print(f"f404 verify: the solve did not converge: {exc}", file=sys.stderr)
         return 1
     checks = verify.compare(measured, reference)

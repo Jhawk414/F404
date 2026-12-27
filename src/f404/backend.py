@@ -669,12 +669,25 @@ class SolverBackend(Protocol):
     def versions(self) -> dict[str, str]: ...
 
 
+def _require_pycycle() -> None:
+    """Verify that the optional ``openmdao`` and ``om-pycycle`` packages are installed."""
+    try:
+        import openmdao  # noqa: F401
+        import pycycle  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "solver='pycycle' requires the optional pyCycle backend, which is not installed. "
+            'Install it with: pip install "f404[pycycle]" (or uv sync --extra pycycle).'
+        ) from exc
+
+
 class PyCycleBackend:
     """Thin wrapper over the existing OpenMDAO/pyCycle solver (zero behavior change)."""
 
     name = "pycycle"
 
     def design(self, inputs, *, schedules=None, cycle=None, verbose=False):
+        _require_pycycle()
         from f404.problems import F404_CYCLE, _solve_pycycle
 
         cyc = F404_CYCLE if cycle is None else cycle
@@ -694,6 +707,7 @@ class PyCycleBackend:
         verbose=False,
         diagnostics=False,
     ) -> Deck:
+        _require_pycycle()
         from f404.sweep_full_envelope import (
             DEFAULT_ALTS,
             DEFAULT_DTS,
@@ -743,6 +757,7 @@ class PyCycleBackend:
         return deck[0]
 
     def evaluate_point(self, engine, point, outputs, wrt=None, *, derived=None) -> PointResult:
+        _require_pycycle()
         from f404.studio.sensitivities import _evaluate_pycycle_point
 
         return _evaluate_pycycle_point(engine, point, outputs, wrt, derived or {})
@@ -780,6 +795,7 @@ class PyCycleBackend:
         _od_outputs(engine._prob)[:] = engine.anchor
 
     def versions(self) -> dict[str, str]:
+        _require_pycycle()
         return {"om-pycycle": version("om-pycycle")}
 
 
@@ -1395,5 +1411,6 @@ def get_backend(
     if solver == "pycycle":
         if data_dir is not None or gas_table is not None:
             raise ValueError("data_dir and gas_table cannot be passed when solver='pycycle'")
+        _require_pycycle()
         return PyCycleBackend()
     return RustBackend(data_dir=data_dir, gas_table=gas_table)

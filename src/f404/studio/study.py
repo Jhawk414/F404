@@ -9,10 +9,10 @@ import pickle
 
 import yaml
 
+from f404._constants import _scalar
 from f404.backend import SUPPORTED_SOLVERS, _check_field_names, get_backend
 from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
-from f404.engine_model import _scalar
 from f404.problems import F404_CYCLE, _validate_cycle_args
 from f404.studio.session import ProblemSession, _check_derived
 from f404.sweep_utils import DIAGNOSTIC_COLUMNS, FAILURE_COLUMN

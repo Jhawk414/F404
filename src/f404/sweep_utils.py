@@ -11,17 +11,15 @@ import logging
 import math
 
 import numpy as np
-import openmdao.api as om
 
-from f404.cycle_spec import ODCommand, extract_columns
-from f404.deck import Deck
-
-from f404.engine_model import (
+from f404._constants import (
     OD_BALANCE_BOUNDS,
     OD_UNCHECKED_LOWER,
+    _pycycle_analysis_errors,
     _scalar,
-    saturated_balances,
 )
+from f404.cycle_spec import ODCommand, extract_columns
+from f404.deck import Deck
 from f404.gas_table import out_of_table_pt
 
 log = logging.getLogger(__name__)
@@ -138,6 +136,8 @@ def solver_diagnostics(prob, pt, bounds, unchecked_lower=()):
     except (AttributeError, KeyError, ValueError, TypeError):
         pass
     try:
+        from f404.engine_model import saturated_balances
+
         hits = saturated_balances(prob, pt, bounds, unchecked_lower=unchecked_lower)
         bound_clipped = ','.join(f'balance.{h[0]}' for h in hits) or None
     except (AttributeError, KeyError, ValueError, TypeError):
@@ -421,6 +421,8 @@ class SweepRunner:
         that's not a real solution. Bound saturation is the dead-giveaway.
         """
         try:
+            from f404.engine_model import saturated_balances
+
             hits = saturated_balances(
                 self.prob, self.od_pt, self._bounds,
                 unchecked_lower=self._unchecked_lower,
@@ -460,7 +462,7 @@ class SweepRunner:
         """
         try:
             self.prob.run_model()
-        except (om.AnalysisError, RuntimeError) as err:
+        except (RuntimeError, *_pycycle_analysis_errors()) as err:
             log.warning("Bridge point failed (%s): %s", type(err).__name__, err)
             return False
         return not self._state_at_bounds()
@@ -490,7 +492,7 @@ class SweepRunner:
         """
         try:
             self.prob.run_model()
-        except (om.AnalysisError, RuntimeError) as err:
+        except (RuntimeError, *_pycycle_analysis_errors()) as err:
             # Warning, not debug: this is the only record that a point failed
             # for a reason other than "Newton ran out of iterations", and a
             # burst of them across every point is the signature of a real
