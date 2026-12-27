@@ -28,6 +28,7 @@ F404_GAS_TABLE_PROPS = ("h", "S", "gamma", "Cp", "Cv", "rho", "R")
 F404_GAS_TABLE_KEYS = ("FAR", "P", "T", *F404_GAS_TABLE_PROPS)
 
 F404_GAS_TABLE_UNITS = {
+    "FAR": "unitless",
     "P": "Pa",
     "T": "K",
     "h": "J/kg",

@@ -12,22 +12,19 @@ import pickle
 
 import numpy as np
 
+from f404.gas_table import (
+    F404_GAS_TABLE_ATTRIBUTION,
+    F404_GAS_TABLE_FAR_EXTRAP_LIMIT,
+    F404_GAS_TABLE_FILENAME,
+    F404_GAS_TABLE_PROPS as PROPS,
+    F404_GAS_TABLE_SOURCE_COMMIT,
+    F404_GAS_TABLE_UNITS as UNITS,
+    load_f404_gas_table,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 EXPECTED_PYCYCLE_VERSION = "4.4.1"
-PROPS = ["h", "S", "gamma", "Cp", "Cv", "rho", "R"]
-UNITS = {
-    "FAR": "unitless",
-    "P": "Pa",
-    "T": "K",
-    "h": "J/kg",
-    "S": "J/(kg*K)",
-    "gamma": "unitless",
-    "Cp": "J/(kg*K)",
-    "Cv": "J/(kg*K)",
-    "rho": "kg/m**3",
-    "R": "J/(kg*K)",
-}
 ATTRIBUTION = (
     "Derived from NASA Glenn Research Center pyCycle 4.4.1 "
     "(https://github.com/OpenMDAO/pyCycle), Apache License 2.0."
@@ -68,7 +65,7 @@ def export_gtgas(
         source_library=source_library or f"om-pycycle ({label})",
         source_version=pycycle_version,
         source_sha256=src_sha,
-        far_extrap_limit=0.068,
+        far_extrap_limit=F404_GAS_TABLE_FAR_EXTRAP_LIMIT,
         attribution=attribution,
         test_only=test_only,
     )
@@ -135,13 +132,6 @@ def export_all(
         out_dir / "air_jeta_full.gtgas",
         pycycle.__version__,
         label="AIR_JETA_TAB_SPEC",
-    )
-
-    from f404.gas_table import (
-        F404_GAS_TABLE_ATTRIBUTION,
-        F404_GAS_TABLE_FILENAME,
-        F404_GAS_TABLE_SOURCE_COMMIT,
-        load_f404_gas_table,
     )
 
     export_gtgas(
