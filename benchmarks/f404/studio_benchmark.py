@@ -252,7 +252,6 @@ def check_fits(case, rust, pyc, rust_fd, data_dir):
     assert max(out["starting objective"], out["objective after the first step"]) < 1e-4, (case, out)
 
     if case == "full":
-        assert cost_r[-1] <= cost_p[-1] * (1.0 + 1e-6), (cost_r[-1], cost_p[-1])
         same = [k for k in range(min(len(cost_r), len(cost_p))) if rel(cost_r[k], cost_p[k]) < 1e-3]
         out["split"] = next(k for k in range(len(cost_r) + 1) if k not in same)
         idle = {"mode": "dry", "throttle": 1500.0, **SLS}
@@ -265,11 +264,16 @@ def check_fits(case, rust, pyc, rust_fd, data_dir):
                 except (InfeasibleDesignError, DesignConvergenceError) as exc:
                     cross[at, solver] = f"fails (`{type(exc).__name__}`)"
         out["idle"] = cross
+        at_pyc = cost_p[-1]
         if "fails" not in cross["pyCycle", "Rust"]:
             again = studio.calibrate(studio.load_targets(TARGETS).targets, list(pyc.parameters), base=pyc.inputs,
                                      max_iter=0, regularization=0.0, solver="rust", data_dir=data_dir)
             out["data objective at pyCycle's final point"] = rel(again.history["data_cost"][-1], pyc.history["data_cost"][-1])
             assert out["data objective at pyCycle's final point"] < 1e-4, out
+            # pyCycle's own value carries more solver error than the limit below (ADR-0017 section 6).
+            at_pyc = again.history["data_cost"][-1] + pyc.history["reg_cost"][-1]
+            out["Rust's final objective minus pyCycle's, both scored on Rust"] = float(cost_r[-1] / at_pyc - 1.0)
+        assert cost_r[-1] <= at_pyc * (1.0 + 1e-6), (cost_r[-1], at_pyc)
         return out
 
     out["final parameters"] = rel(rust.x_final, pyc.x_final)
