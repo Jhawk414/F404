@@ -5,7 +5,7 @@ Component equations follow NASA Glenn pyCycle 4.4.1 (Apache License 2.0).
 
 from typing import Dict, Optional
 
-from cycle_solver.engine import (
+from .engine import (
     BTU,
     DEGR,
     FT,

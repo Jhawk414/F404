@@ -1,8 +1,8 @@
 """Generic gas-turbine cycle solver with Python tracing and a Rust core."""
 
-from cycle_solver._cycle_core import AtmosphereTable, GasTable, SolveError
-from cycle_solver.components import Cycle
-from cycle_solver.engine import (
+from ._cycle_core import AtmosphereTable, GasTable, SolveError
+from .components import Cycle
+from .engine import (
     Engine,
     Flow,
     Solution,
@@ -14,7 +14,7 @@ from cycle_solver.engine import (
     sqrt,
     through_design,
 )
-from cycle_solver.tables import (
+from .tables import (
     ComponentMap,
     load_atmosphere,
     load_gas_table,
