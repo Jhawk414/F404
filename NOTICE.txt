@@ -1,6 +1,10 @@
 GE F404 Cycle Model (f404)
 Apache License 2.0
 
+This repository is a fork of NASA Glenn Research Center's pyCycle
+(https://github.com/OpenMDAO/pyCycle), licensed under the Apache License 2.0.
+`example_cycles/` is pyCycle code.
+
 This package includes `src/f404/air_jeta_f404.npz`, a modified (cropped) copy
 of thermodynamic tabular data derived from NASA Glenn Research Center's pyCycle
 (https://github.com/OpenMDAO/pyCycle), licensed under the Apache License 2.0:
@@ -26,4 +30,4 @@ Center's pyCycle 4.4.1 (`om-pycycle==4.4.1`), licensed under the Apache License
   each map.
 
 The compiled module `f404._solver._cycle_core` contains third-party Rust crates.
-`THIRD_PARTY_LICENSES.txt` lists them with their licenses.
+`solver/THIRD_PARTY_LICENSES.txt` lists them with their licenses.

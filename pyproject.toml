@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "GE F404 mixed-flow, afterburning turbofan cycle model with a bundled Rust solver, derived from NASA pyCycle"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE.txt", "NOTICE.txt", "THIRD_PARTY_LICENSES.txt"]
+license-files = ["LICENSE.txt", "NOTICE.txt", "solver/THIRD_PARTY_LICENSES.txt"]
 requires-python = ">=3.9"
 authors = [
     { name = "Ryan Medlin" },
@@ -69,7 +69,7 @@ path = "solver/crates/cycle-py/Cargo.toml"
 binding = "PyO3"
 py-limited-api = true
 features = ["pyo3/extension-module"]
-# THIRD_PARTY_LICENSES.txt lists the locked crates, so build exactly those.
+# solver/THIRD_PARTY_LICENSES.txt lists the locked crates, so build exactly those.
 cargo-manifest-args = ["--locked"]
 # Editable installs default to a debug build, which is many times slower.
 debug = false

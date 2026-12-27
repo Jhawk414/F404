@@ -11,7 +11,6 @@ on:
       - 'setup.cfg'
       - 'MANIFEST.in'
       - 'NOTICE.txt'
-      - 'THIRD_PARTY_LICENSES.txt'
       - 'src/f404/backend.py'
       - 'src/f404/cli.py'
       - 'src/f404/config.py'
@@ -44,7 +43,6 @@ on:
       - 'setup.cfg'
       - 'MANIFEST.in'
       - 'NOTICE.txt'
-      - 'THIRD_PARTY_LICENSES.txt'
       - 'src/f404/backend.py'
       - 'src/f404/cli.py'
       - 'src/f404/config.py'
@@ -201,7 +199,7 @@ jobs:
           has() { grep -qE "$2" "$1" || { echo "ERROR: $1 has nothing matching $2"; status=1; }; }
           lacks() { ! grep -E "$2" "$1" || { echo "ERROR: $1 must not contain $2"; status=1; }; }
           for path in Cargo.toml Cargo.lock crates/cycle-core/src/lib.rs crates/cycle-py/src/lib.rs \
-                      python/cycle_solver/__init__.py LICENSE-APACHE; do
+                      python/cycle_solver/__init__.py LICENSE-APACHE THIRD_PARTY_LICENSES.txt; do
             has sdist.txt "^solver/$path$"
           done
           lacks sdist.txt '^(benchmarks|proofs|deck|docs|tests|\.toolchains|solver/target|solver/tests)/'
@@ -211,7 +209,7 @@ jobs:
           for file in verify_reference.json air_jeta_f404.npz atm_us1976.json f404_maps.json; do
             has wheel.txt "^f404/$file$"
           done
-          for file in LICENSE NOTICE THIRD_PARTY_LICENSES; do has wheel.txt "\.dist-info/licenses/$file\.txt$"; done
+          for file in LICENSE NOTICE solver/THIRD_PARTY_LICENSES; do has wheel.txt "\.dist-info/licenses/$file\.txt$"; done
           # Anything outside f404/ and its metadata, such as benchmarks/ or cycle_solver/.
           sed -E '/^f404(-[^/]*\.dist-info)?\//d' wheel.txt > extra.txt
           lacks extra.txt '.'
