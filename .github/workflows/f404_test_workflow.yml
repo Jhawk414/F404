@@ -91,25 +91,31 @@ jobs:
       - name: Verify the install
         run: |
           uv run --no-sync f404 verify
-          uv run --no-sync f404 verify --solver rust
+          uv run --no-sync f404 verify --solver pycycle
 
       - name: Run fast tests
         run: |
           uv run --no-sync pytest tests -m "not slow" -v
 
-      # The Rust solver has to work from the wheel alone. --no-deps leaves out
-      # OpenMDAO and om-pycycle, which are still required dependencies.
-      - name: Verify the wheel without Rust, OpenMDAO or pyCycle
+      # A plain install, as a user gets it: no Rust, OpenMDAO or pyCycle. The empty
+      # pythonpath tests the installed wheel, not src/. Slow Rust tests take seconds.
+      - name: Test the wheel without Rust, OpenMDAO or pyCycle
         run: |
           uv build --wheel --out-dir wheelhouse
           uv venv --python python "$RUNNER_TEMP/clean"
-          uv pip install --python "$RUNNER_TEMP/clean" numpy scipy rich pydantic PyYAML
-          uv pip install --python "$RUNNER_TEMP/clean" --no-deps wheelhouse/*-cp39-abi3-*.whl
-          cd "$RUNNER_TEMP"
+          uv pip install --python "$RUNNER_TEMP/clean" wheelhouse/*-cp39-abi3-*.whl
+          uv pip install --python "$RUNNER_TEMP/clean" pytest matplotlib
           export PATH="$RUNNER_TEMP/clean/bin:/usr/bin:/bin"
           if command -v cargo; then echo "ERROR: cargo is on PATH"; exit 1; fi
           python -c "import importlib.util as u; assert not (u.find_spec('openmdao') or u.find_spec('pycycle'))"
-          f404 verify --solver rust
+          (cd "$RUNNER_TEMP" && f404 verify && f404 design && f404 sweep --out decks)
+          pytest tests -o pythonpath= -q -rs
+
+      - name: Verify the wheel's pycycle extra
+        run: |
+          uv pip install --python "$RUNNER_TEMP/clean" "$(ls wheelhouse/*-cp39-abi3-*.whl)[pycycle]"
+          cd "$RUNNER_TEMP"
+          clean/bin/f404 verify --solver pycycle
 
   full:
 

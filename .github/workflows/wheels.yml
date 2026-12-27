@@ -85,8 +85,6 @@ jobs:
           version: latest-known
           require-checksums: true
 
-      # --no-deps leaves out OpenMDAO and om-pycycle, which are still required
-      # dependencies but which the Rust solver must not need.
       - name: Verify the wheel without Rust, OpenMDAO or pyCycle
         shell: bash
         run: |
@@ -98,8 +96,7 @@ jobs:
           ls wheelhouse/*-cp39-abi3-*.whl
           for python in ${{ matrix.pythons }}; do
             uv venv --clear --python "$python" clean
-            uv pip install --python clean numpy scipy rich pydantic PyYAML
-            uv pip install --python clean --no-deps wheelhouse/*.whl
+            uv pip install --python clean wheelhouse/*.whl
             bin="$PWD/clean/bin"
             [[ -d "$bin" ]] || bin="$PWD/clean/Scripts"
             (
@@ -107,6 +104,6 @@ jobs:
               export PATH="$bin:/usr/bin:/bin:/c/Windows/System32"
               if command -v cargo; then echo "ERROR: cargo is on PATH"; exit 1; fi
               python -c "import importlib.util as u; assert not (u.find_spec('openmdao') or u.find_spec('pycycle'))"
-              f404 verify --solver rust
+              f404 verify
             )
           done
