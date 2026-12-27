@@ -305,6 +305,100 @@ Wave 4 will pick one strategy once `om-pycycle` becomes optional. This ADR recor
 - **Rust core vs. community-maintained pyCycle:** Moving off pyCycle as default brings in-house maintenance responsibility for thermo lookups, component equations, and Newton robustness. Keeping `om-pycycle` as an optional comparison backend and maintaining `benchmarks/` catches numerical regressions automatically.
 - **Newton initial-guess sensitivity:** From random guesses, the study's flat Newton solver was less forgiving than pyCycle (turbojet 82% vs. 100%, F404 35% without fallback, N+3 283/300 vs. 16/16). Retrying from the design-point guess recovered 100% of sampled F404 ±25% failures, and using turbine exit pressure over ambient instead of turbine PR raised N+3 ±5% success from 58% to 100%. Automatic retry from the design-point guess is therefore a solver requirement, tested across sampled `DesignInputs` in Wave 2.
 
+## Why Rust over C, C++ or a mix (2026-12-26)
+
+The study behind this ADR timed C, C++ and Rust against each other on the turbojet only, and C++ against Rust on the F404 as well. This section closes that gap with a local feasibility study of all three languages on ten engine cases, for design studies and for off-design sweeps.
+
+On one thread, C++ was fastest on 36 of 39 workloads. Rust took 6% longer in the median and at most 8%. C took 3% longer in the median and at most 7%. The tables below show 21 of the 39 workloads. The other 18 are design plus one off-design point, and sweeps that start each point from the last one, for each engine except N+3. These figures compare the study's cores. The solver F404 ships takes 14 to 19% longer than the study's C++ core. We keep Rust for its safety checks and tooling, and accept that cost.
+
+### How it was kept fair
+
+- Each language has a general solver core behind the same C interface. All three run the same operation list, traced once per engine in Python, with the same limits, derivative passes, Newton steps, tolerance and thread scheduling.
+- C++ uses templates for the derivatives and Rust uses generics. C has derivative rules written by hand for each operation. The study's earlier C core used complex step, which doubled the cost of its derivatives.
+- All three force the gas table lookups inline. Before that change, Rust trailed by 10 to 13%.
+- Compilers and flags: Apple clang 21.0.0 with `-O3 -ffp-contract=off` for C (`gnu11`) and C++ (`c++17`), and rustc 1.100.1 (LLVM 23.1.5) with `opt-level = 3`, `lto = true` and `codegen-units = 1`. Each core is one compilation unit for the default CPU target. `rustc` never fuses a multiply and an add, so contraction is off in C and C++. Turning it on changed their times by -4% to +2% on the four engines tried.
+- Before timing, all three gave bit-identical answers with the same Newton steps and the same failed points on each workload. They match pyCycle on the same gas table within `7.9e-7` on the seven example engines, `2.3e-7` on N+3, and `4.1e-5` dry and `5.5e-5` wet on the F404 `v0.11.0` decks (stall margin).
+- Hardware: Apple M5 (4 performance and 6 efficiency cores), macOS 27.0.1. Times are medians of 30 repeats from two runs, with the language order rotated. They cover the solve only, on points that converge in all three.
+
+### Design studies
+
+500 random variants of pressure ratios, efficiencies, turbine temperature and thrust or power, each from the same baseline guess. Microseconds per point. N+3 solves its four points together, so it appears only here. The two F404 rows solve the same design.
+
+| Engine | Converged | Newton steps | C, 1 thread | C++, 1 thread | Rust, 1 thread | C, 10 threads | C++, 10 threads | Rust, 10 threads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `simple_turbojet` | 500/500 | 3.40 | 5.09 | 4.86 | 5.01 | 0.89 | 0.84 | 0.84 |
+| `electric_propulsor` | 500/500 | 1.00 | 2.79 | 2.79 | 2.94 | 0.58 | 0.58 | 0.59 |
+| `ab_turbojet` | 500/500 | 3.48 | 11.9 | 11.4 | 11.8 | 1.88 | 1.79 | 1.82 |
+| `single_spool_turboshaft` | 500/500 | 3.69 | 10.0 | 9.59 | 9.98 | 1.59 | 1.48 | 1.53 |
+| `multi_spool_turboshaft` | 500/500 | 3.88 | 27.1 | 26.2 | 27.5 | 4.20 | 4.08 | 4.26 |
+| `hbtf` | 500/500 | 3.74 | 33.7 | 32.7 | 34.6 | 5.12 | 4.97 | 5.18 |
+| `mixedflow_turbofan` | 500/500 | 3.62 | 40.2 | 39.8 | 41.6 | 6.17 | 6.12 | 6.35 |
+| F404 dry | 500/500 | 3.74 | 32.3 | 32.0 | 33.5 | 4.95 | 4.93 | 5.10 |
+| F404 wet | 500/500 | 3.74 | 32.4 | 32.0 | 33.5 | 4.94 | 4.94 | 5.10 |
+| NASA N+3 (4 coupled points) | 500/500 | 4.00 | 563 | 546 | 584 | 83.3 | 81.1 | 86.1 |
+
+### Off-design sweeps
+
+208 to 240 flight and power points per engine, each from the design-point guess, plus the 792-point F404 `v0.11.0` decks. Microseconds per point.
+
+| Engine | Converged | Newton steps | C, 1 thread | C++, 1 thread | Rust, 1 thread | C, 10 threads | C++, 10 threads | Rust, 10 threads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `simple_turbojet` | 240/240 | 4.62 | 15.0 | 14.3 | 15.2 | 2.65 | 2.57 | 2.64 |
+| `electric_propulsor` | 216/216 | 4.51 | 14.0 | 13.7 | 14.5 | 2.39 | 2.40 | 2.45 |
+| `ab_turbojet` | 219/240 | 4.58 | 15.3 | 14.3 | 14.8 | 2.49 | 2.41 | 2.39 |
+| `single_spool_turboshaft` | 208/216 | 5.00 | 25.8 | 29.4 | 26.7 | 4.28 | 8.89 | 4.45 |
+| `multi_spool_turboshaft` | 197/216 | 5.95 | 67.3 | 67.8 | 69.1 | 10.9 | 11.9 | 11.2 |
+| `hbtf` | 216/216 | 5.07 | 67.5 | 66.2 | 70.2 | 11.0 | 10.9 | 11.4 |
+| `mixedflow_turbofan` | 209/216 | 4.87 | 89.8 | 87.1 | 93.1 | 14.4 | 14.0 | 14.9 |
+| F404 dry | 235/240 | 5.29 | 90.5 | 88.2 | 94.8 | 15.2 | 14.7 | 15.8 |
+| F404 dry v0.11.0 deck | 790/792 | 5.32 | 92.2 | 89.6 | 96.4 | 13.5 | 13.2 | 14.1 |
+| F404 wet | 215/240 | 5.01 | 86.2 | 83.5 | 90.3 | 13.6 | 13.3 | 14.1 |
+| F404 wet v0.11.0 deck | 784/792 | 4.60 | 79.8 | 77.4 | 83.7 | 11.8 | 11.6 | 12.4 |
+
+- The points missing from the Converged column failed in each language.
+- C++ is slowest on the single-spool sweep because that core throws an exception when a trial Newton step leaves the gas table, 0.27 times per point there. C and Rust return an error instead. C++ with return codes should avoid the cost, but that was not built.
+- Design points are faster than off-design points. A design point takes 1.0 to 3.9 Newton steps and a cold off-design point 4.5 to 5.9. The off-design point takes 1.3 to 4.9 times as long in Rust on one thread. Starting each point from the last one still leaves it 1.1 to 3.9 times as long.
+
+### The solver F404 ships
+
+The solver in `solver/` was timed separately on the same inputs and gas table. It has safety checks the study's cores lack, and takes 10 to 13% longer than the study's Rust core, and 14 to 19% longer than its C++ core, on the turbojet and F404 on one thread. The gap to C++ includes those checks as well as the language, and the study did not time them separately. Its N+3 model has 42 unknowns against the study's 35, so those times do not compare. Microseconds per point:
+
+| Engine | Workload | Converged | Newton steps | 1 thread | 10 threads |
+|---|---|---:|---:|---:|---:|
+| `simple_turbojet` | Design study | 500/500 | 3.40 | 5.52 | 1.02 |
+| `simple_turbojet` | Sweep from the design-point guess | 240/240 | 4.62 | 16.8 | 2.94 |
+| `simple_turbojet` | Sweep from the last point | 240/240 | 2.83 | 11.1 | 2.68 |
+| F404 | Design study | 500/500 | 3.73 | 37.8 | 5.98 |
+| F404 dry | Sweep from the design-point guess | 235/240 | 5.29 | 104.4 | 17.5 |
+| F404 dry | Sweep from the last point | 235/240 | 4.27 | 82.4 | 18.1 |
+| F404 dry | v0.11.0 deck | 790/792 | 5.33 | 106.2 | 15.7 |
+| F404 wet | Sweep from the design-point guess | 215/240 | 5.01 | 99.2 | 15.7 |
+| F404 wet | Sweep from the last point | 215/240 | 4.32 | 87.2 | 20.2 |
+| F404 wet | v0.11.0 deck | 784/792 | 4.60 | 92.1 | 14.0 |
+| NASA N+3 (4 coupled points) | Design study | 500/500 | 4.58 | 811 | 118.8 |
+
+### Reasons for Rust
+
+- **Memory safety:** `cycle-core` forbids unsafe code (`#![forbid(unsafe_code)]`), so the compiler rejects use of freed or moved memory, and an out-of-range index stops the solve instead of returning a wrong number. In a trial build, removing the bounds checks saved 3% at most.
+- **Typed errors:** a failed solve is a value that the caller has to handle. It reaches Python as a `SolveError` with a code, component and variable.
+- **Derivatives:** one generic `Dual<N>` covers each lane width. C needs a hand-written derivative rule for each operation. C++ templates match Rust here.
+- **Toolchain:** Cargo and a pinned Rust version build the same source on Linux, macOS and Windows. C and C++ would use a different compiler on each.
+- **Mistakes:** the original study wrote four typical newcomer mistakes in each language. Rust stopped two at compile time, warned on one and stopped one at run time. C and C++, built with `-Wall -Wextra`, gave no warnings. Sanitizers and checked access in C and C++ would narrow this gap.
+
+### What Rust costs
+
+- 6% more solve time than C++ in the median between the study's cores, and 14 to 19% more for the shipped solver with its extra checks. The 792-point dry deck takes about 84 ms on the shipped solver and 71 ms on the study's C++ core, on one thread.
+- A clean wheel build takes 10.9 s, against 1.8 s for C++ with nanobind and 2.5 s with pybind11.
+- Contributors to `solver/` need Rust. Wheel users do not.
+
+### Why not a mix
+
+A mix of languages was not measured. The most it could save is the 8% at which Rust trails C++ in the worst single-thread case, and only if the whole solve loop moved. It would add a second toolchain on each platform and an unsafe boundary between the languages, inside the solve loop that `cycle-core` keeps free of unsafe code.
+
+### Not tested
+
+Linux, Windows, x86 and GCC timings, address sanitizer, and Miri. C and C++ builds that trap on undefined behavior and array bounds ran each engine without a trap. pyCycle was not rerun over these sweeps.
+
 ## Consequences
 
 **Easier:**
@@ -326,10 +420,11 @@ Wave 4 will pick one strategy once `om-pycycle` becomes optional. This ADR recor
 
 ## Action Items
 
-1. [ ] Review and accept this ADR (Wave 1a, this PR).
-2. [ ] Open Wave 1b PR: `solver/` (`cycle-core`, `cycle-py`, `cycle_solver`, `solver/rust-toolchain.toml`), `.gtgas`/atmosphere/map loaders with `payload_sha256` verification, `simple_turbojet` (`strict=True` and `strict=False`), `benchmarks/simple_turbojet/`, `.github/workflows/solver_ci.yml`, `f404_test_workflow.yml` path excludes, `prune solver` and `prune benchmarks` in `MANIFEST.in`, and `.gitignore` entries.
-3. [ ] Write and accept **ADR-0016 (Solver Backend Contract)** before Wave 2 opens.
-4. [ ] Wave 2: `benchmarks/n3_turbofan/` and selectable `solver="rust"` F404 dry/wet backend with `benchmarks/f404/`, automatic design-point retry, and `DesignInputs` convergence check.
-5. [ ] Wave 3: solver-agnostic boundary in `src/f404/` (including `verify.py`), `f404.studio`, and ADR-0012 calibration on Rust.
-6. [ ] Wave 4: CLI/sweeps/decks on Rust, platform-specific `f404` wheel embedding `_cycle_core`, flip default solver, make `om-pycycle` optional (`f404[pycycle]`), pick gas-table distribution option.
-7. [ ] Wave 5: remaining 6 tabular `example_cycles/` benchmarks, second first-party topology, TR-BDF2 transients, finer CEA gas table ([#106](https://github.com/Jhawk414/F404/issues/106)).
+1. [x] Review and accept this ADR (Wave 1a, this PR).
+2. [x] Open Wave 1b PR: `solver/` (`cycle-core`, `cycle-py`, `cycle_solver`, `solver/rust-toolchain.toml`), `.gtgas`/atmosphere/map loaders with `payload_sha256` verification, `simple_turbojet` (`strict=True` and `strict=False`), `benchmarks/simple_turbojet/`, `.github/workflows/solver_ci.yml`, `f404_test_workflow.yml` path excludes, `prune solver` and `prune benchmarks` in `MANIFEST.in`, and `.gitignore` entries.
+3. [x] Write and accept **ADR-0016 (Solver Backend Contract)** before Wave 2 opens.
+4. [x] Wave 2: `benchmarks/n3_turbofan/` and selectable `solver="rust"` F404 dry/wet backend with `benchmarks/f404/`, automatic design-point retry, and `DesignInputs` convergence check.
+5. [x] Wave 3: solver-agnostic boundary in `src/f404/` (including `verify.py`), `f404.studio`, and ADR-0012 calibration on Rust.
+6. [x] Wave 4: CLI/sweeps/decks on Rust, platform-specific `f404` wheel embedding `_cycle_core`, flip default solver, make `om-pycycle` optional (`f404[pycycle]`), pick gas-table distribution option.
+   - [ ] Release v0.12.0, the only Wave 4 item left.
+7. [ ] Wave 5: remaining 6 tabular `example_cycles/` benchmarks, second first-party topology, TR-BDF2 transients, finer CEA gas table ([#106](https://github.com/Jhawk414/F404/issues/106), done in [ADR-0018](0018-finer-gas-table.md)).

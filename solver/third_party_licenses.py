@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 SOLVER = Path(__file__).resolve().parent
-OUTPUT = SOLVER.parent / "THIRD_PARTY_LICENSES.txt"
+OUTPUT = SOLVER / "THIRD_PARTY_LICENSES.txt"
 LICENSE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE")
 HEADER = """\
 Third-party Rust crates in the f404 solver extension

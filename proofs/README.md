@@ -1,4 +1,4 @@
-# Lean proofs of the solver's formulas
+# Lean proofs of selected solver formulas
 
 **You do not need Lean or Mathlib to use or develop `f404`.** `uv sync`, the `f404` command and
 `solver/` never touch this folder. It matters only if you want to check or change a proof.

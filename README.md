@@ -43,52 +43,49 @@ gives 17,691 lbf. Component details are in
 
 ![F404 architecture and public API](docs/f404_architecture.svg)
 
-The CLI and Python calls share one path through `config`, `cycle_spec`,
-`problems` and the sweep modules. `sweep()` returns an immutable `Deck`
-([ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)), and
-`design()` accepts any topology implementing `CycleSpec`
-([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)) on pyCycle. See
+*Source: [`docs/f404_architecture.html`](docs/f404_architecture.html).*
+
+The CLI, the Python API and the studio all call one solver backend. The default
+backend runs the bundled Rust solver, and `solver='pycycle'` selects pyCycle
+([ADR-0016](docs/adr/0016-solver-backend-contract.md)). `sweep()` returns an
+immutable `Deck` ([ADR-0009](docs/adr/0009-deck-container-and-optional-pandas.md)).
+On pyCycle, `design()` also accepts any topology implementing `CycleSpec`
+([ADR-0010](docs/adr/0010-multi-topology-cycle-spec.md)). See
 [`docs/architecture.md`](docs/architecture.md) for the repo layout and the life
 of an `Engine`.
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-[Rust](https://rustup.rs) 1.100.1 (`rustup toolchain install 1.100.1`), which
-compiles the bundled Rust solver, then run
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), and
+[Rust](https://rustup.rs) to compile the bundled solver. F404 supports Python 3.9+
+and develops on 3.12.
 
 ```bash
+rustup toolchain install 1.100.1
 git clone git@github.com:Jhawk414/F404.git
 cd F404
 uv sync --locked --extra all
-```
-
-The development environment defaults to Python 3.12, matching the fast CI job.
-F404 supports Python 3.9+.
-
-With pip, run `python -m pip install -e .` in an active virtual environment. The
-extras are `pycycle` (OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+), `pandas`, `plot`,
-`test` and `all`.
-
-To work on the Python code without Rust, run
-`uv sync --locked --no-install-project --extra all` and then
-`uv run --no-sync pytest`. Tests that need the Rust solver are skipped, the
-`f404` command is not installed, and `design()` needs `solver='pycycle'`.
-
-If a non-editable install of F404 0.9.0 or older is in the environment, run
-`pip uninstall f404` before upgrading. Those releases shipped their own copy of
-`pycycle/`, and removing it during an upgrade also deletes files `om-pycycle`
-just installed.
-
-Check the install with:
-
-```bash
 uv run --locked --extra all f404 verify    # under 1 s
 ```
 
-`verify` solves DESIGN, SLS dry mil and SLS max AB, and compares the results to
-shipped reference values at a relative tolerance of 1e-6
-([ADR-0004](docs/adr/0004-verify-install-check.md)).
+`verify` solves DESIGN, SLS dry mil and SLS max AB, and checks them against shipped
+reference values to 1e-6 ([ADR-0004](docs/adr/0004-verify-install-check.md)).
+
+With pip, in an active virtual environment:
+
+```bash
+pip uninstall f404                  # only when upgrading from 0.9.0 or older
+python -m pip install -e .          # Rust solver only
+python -m pip install -e ".[all]"   # or pick from pycycle, pandas, plot and test
+```
+
+Without Rust, you can still work on the Python code. This skips the Rust tests and the
+`f404` command, and `design()` needs `solver='pycycle'`:
+
+```bash
+uv sync --locked --no-install-project --extra all
+uv run --no-sync pytest
+```
 
 ## Usage
 
@@ -119,7 +116,7 @@ Flags, range rules and YAML keys are in the [CLI guide](docs/guide/cli.md). The
 ## Development
 
 ```bash
-uv run --locked --extra all pytest tests -m "not slow"    # fast tests, ~6 s
+uv run --locked --extra all pytest tests -m "not slow"    # fast tests, ~15 s
 uv run --locked --extra all pytest tests                  # full suite, ~3 min with -n 4, several times that serially
 ```
 
@@ -129,10 +126,11 @@ CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 in [`HANDOFF.md`](HANDOFF.md). The Rust solver is in `solver/`, and
 [`benchmarks/`](benchmarks/README.md) checks it against pyCycle on the same gas
 table ([ADR-0015](docs/adr/0015-rust-cycle-solver.md)). That is verification of
-the solver, not validation of the engine model. Next up are dry A8 scheduling
-([#8](https://github.com/Jhawk414/F404/issues/8)) and idle/part-power
-calibration ([#25](https://github.com/Jhawk414/F404/issues/25)). For parametric sizing and
-sensitivity studies, see the [Studio guide](docs/guide/studio.md).
+the solver, not validation of the engine model. Selected solver formulas are also
+proved in Lean, with the limits listed in [`proofs/`](proofs/README.md). After the
+v0.12.0 release, the next change is the dry nozzle schedule and flight idle planned in
+[ADR-0020](docs/adr/0020-dry-nozzle-schedule-and-idle.md). For parametric sizing
+and sensitivity studies, see the [Studio guide](docs/guide/studio.md).
 
 ## Acknowledgments
 

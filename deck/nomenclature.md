@@ -1,6 +1,6 @@
 # Cycle Deck Nomenclature
 
-Every cycle deck CSV (`cycle_deck_dry.csv`, `cycle_deck_wet.csv`, `cycle_deck_full_envelope.csv`, and `cycle_deck_pla.csv`) is written at full float64 precision by `write_deck_csv()` in [`src/f404/sweep_full_envelope.py`](../src/f404/sweep_full_envelope.py). Each requested operating point produces one row, converged or not. Failed rows retain their input columns and leave all output columns blank; filter converged points with `df[df.converged]`.
+Every cycle deck CSV (`cycle_deck_dry.csv`, `cycle_deck_wet.csv`, `cycle_deck_full_envelope.csv`, and `cycle_deck_pla.csv`) is written at full float64 precision by `write_deck_csv()` in [`src/f404/sweep_full_envelope.py`](../src/f404/sweep_full_envelope.py). Each requested operating point produces one row, converged or not. Failed rows retain their input columns and leave all output columns blank; filter converged points with `deck.converged()`, or `df[df.converged]` in pandas.
 
 The column definitions live in [`src/f404/sweep_utils.py`](../src/f404/sweep_utils.py) (`INPUT_COLUMNS`, `PLA_INPUT_COLUMNS`, `DECK_COLUMNS`, and `FAILURE_COLUMN`).
 

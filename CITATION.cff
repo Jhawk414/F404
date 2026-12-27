@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "GE F404 engine performance model using pyCycle"
+title: "GE F404 engine performance model"
 authors:
   - family-names: "Medlin"
     given-names: "Ryan"

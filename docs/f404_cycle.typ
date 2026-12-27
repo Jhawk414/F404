@@ -155,7 +155,7 @@
            text(weight: "medium")[Mixer])
 
   box-node("afterburn", (x-afterburn, 0), 2.75, 1.45,
-           align(center + horizon)[#text(weight: "medium")[Afterburner] \ #v(1pt) #text(size: 6.5pt, fill: text-muted)[Tt7: 3800 °R (Max AB)]],
+           align(center + horizon)[#text(weight: "medium")[Afterburner] \ #v(1pt) #text(size: 6.5pt, fill: text-muted)[Tt7: 3584 °R (Max AB)]],
            radius: 0.25)
 
   box-node("nozzle", (x-nozzle, 0), 2.05, 1.45,

@@ -33,7 +33,7 @@ F404/
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
 ├── solver/                     # generic Rust cycle solver, compiled into the package as f404._solver (ADR-0015, ADR-0019)
 ├── benchmarks/                 # pyCycle parity benchmarks on shared gas tables (ADR-0015)
-├── proofs/                     # Optional Lean proofs of the solver formulas; nothing depends on Lean
+├── proofs/                     # optional Lean proofs of selected solver formulas; nothing depends on Lean
 ├── HANDOFF.md                  # session handoff notes
 ├── run.yml                     # default sweep configuration
 ├── example_cycles/             # upstream pyCycle examples; tests use two of them
@@ -41,7 +41,8 @@ F404/
 ```
 
 Under `docs/`, `guide/` holds the user guides (mirrored read-only to the GitHub
-wiki), `adr/` the decision records, and `improvements/` planning notes.
+wiki), `adr/` the decision records, and `improvements/` two unscheduled ideas
+and an archived design note.
 [`references/`](references/README.md) lists the general aerothermal methods the
 model uses (keeping source PDFs in `pdf/` and Obsidian-compatible markdown
 conversions, with figures, in `md/`). Published F404 performance data is
@@ -52,9 +53,9 @@ archived in
 
 ![F404 architecture and public API](f404_architecture.svg)
 
-The diagram shows the pyCycle path. On Rust, `backend.py` does the work of
-`SweepRunner` and the cycle model. `printer.py`, which prints pyCycle's console
-tables for `verbose=True`, is left off. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
+Solid arrows are the default Rust path and dashed arrows the optional pyCycle
+path. `f404 compare` and `f404 verify` are left off, as is `printer.py`, which
+prints pyCycle's console tables for `verbose=True`. The package exports `CORE_DECK_COLUMNS`, `CycleSpec`, `Deck`,
 `DesignConvergenceError`, `DesignInputs`, `Engine`, `F404_CYCLE`,
 `InfeasibleDesignError`, `ODCommand`, `PlaSchedule`, `design`, `run_point`,
 `studio`, `sweep` and `validate_cycle_spec`
@@ -139,9 +140,17 @@ afterburning F404 turbofan.
 ## Life of an `Engine`
 
 `design()` sizes the engine once. `sweep()` and `run_point()` then reuse it,
-restoring the SLS max-AB anchor before every call so earlier calls don't steer
+starting every call from the SLS max-AB anchor so earlier calls don't steer
 later ones ([#59](https://github.com/Jhawk414/F404/issues/59)). The diagram shows
-pyCycle. The Rust backend keeps no solver state between calls, so it has nothing
-to restore.
+the default Rust backend, which starts each off-design point from the stored
+DESIGN and anchor states and so has nothing to restore. pyCycle restores its
+anchor vector before each call, then warm-starts each point from the last.
 
 ![Engine lifecycle](f404_engine_lifecycle.svg)
+
+## Editing the diagrams
+
+`f404_architecture.html` and `f404_engine_lifecycle.html` are the sources. Each
+`.svg` is exported from the `.html` of the same name, so edit the HTML and export
+again. Never edit those SVGs by hand. Commit both files together. `f404_cycle.svg`
+and `f404_cycle.png` are compiled from `f404_cycle.typ` with Typst.

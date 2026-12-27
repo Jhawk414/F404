@@ -9,7 +9,7 @@ prune proofs
 prune .toolchains
 # Only what building f404._solver needs: not solver/target, solver/tests or its own packaging.
 prune solver
-include solver/Cargo.toml solver/Cargo.lock solver/LICENSE-APACHE
+include solver/Cargo.toml solver/Cargo.lock solver/LICENSE-APACHE solver/THIRD_PARTY_LICENSES.txt
 recursive-include solver/crates *.rs Cargo.toml
 recursive-include solver/python/cycle_solver *.py
 exclude .gitignore
