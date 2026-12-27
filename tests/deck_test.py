@@ -1,4 +1,5 @@
 """Tests for the lightweight Deck container (ADR-0009, #86)."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -136,4 +137,6 @@ def test_runtime_modules_import_without_pandas():
             "f404.sweep_full_envelope, f404.sweep_utils",
         ],
         check=True,
+        # Also passes in a checkout where f404 itself is not installed.
+        env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src')},
     )
