@@ -35,3 +35,5 @@ target/
 benchmarks/.cache/
 *.whl
 dist/
+# Extension module that editable installs build in place
+solver/python/cycle_solver/_cycle_core.*
