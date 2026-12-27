@@ -309,7 +309,7 @@ Wave 4 will pick one strategy once `om-pycycle` becomes optional. This ADR recor
 
 The study behind this ADR timed C, C++ and Rust against each other on the turbojet only, and C++ against Rust on the F404 as well. This section closes that gap with a local feasibility study of all three languages on ten engine cases, for design studies and for off-design sweeps.
 
-On one thread, C++ was fastest on 36 of 39 workloads. Rust took 6% longer in the median and at most 8%. C took 3% longer in the median and at most 7%. We keep Rust for its safety checks and tooling, and accept that cost.
+On one thread, C++ was fastest on 36 of 39 workloads. Rust took 6% longer in the median and at most 8%. C took 3% longer in the median and at most 7%. The tables below show 21 of the 39 workloads. The other 18 are design plus one off-design point, and sweeps that start each point from the last one, for each engine except N+3. These figures compare the study's cores. The solver F404 ships takes 14 to 19% longer than the study's C++ core. We keep Rust for its safety checks and tooling, and accept that cost.
 
 ### How it was kept fair
 
@@ -361,7 +361,7 @@ On one thread, C++ was fastest on 36 of 39 workloads. Rust took 6% longer in the
 
 ### The solver F404 ships
 
-The solver in `solver/` was timed separately on the same inputs and gas table. It has safety checks the study's cores lack, and takes 10 to 13% longer than the study's Rust core on the turbojet and F404 on one thread. Its N+3 model has 42 unknowns against the study's 35, so those times do not compare. Microseconds per point:
+The solver in `solver/` was timed separately on the same inputs and gas table. It has safety checks the study's cores lack, and takes 10 to 13% longer than the study's Rust core, and 14 to 19% longer than its C++ core, on the turbojet and F404 on one thread. The gap to C++ includes those checks as well as the language, and the study did not time them separately. Its N+3 model has 42 unknowns against the study's 35, so those times do not compare. Microseconds per point:
 
 | Engine | Workload | Converged | Newton steps | 1 thread | 10 threads |
 |---|---|---:|---:|---:|---:|
@@ -387,7 +387,7 @@ The solver in `solver/` was timed separately on the same inputs and gas table. I
 
 ### What Rust costs
 
-- 6% more solve time than C++ in the median. The F404 takes 33.5 µs per design and 94.8 µs per off-design point in the study's Rust core.
+- 6% more solve time than C++ in the median between the study's cores, and 14 to 19% more for the shipped solver with its extra checks. The 792-point dry deck takes about 84 ms on the shipped solver and 71 ms on the study's C++ core, on one thread.
 - A clean wheel build takes 10.9 s, against 1.8 s for C++ with nanobind and 2.5 s with pybind11.
 - Contributors to `solver/` need Rust. Wheel users do not.
 
