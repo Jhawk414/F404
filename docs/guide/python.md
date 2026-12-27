@@ -74,7 +74,7 @@ sibling to `DesignInputs`:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `idle_pla` | `31.0` | Flight idle angle, deg (lower PLA bound until `#25`) |
+| `idle_pla` | `31.0` | Flight idle angle, deg (lowest PLA accepted) |
 | `mil_pla` | `87.0` | Intermediate / MIL angle, deg |
 | `min_ab_pla` | `92.5` | Afterburner light-off gate, deg (`mil_pla..min_ab_pla` holds dry MIL) |
 | `max_ab_pla` | `130.0` | Maximum afterburner angle, deg |
@@ -84,8 +84,10 @@ sibling to `DesignInputs`:
 `PlaSchedule.resolve(pla, inputs)` validates schedule temperatures against
 `inputs` (`idle_Tt4 < mil_Tt4`, `min_ab_Tt7 < max_Tt7`), rejects non-finite or
 out-of-range PLA values, and returns `PowerCommand(mode, Tt4_cmd, Tt7_cmd)`.
-Angles below `idle_pla` (including ground idle `18.1°`) are intentionally
-rejected until `#25`/`#8` calibrate idle with dry `A8` opening.
+Angles below `idle_pla`, including ground idle at `18.1°`, are rejected because
+the model cannot reach ground-idle core speed. A dry nozzle schedule and a lower
+`idle_Tt4` are planned in
+[ADR-0020](https://github.com/Jhawk414/F404/blob/main/docs/adr/0020-dry-nozzle-schedule-and-idle.md).
 
 ## `design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False, solver='rust', data_dir=None, gas_table=None)`
 

@@ -177,8 +177,11 @@ No model is built or solved until inputs and snapshot writes succeed.
 Sweeps the sized engine over flight Mach, altitude, temperature offset and
 throttle, and writes `cycle_deck_dry.csv` / `cycle_deck_wet.csv` (plus
 `cycle_deck_full_envelope.csv` for `--mode both`). With no range flags the
-grid is the default one below, so the output matches the committed decks in
-[`deck/`](https://github.com/Jhawk414/F404/tree/main/deck).
+grid is the default one below, so the output covers the same points as the committed decks in
+[`deck/`](https://github.com/Jhawk414/F404/tree/main/deck). pyCycle made those
+decks. The Rust results match them within the
+[parity limits](https://github.com/Jhawk414/F404/blob/main/benchmarks/f404/parity_summary.md)
+and converge at more points.
 
 Every requested point is a row, failed ones included
 ([#27](https://github.com/Jhawk414/F404/issues/27)):
@@ -193,7 +196,7 @@ Every requested point is a row, failed ones included
   - `eff_range`: active combustion efficiency non-finite or `<= 0`;
   - on Rust, `<code>:<variable>`, for example `not_converged:balance.nozzle area`;
   - `table_range`: converged pyCycle station `P` or `T` fell outside `air_jeta_f404.npz` bounds (ADR-0018).
-- `df[df.converged]` is the converged deck.
+- In Python, `Deck.converged()` keeps the converged rows.
 
 | Flag | Meaning | Default |
 |---|---|---|
@@ -202,7 +205,7 @@ Every requested point is a row, failed ones included
 | `--alt MIN,MAX,STEP` | altitude, ft | `0,5000,2500` |
 | `--dts MIN,MAX,STEP` | ISA temperature offset, R | `-50,50,10` |
 | `--throttle MIN,MAX,STEP` | Tt4 (dry) or Tt7 (wet), R; mutually exclusive with `--pla` | `2500,3100,200` dry, `2984.20,3584.20,200` wet |
-| `--pla MIN,MAX,STEP` | GE engine-level PLA, deg (`31..130`); spans dry and wet in one pass; mutually exclusive with `--throttle` and `--mode` | — |
+| `--pla MIN,MAX,STEP` | GE engine-level PLA, deg (`31..130`); spans dry and wet in one pass; mutually exclusive with `--throttle` and `--mode` | none |
 | `--out DIR` | deck directory, created if missing | `.` |
 
 ```bash
@@ -258,7 +261,7 @@ than 0 (got -5.0)`). A `DESIGN` solve that saturates a balance bound exits 2
 with `InfeasibleDesignError` (naming the saturated balances and, when
 `balance.W` saturates alone on a closed cycle, the specific-thrust range required
 to clear the scaled `DESIGN` `W` bounds). A `--max-tt7` at or below the SLS-mil augmentor inlet
-temperature (~1502 R) would leave the afterburner dry, so it exits 2 with
+temperature (about 1507 R) would leave the afterburner dry, so it exits 2 with
 `MaxTt7TooLowError` (a subclass of `InfeasibleDesignError`). An unbound
 `DESIGN` convergence failure (`DesignConvergenceError`) or an off-design
 non-converging solve exits 1 with the solver's message. Component inputs are
@@ -296,8 +299,8 @@ f404 compare old.csv new.csv --cols Fn,TSFC,BPR --changed-only
   solved T4/T7 of a deck without commands; comparing a PLA deck with a throttle
   deck; and `--cols` naming a column either deck lacks, one that isn't numeric,
   or a matched/summary column (`mode`, `alt`, `dTs`, `MN`, `converged`,
-  `failure`, plus `T4_cmd`/`T7_cmd` on throttle decks or `PLA` on PLA decks —
-  on PLA decks `T4_cmd` and `T7_cmd` are comparable outputs).
+  `failure`, plus `T4_cmd`/`T7_cmd` on throttle decks or `PLA` on PLA decks).
+  On PLA decks `T4_cmd` and `T7_cmd` are comparable outputs.
 - **Near-zero base values.** Points whose base value is ~0 (dry `FAR_ab`, a
   zero loss) are compared in absolute terms, on a separate `(abs)` row.
 - **Missing values.** One-sided blank or non-finite values are reported on an

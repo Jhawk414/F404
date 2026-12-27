@@ -14,6 +14,8 @@ well under a second for the examples below. To use pyCycle, install
 sized the engine.
 
 ```python
+from f404 import studio
+
 study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='pycycle')
 ```
 
@@ -156,7 +158,8 @@ studio.save_calibration(res, 'studies/f404_cal')
   `output`, `value`, `sigma`, `station`, `source`, and `provenance`
   (`M-DIR`, `M-SPEC`, `M-MOD`, or `M-PLOT`). Optional `enabled: false` keeps
   held targets documented (for example, `sls_max_ab_fn` in
-  `docs/calibration/f404_targets.yml` pending `#8`/`#25` rating reconciliation).
+  `docs/calibration/f404_targets.yml`, whose published rating differs from the model's
+  max-AB calibration).
 - **Units & paths:** Target `output` accepts deck column names (e.g. `Fn`,
   `OPR`, `LP_Nmech`), `Ps3` (HPC exit static pressure, psi), or, on pyCycle,
   point-relative OpenMDAO paths (e.g. `hpc.Fl_O:stat:P`). When `units` is
@@ -174,7 +177,7 @@ studio.save_calibration(res, 'studies/f404_cal')
 - **Verification mode:** Pass `gradient='fd'` to run the same LM loop with
   central finite differences instead of analytic totals.
 - **Solver:** Pass `solver='pycycle'` to run the same fit on pyCycle.
-  On `f404_targets.yml` both reach an objective of 517.355, but pyCycle stops as
+  On `f404_targets.yml` both reach an objective of 513.634, but pyCycle stops as
   `stalled` instead of `ftol`. A8 is fixed, so the 1500 R idle point is close to
   the lowest power either can solve and trial steps can lose it.
 
