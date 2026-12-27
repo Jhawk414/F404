@@ -95,6 +95,10 @@ Architecture records:
 - [ADR-0019](docs/adr/0019-rust-solver-packaging.md): one `cp39-abi3` wheel per
   platform with the Rust solver inside as `f404._solver`. All three PRs are done:
   optional pyCycle imports, wheel and tables, and Rust as the default.
+- [ADR-0020](docs/adr/0020-dry-nozzle-schedule-and-idle.md): dry A8 opening
+  scheduled on PLA, an unchoked off-design throat, a provisional 1400 R flight
+  idle, and PLA as the default sweep axis. Not implemented yet; two PRs follow
+  v0.12.0, then a recalibration ADR.
 
 ## Latest work
 

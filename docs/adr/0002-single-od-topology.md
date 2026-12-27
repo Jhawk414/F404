@@ -1,6 +1,6 @@
 # ADR-0002: One off-design topology from dry to max afterburner
 
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR-0020](0020-dry-nozzle-schedule-and-idle.md): dry A8 schedule, unchoked off-design throat and fan Rline reading)
 **Date:** 2026-10-18
 **Deciders:** @Jhawk414
 **Supersedes:** part of [ADR-0001](0001-single-engine-sizing.md): its two OD
