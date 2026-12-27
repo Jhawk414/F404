@@ -116,15 +116,15 @@ class _PanelHelpParser(argparse.ArgumentParser):
 def _add_solver_flags(command):
     command.add_argument(
         '--solver', choices=['pycycle', 'rust'], default='pycycle',
-        help="solver to run (default: pycycle). rust needs the cycle_solver "
-             "wheel and its exported tables")
+        help="solver to run (default: pycycle)")
     command.add_argument(
         '--data-dir', metavar='DIR',
-        help="tables for --solver rust (default: $F404_DATA_DIR)")
+        help="tables for --solver rust, in place of the packaged ones "
+             "(default: $F404_DATA_DIR if set)")
     command.add_argument(
         '--gas-table', metavar='FILE',
-        help="gas table for --solver rust, in place of the one in the data "
-             "directory (default: $F404_GAS_TABLE if set)")
+        help="gas table for --solver rust, in place of the packaged one or the "
+             "one in the data directory (default: $F404_GAS_TABLE if set)")
 
 
 def build_parser():
@@ -251,7 +251,9 @@ def _load_backend(options, parser):
         parser.error(str(exc))
     if backend.name == 'rust':
         # Pin what the environment variables selected, so a snapshot can be rerun.
-        kwargs.update(data_dir=backend.atm_path.parent.resolve(), gas_table=backend.gas_path.resolve())
+        # The packaged tables stay None: their install path means nothing elsewhere.
+        kwargs.update({name: path and path.resolve() for name, path in
+                       (('data_dir', backend.data_dir), ('gas_table', backend.gas_table))})
     return backend, kwargs
 
 

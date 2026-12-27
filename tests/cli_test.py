@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 import f404
-from conftest import RUST_DATA, needs_rust
+from conftest import needs_rust
 from f404 import cli, sweep_full_envelope as sfe
 from f404.problems import (
     AnchorConvergenceError, DesignConvergenceError, Engine, InfeasibleDesignError,
@@ -819,9 +819,9 @@ def test_yaml_pla_and_custom_schedules_round_trip(recorded, tmp_path):
 
 # ── solver selection ──────────────────────────────────────────────────────────
 
+@needs_rust
 @pytest.mark.parametrize('argv', [['design'], ['verify'], ['sweep']])
 def test_missing_rust_tables_exit_2_before_any_output(recorded, monkeypatch, capsys, tmp_path, argv):
-    pytest.importorskip('cycle_solver')
     monkeypatch.setenv('F404_DATA_DIR', str(tmp_path / 'nowhere'))
     fails(capsys, [*argv, '--solver', 'rust'], 'file not found')
     assert recorded == [] and list(tmp_path.iterdir()) == []
@@ -849,7 +849,7 @@ def test_pycycle_is_the_default_and_is_recorded_in_the_snapshot(recorded, tmp_pa
 
 @needs_rust
 def test_design_on_rust_prints_all_three_points(capsys):
-    assert cli.main(['design', '--solver', 'rust', '--data-dir', str(RUST_DATA)]) == 0
+    assert cli.main(['design', '--solver', 'rust']) == 0
     out = capsys.readouterr().out
     assert all(title in out for title in ('DESIGN', 'SLS dry mil', 'SLS max AB'))
     fn = next(line for line in out.splitlines() if line.startswith('Fn '))
@@ -857,9 +857,16 @@ def test_design_on_rust_prints_all_three_points(capsys):
 
 
 @needs_rust
+@pytest.mark.parametrize('overrides', [(), ('data_dir',), ('gas_table',), ('data_dir', 'gas_table')])
 @pytest.mark.parametrize('power', [['--mode', 'both'], ['--pla', '31,130,33']])
-def test_rust_snapshot_reruns_to_the_same_deck_without_the_environment(monkeypatch, tmp_path, capsys, power):
-    monkeypatch.setenv('F404_DATA_DIR', str(RUST_DATA))
+def test_rust_snapshot_reruns_to_the_same_deck_without_the_environment(
+        monkeypatch, tmp_path, rust_tables, power, overrides):
+    tables = {'data_dir': rust_tables, 'gas_table': rust_tables / 'air_jeta_f404.gtgas'}
+    for key, path in tables.items():
+        if key in overrides:
+            monkeypatch.setenv(f'F404_{key.upper()}', str(path))
+        else:
+            monkeypatch.delenv(f'F404_{key.upper()}', raising=False)
     out = tmp_path / 'decks'
     grid = ['--mach', '0.4', '--alt', '0,5000,5000', '--dts', '0']
     assert cli.main(['sweep', '--solver', 'rust', *grid, *power, '--out', str(out)]) == 0
@@ -868,7 +875,13 @@ def test_rust_snapshot_reruns_to_the_same_deck_without_the_environment(monkeypat
     first = (out / name).read_bytes()
     (out / name).unlink()
 
-    monkeypatch.delenv('F404_DATA_DIR')
+    # Only paths the user supplied are recorded, never where f404 is installed.
+    recorded_paths = yaml.safe_load((out / snapshot).read_text())
+    assert {k: recorded_paths[k] for k in tables if k in recorded_paths} == {
+        key: str(tables[key].resolve()) for key in overrides}
+
+    for key in overrides:
+        monkeypatch.delenv(f'F404_{key.upper()}')
     assert cli.main([str(out / snapshot)]) == 0
     assert (out / name).read_bytes() == first
     assert 'off_table' in first.decode().splitlines()[0]

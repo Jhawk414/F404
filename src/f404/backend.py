@@ -1,17 +1,18 @@
-"""Solver backend protocol and optional Rust F404 backend (ADR-0016).
+"""Solver backend protocol and the pyCycle and Rust F404 backends (ADR-0016).
 
-``pycycle`` stays the default backend through Wave 3. ``cycle_solver`` is
-imported lazily only when ``solver="rust"`` is requested, so pure-Python
-installs and ``uv sync`` do not require Rust.
+``pycycle`` is the default. The Rust solver ships inside f404 as
+``f404._solver`` with its tables (ADR-0019), and is imported only when
+``solver="rust"`` is requested, so a source tree without it still works.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
+from importlib import resources
 from importlib.metadata import version
 import math
 import os
 from pathlib import Path
-import re
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
@@ -21,6 +22,16 @@ from f404._constants import AB_CD, AB_ETA, AB_K_M, BOUND_TOL_FRAC, DUCT_MN, HPC_
 from f404._units import UNITS as _UNITS, column_unit_conversion
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
+from f404.gas_table import (
+    F404_GAS_TABLE_ATTRIBUTION,
+    F404_GAS_TABLE_FAR_EXTRAP_LIMIT,
+    F404_GAS_TABLE_FILENAME,
+    F404_GAS_TABLE_PROPS,
+    F404_GAS_TABLE_SHA256,
+    F404_GAS_TABLE_SOURCE_COMMIT,
+    F404_GAS_TABLE_UNITS,
+    load_f404_gas_table,
+)
 from f404.sweep_utils import (
     DECK_COLUMNS,
     DIAGNOSTIC_COLUMNS,
@@ -32,8 +43,6 @@ from f404.sweep_utils import (
 )
 
 SUPPORTED_SOLVERS = ("pycycle", "rust")
-REQUIRED_SOLVER_MIN = (0, 3, 0)
-REQUIRED_SOLVER_MAX = (0, 4, 0)
 
 # Exact filenames inside data_dir (ADR-0016 §1; never selected by globbing).
 DEFAULT_GAS_TABLE_NAME = "air_jeta_f404.gtgas"
@@ -43,8 +52,6 @@ F404_MAPS_FILENAME = "f404_maps.json"
 _R_CONV = 5.380320456  # J/(kg*K) per ft*lbf/(lbm*degR)
 _TSTD_DEGR = 518.67
 _PSTD_PSI = 14.696
-
-_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 
 # Map canonical F404 deck column names -> Rust Solution variable names.
 _RUST_VAR_MAP = {
@@ -124,72 +131,64 @@ _KNOT_RTOL = 1e-9
 _RUST_OD_OUTPUT_COLUMNS = tuple(c for c in _RUST_VAR_MAP if c not in F404_STUDIO_COLUMNS)
 
 
-def _parse_version(version_str: str) -> tuple[int, int, int]:
-    m = _VERSION_RE.match(version_str.strip())
-    if not m:
-        return (0, 0, 0)
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-
-
-def _import_cycle_solver():
-    """Lazily import ``cycle_solver`` and verify its pre-1.0 version contract."""
-    install_hint = (
-        "Install a prebuilt wheel from the solver_ci.yml workflow artifact, "
-        "or build locally from solver/ with maturin."
-    )
+def _import_solver():
+    """Import the bundled Rust solver, or say how to build it."""
     try:
-        import cycle_solver  # type: ignore[import-not-found]
+        from f404 import _solver
     except ImportError as exc:
         raise ImportError(
-            f"solver='rust' requires the optional cycle_solver extension, which is not installed. "
-            f"{install_hint}"
+            "solver='rust' needs the compiled f404._solver extension, which this install does not have. "
+            "f404 wheels include it. From a repository checkout, install Rust 1.100.1 and run: "
+            "uv sync --extra all"
         ) from exc
-
-    ver_str = getattr(cycle_solver, "__version__", "0.0.0")
-    ver = _parse_version(ver_str)
-    if not (REQUIRED_SOLVER_MIN <= ver < REQUIRED_SOLVER_MAX):
-        lo = ".".join(map(str, REQUIRED_SOLVER_MIN))
-        hi = ".".join(map(str, REQUIRED_SOLVER_MAX))
-        raise RuntimeError(
-            f"solver='rust' requires cycle_solver >={lo},<{hi}, found {ver_str!r}. "
-            f"{install_hint}"
-        )
-    return cycle_solver
+    return _solver
 
 
-def _resolve_rust_data_paths(
+def _resolve_table_overrides(
     data_dir: Optional[Union[str, Path]],
     gas_table: Optional[Union[str, Path]],
-) -> tuple[Path, Path, Path]:
-    """Resolve exact ``(gas_path, atm_path, maps_path)`` without globbing."""
-    export_hint = (
-        "Generate these files from a repository checkout with:\n"
-        "  python benchmarks/export_pycycle_data.py"
-    )
+) -> tuple[Optional[Path], Optional[Path]]:
+    """``(data_dir, gas_table)`` from the arguments, else the environment, else ``None``."""
     raw_dir = data_dir if data_dir is not None else os.environ.get("F404_DATA_DIR")
     raw_gas = gas_table if gas_table is not None else os.environ.get("F404_GAS_TABLE")
+    return (Path(raw_dir) if raw_dir else None, Path(raw_gas) if raw_gas else None)
 
-    if not raw_dir:
+
+def _table_file(label: str, path: Path) -> Path:
+    if not path.is_file():
         raise FileNotFoundError(
-            "solver='rust' requires data_dir=... (--data-dir) or F404_DATA_DIR pointing to a directory "
-            f"containing {DEFAULT_GAS_TABLE_NAME}, {ATMOSPHERE_FILENAME}, and {F404_MAPS_FILENAME}. "
-            f"{export_hint}"
+            f"Required {label} file not found: {path}. Unset data_dir (F404_DATA_DIR) and gas_table "
+            "(F404_GAS_TABLE) to use the tables packaged with f404, or export a set from a "
+            "repository checkout with:\n  python benchmarks/export_pycycle_data.py"
         )
-    d = Path(raw_dir)
-    gas_path = Path(raw_gas) if raw_gas else (d / DEFAULT_GAS_TABLE_NAME)
-    atm_path = d / ATMOSPHERE_FILENAME
-    maps_path = d / F404_MAPS_FILENAME
+    return path
 
-    for label, p in (
-        ("gas table", gas_path),
-        ("atmosphere table", atm_path),
-        ("F404 maps", maps_path),
-    ):
-        if not p.is_file():
-            raise FileNotFoundError(
-                f"Required {label} file not found: {p}. {export_hint}"
-            )
-    return gas_path, atm_path, maps_path
+
+@lru_cache(maxsize=1)
+def _packaged_gas_table():
+    """The bundled ``air_jeta_f404.npz`` as a Rust ``GasTable``, built in memory."""
+    table = load_f404_gas_table()
+    return _import_solver().GasTable.from_arrays(
+        far=table["FAR"],
+        p=table["P"],
+        t=table["T"],
+        values=np.stack([table[name] for name in F404_GAS_TABLE_PROPS], axis=-1),
+        properties=list(F404_GAS_TABLE_PROPS),
+        units=F404_GAS_TABLE_UNITS,
+        far_extrap_limit=F404_GAS_TABLE_FAR_EXTRAP_LIMIT,
+        source_library=f"f404 ({F404_GAS_TABLE_FILENAME})",
+        source_version=f"pr135-{F404_GAS_TABLE_SOURCE_COMMIT[:12]}",
+        source_sha256=F404_GAS_TABLE_SHA256,
+        attribution=F404_GAS_TABLE_ATTRIBUTION,
+    )
+
+
+def _load_json_table(load, label: str, filename: str, data_dir: Optional[Path]):
+    """Load ``filename`` from ``data_dir``, or the packaged copy when it is ``None``."""
+    if data_dir is not None:
+        return load(_table_file(label, data_dir / filename))
+    with resources.as_file(resources.files("f404").joinpath(filename)) as path:
+        return load(path)
 
 
 def _attach_solve_error_attrs(exc: Exception, err: Any) -> Exception:
@@ -276,7 +275,7 @@ def _build_f404_rust_program(
     od_bounds: Mapping[str, tuple[Optional[float], Optional[float]]],
 ):
     """Trace the F404 mixed-flow afterburning turbofan onto ``cycle_solver``."""
-    from cycle_solver.engine import DEGR, FT, GAM, GC, PSI, RGAS, Flow, Var, maximum
+    from f404._solver.engine import DEGR, FT, GAM, GC, PSI, RGAS, Flow, Var, maximum
 
     des = size is None
     e = cs.Engine("design" if des else ("wet" if wet else "dry"), gas, atm)
@@ -492,7 +491,7 @@ def _name_flow_stall_margin(e, comp: str, cmap) -> None:
     is flat in its second axis, because ``map2`` extrapolates and
     ``Engine.schedule()`` raises outside its table.
     """
-    from cycle_solver.engine import Var
+    from f404._solver.engine import Var
 
     k = list(cmap.y).index(cmap.rline_stall)
     pr = cmap.z[:, k, 2]
@@ -810,15 +809,21 @@ class RustBackend:
         data_dir: Optional[Union[str, Path]] = None,
         gas_table: Optional[Union[str, Path]] = None,
     ) -> None:
-        self._cs = _import_cycle_solver()
-        gas_path, atm_path, maps_path = _resolve_rust_data_paths(data_dir, gas_table)
-        self.gas_path = gas_path
-        self.atm_path = atm_path
-        self.maps_path = maps_path
-        self._gas = self._cs.load_gas_table(gas_path)
+        self._cs = _import_solver()
+        # User- or environment-supplied tables; None means the packaged ones.
+        self.data_dir, self.gas_table = _resolve_table_overrides(data_dir, gas_table)
+        gas_path = self.gas_table
+        if gas_path is None and self.data_dir is not None:
+            gas_path = self.data_dir / DEFAULT_GAS_TABLE_NAME
+        if gas_path is None:
+            self._gas = _packaged_gas_table()
+        else:
+            self._gas = self._cs.load_gas_table(_table_file("gas table", gas_path))
         self.gas_table_sha256 = self._gas.payload_sha256
-        self._atm = self._cs.load_atmosphere(atm_path)
-        self._maps = self._cs.load_maps(maps_path)
+        self._atm = _load_json_table(
+            self._cs.load_atmosphere, "atmosphere table", ATMOSPHERE_FILENAME, self.data_dir)
+        self._maps = _load_json_table(
+            self._cs.load_maps, "F404 maps", F404_MAPS_FILENAME, self.data_dir)
 
     def _map_design_error(self, err, *, stage: str):
         from f404.problems import (

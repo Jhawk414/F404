@@ -9,10 +9,12 @@ pytest re-applies its own configuration around each test, so module-level
 warnings.filterwarnings() calls in a conftest are overridden and silently do
 nothing.
 """
+from importlib import resources
 import os
-from pathlib import Path
+import shutil
 import tempfile
 
+import numpy as np
 import openmdao.api as om
 import pytest
 
@@ -21,22 +23,16 @@ from f404.mp_cycle import MPMixedFlowTurbofan
 from f404.problems import _apply_design_inputs, _apply_od_inputs, design
 
 
-RUST_DATA = Path(__file__).resolve().parents[1] / 'benchmarks' / '.cache'
-
-
-def has_rust_and_data():
-    """Whether the optional ``cycle_solver`` wheel and the exported tables are present."""
+def has_rust():
+    """Whether this install has the compiled ``f404._solver`` (its tables always ship)."""
     try:
-        import cycle_solver  # noqa: F401
+        import f404._solver  # noqa: F401
     except ImportError:
         return False
-    return all((RUST_DATA / name).is_file()
-               for name in ('air_jeta_f404.gtgas', 'atm_us1976.json', 'f404_maps.json'))
+    return True
 
 
-needs_rust = pytest.mark.skipif(
-    not has_rust_and_data(), reason='requires the cycle_solver wheel and exported F404 data',
-)
+needs_rust = pytest.mark.skipif(not has_rust(), reason='requires the compiled f404._solver')
 
 
 def pytest_configure(config):
@@ -82,13 +78,33 @@ def engine():
 @pytest.fixture(scope='session')
 def rust_engine():
     """A default Engine on the Rust backend."""
-    return design(solver='rust', data_dir=RUST_DATA)
+    return design(solver='rust')
+
+
+@pytest.fixture(scope='session')
+def rust_tables(tmp_path_factory):
+    """A ``data_dir`` holding the packaged tables, with the gas table as a ``.gtgas`` file."""
+    from f404 import gas_table as gt
+    from f404._solver import write_gtgas
+
+    out = tmp_path_factory.mktemp('rust_tables')
+    for name in ('atm_us1976.json', 'f404_maps.json'):
+        shutil.copy(resources.files('f404').joinpath(name), out)
+    table = gt.load_f404_gas_table()
+    write_gtgas(
+        out / 'air_jeta_f404.gtgas', far=table['FAR'], p=table['P'], t=table['T'],
+        values=np.stack([table[k] for k in gt.F404_GAS_TABLE_PROPS], axis=-1),
+        properties=gt.F404_GAS_TABLE_PROPS, units=gt.F404_GAS_TABLE_UNITS,
+        source_library='test', source_version='0', source_sha256='0',
+        far_extrap_limit=gt.F404_GAS_TABLE_FAR_EXTRAP_LIMIT,
+    )
+    return out
 
 
 @pytest.fixture(params=['pycycle', pytest.param('rust', marks=needs_rust)])
 def solver_args(request):
     """Solver keyword arguments: the test runs on each available backend."""
-    return {} if request.param == 'pycycle' else {'solver': 'rust', 'data_dir': RUST_DATA}
+    return {} if request.param == 'pycycle' else {'solver': 'rust'}
 
 
 @pytest.fixture
