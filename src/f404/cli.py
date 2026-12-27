@@ -220,7 +220,7 @@ def build_parser():
 
     check = sub.add_parser(
         'verify',
-        help="check this install reproduces the reference results (~3 s)",
+        help="check this install reproduces the reference results (under 1 s on Rust)",
         description="Solve DESIGN, and OD at sea-level static dry mil and "
                     "max AB, and compare Fn, TSFC, BPR, W, A8, T4 and T7 with "
                     "the packaged reference values to a relative tolerance. "
