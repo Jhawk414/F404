@@ -181,7 +181,7 @@ On 80 points up to Mach 0.95 and 20,000 ft, 76 solved. With the factor at 1, let
 
 ### Derivatives
 
-Rust derivatives of Fn, TSFC, W, BPR, N1, N2 and fan stall margin with respect to the factor matched central differences within 6.6e-8 at seven points, choked and unchoked. The slope of $f$ jumps at PLA 31 and 43. `_command_slopes` already takes one-sided differences at schedule landmarks.
+Rust derivatives of Fn, TSFC, W, BPR, N1, N2 and fan stall margin with respect to the factor matched central differences within 6.6e-8 at seven points, choked and unchoked. The slope of $f$ jumps at PLA 31 and 43. ADR-0017 asks for one-sided slopes at schedule landmarks. `_command_slopes` does that at MIL and at the afterburner gate, but it does not know about PLA 43. There it would average the two sides and return a slope of 0.0208 per degree with respect to `A8_closed_pla`, where the closed segment's slope is 0.
 
 ## What the schedule cannot fix
 
@@ -224,7 +224,7 @@ A trial DESIGN fit reached BPR 0.335 and TSFC 0.763, but it needed several losse
 - YAML takes both fields under `schedules:`. Setting `idle_A8_factor: 1.0` closes the nozzle, by the user's choice.
 - No new CLI flag and no new deck column. `A8` already records the result.
 - **pyCycle:** `NozzleSchedule` gets an `A8_factor` input with partial `A8 / A8_factor`. The OD nozzle becomes `CD_CV`. The runner adds the closed-first retry and the bypass duct Mach check.
-- **Rust:** `_build_f404_rust_program` adds an `A8_factor` input that multiplies `a8_dsn` in the dry and wet laws, and sets `unchoked=True` off design. `_command_slopes` returns a third slope and `_od_totals` applies it. Exact derivatives come from the existing trace, so no Rust crate changes. `RustBackend` adds the retry and the tag.
+- **Rust:** `_build_f404_rust_program` adds an `A8_factor` input that multiplies `a8_dsn` in the dry and wet laws, and sets `unchoked=True` off design. `_command_slopes` returns a third slope, its `segment()` check gains `A8_closed_pla` (PLA 43 belongs to the closed segment), and `_od_totals` applies it. Exact derivatives come from the existing trace, so no Rust crate changes. `RustBackend` adds the retry and the tag.
 - **Tests:** schedule values and validation, cross-solver agreement at one unchoked open-nozzle point, one derivative check, one closed-first retry, and one `bypass_choked` point per solver that keeps its commanded area. The existing low-airflow test at 20,000 ft, Mach 0.6 and PLA 31 sets `idle_A8_factor=1.0`.
 - The three ground idle calibration targets run at Tt4 = 1500 R and will move because the throat unchokes there.
 
@@ -235,7 +235,7 @@ A trial DESIGN fit reached BPR 0.335 and TSFC 0.763, but it needed several losse
 3. Rust solves all 408 ground grid points and at least 213/220 flight grid points at PLA 43 and up.
 4. Failed idle points keep a failure tag and the commanded area. The PR counts them by tag and by solver.
 5. No converged point has a bypass duct Mach number above 1.
-6. Derivatives with respect to `idle_A8_factor`, `A8_closed_pla` and `idle_Tt4` match finite differences within 1e-5 relative away from landmarks.
+6. Derivatives with respect to `idle_A8_factor`, `A8_closed_pla` and `idle_Tt4` match finite differences within 1e-5 relative away from landmarks. At PLA 31 and 43 they match the one-sided value ADR-0017 defines, within its 1e-4 landmark limit.
 7. The PR reports the #3 corner points before and after.
 
 ## PLA-primary PR: changes
