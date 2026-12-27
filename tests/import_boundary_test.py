@@ -1,5 +1,6 @@
 """Import-boundary tests ensuring non-pyCycle modules load without OpenMDAO/pyCycle (ADR-0019)."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -77,7 +78,7 @@ except SystemExit as exc:
 
 
 def test_non_pycycle_modules_import_and_cli_help_run_without_openmdao_or_pycycle():
-    env = {"PYTHONPATH": str(SRC_DIR)}
+    env = {**os.environ, "PYTHONPATH": str(SRC_DIR)}
     proc = subprocess.run(
         [sys.executable, "-c", _BLOCKED_IMPORT_SCRIPT],
         capture_output=True,
@@ -93,9 +94,35 @@ def test_local_units_validation_and_conversion():
 
     assert valid_units("lbf")
     assert valid_units("lbm/h/lbf")
+    assert valid_units("Btu/lbm/degR")
     assert valid_units("degC")
     assert not valid_units("furlong")
     assert convert_units(32.0, "degF", "degC") == pytest.approx(0.0, abs=1e-10)
     assert unit_scale("degR", "degK") == pytest.approx(5.0 / 9.0, rel=1e-12)
+    assert unit_scale("Btu/lbm/degR", "ft*lbf/(lbm*degR)") == pytest.approx(778.169262, rel=1e-6)
     with pytest.raises(ValueError, match="cannot convert"):
         convert_units(1.0, "lbf", "psi")
+
+
+@pytest.mark.slow
+def test_local_units_cover_all_native_deck_and_studio_columns(engine):
+    from openmdao.utils.units import convert_units as om_convert_units
+    from f404._units import unit_scale
+    from f404.studio.sensitivities import _native_units
+    from f404.sweep_utils import DECK_COLUMNS, F404_STUDIO_COLUMNS
+
+    prob = engine.prob
+    cache = {}
+    all_cols = {**DECK_COLUMNS, **F404_STUDIO_COLUMNS}
+    for pt in ("DESIGN", prob.model.od_pt):
+        for name, spec in all_cols.items():
+            if callable(spec):
+                continue
+            rel_path, default_units = spec
+            if default_units is None:
+                continue
+            native = _native_units(prob, f"{pt}.{rel_path}", cache)
+            if native is None or native == default_units:
+                continue
+            expected = float(om_convert_units(1.0, native, default_units) - om_convert_units(0.0, native, default_units))
+            assert unit_scale(native, default_units) == pytest.approx(expected, rel=1e-8), (pt, name, native, default_units)

@@ -56,6 +56,7 @@ UNITS: dict[str, tuple[str, float, float]] = {
     "Btu/s": ("power", _BTU, 0.0),
     "ft*lbf/(lbm*degR)": ("gas constant", _FT * _LBF / (_LBM * (5.0 / 9.0)), 0.0),
     "Btu/(lbm*degR)": ("gas constant", _BTU / (_LBM * (5.0 / 9.0)), 0.0),
+    "Btu/lbm/degR": ("gas constant", _BTU / (_LBM * (5.0 / 9.0)), 0.0),
     "J/(kg*K)": ("gas constant", 1.0, 0.0),
     "Btu/lbm": ("specific energy", _BTU / _LBM, 0.0),
     "J/kg": ("specific energy", 1.0, 0.0),
