@@ -54,42 +54,36 @@ of an `Engine`.
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-[Rust](https://rustup.rs) 1.100.1 (`rustup toolchain install 1.100.1`), which
-compiles the bundled Rust solver, then run
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), and
+[Rust](https://rustup.rs) to compile the bundled solver. F404 supports Python 3.9+
+and develops on 3.12.
 
 ```bash
+rustup toolchain install 1.100.1
 git clone git@github.com:Jhawk414/F404.git
 cd F404
 uv sync --locked --extra all
-```
-
-The development environment defaults to Python 3.12, matching the fast CI job.
-F404 supports Python 3.9+.
-
-With pip, run `python -m pip install -e .` in an active virtual environment. The
-extras are `pycycle` (OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+), `pandas`, `plot`,
-`test` and `all`.
-
-To work on the Python code without Rust, run
-`uv sync --locked --no-install-project --extra all` and then
-`uv run --no-sync pytest`. Tests that need the Rust solver are skipped, the
-`f404` command is not installed, and `design()` needs `solver='pycycle'`.
-
-If a non-editable install of F404 0.9.0 or older is in the environment, run
-`pip uninstall f404` before upgrading. Those releases shipped their own copy of
-`pycycle/`, and removing it during an upgrade also deletes files `om-pycycle`
-just installed.
-
-Check the install with:
-
-```bash
 uv run --locked --extra all f404 verify    # under 1 s
 ```
 
-`verify` solves DESIGN, SLS dry mil and SLS max AB, and compares the results to
-shipped reference values at a relative tolerance of 1e-6
-([ADR-0004](docs/adr/0004-verify-install-check.md)).
+`verify` solves DESIGN, SLS dry mil and SLS max AB, and checks them against shipped
+reference values to 1e-6 ([ADR-0004](docs/adr/0004-verify-install-check.md)).
+
+With pip, in an active virtual environment:
+
+```bash
+pip uninstall f404                  # only when upgrading from 0.9.0 or older
+python -m pip install -e .          # Rust solver only
+python -m pip install -e ".[all]"   # or pick from pycycle, pandas, plot and test
+```
+
+Without Rust, you can still work on the Python code. This skips the Rust tests and the
+`f404` command, and `design()` needs `solver='pycycle'`:
+
+```bash
+uv sync --locked --no-install-project --extra all
+uv run --no-sync pytest
+```
 
 ## Usage
 
