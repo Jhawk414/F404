@@ -250,7 +250,8 @@ def _load_backend(options, parser):
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         parser.error(str(exc))
     if backend.name == 'rust':
-        # Pin what the environment variables selected, so a snapshot can be rerun.
+        # Pin the tables that were loaded, so a snapshot can be rerun. With a data_dir
+        # that includes its gas table, or F404_GAS_TABLE could replace it on the rerun.
         # The packaged tables stay None: their install path means nothing elsewhere.
         kwargs.update({name: path and path.resolve() for name, path in
                        (('data_dir', backend.data_dir), ('gas_table', backend.gas_table))})

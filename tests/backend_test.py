@@ -53,6 +53,13 @@ def test_packaged_tables_match_the_override_files(monkeypatch, rust_tables, tmp_
         assert backend.versions() == packaged.versions()
         assert backend.gas_table_sha256 == packaged.gas_table_sha256
 
+    # An empty argument is a mistake, but an empty variable counts as unset.
+    for name in ("data_dir", "gas_table"):
+        with pytest.raises(ValueError, match=f"{name} must be a non-empty path"):
+            RustBackend(**{name: ""})
+        monkeypatch.setenv(f"F404_{name.upper()}", "")
+    assert RustBackend().versions() == packaged.versions()
+
     # An override that is missing files is an error, never a fall back to the packaged tables.
     with pytest.raises(FileNotFoundError, match="atm_us1976.json"):
         RustBackend(data_dir=tmp_path, gas_table=gtgas)

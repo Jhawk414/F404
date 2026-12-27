@@ -875,13 +875,17 @@ def test_rust_snapshot_reruns_to_the_same_deck_without_the_environment(
     first = (out / name).read_bytes()
     (out / name).unlink()
 
-    # Only paths the user supplied are recorded, never where f404 is installed.
+    # A data_dir pins its gas table too. Where f404 is installed is never recorded.
+    pinned = tables if 'data_dir' in overrides else overrides
     recorded_paths = yaml.safe_load((out / snapshot).read_text())
     assert {k: recorded_paths[k] for k in tables if k in recorded_paths} == {
-        key: str(tables[key].resolve()) for key in overrides}
+        key: str(tables[key].resolve()) for key in pinned}
 
-    for key in overrides:
-        monkeypatch.delenv(f'F404_{key.upper()}')
+    for key in tables:
+        if key in pinned:   # a recorded path wins over the environment
+            monkeypatch.setenv(f'F404_{key.upper()}', str(tmp_path / 'gone'))
+        else:
+            monkeypatch.delenv(f'F404_{key.upper()}', raising=False)
     assert cli.main([str(out / snapshot)]) == 0
     assert (out / name).read_bytes() == first
     assert 'off_table' in first.decode().splitlines()[0]

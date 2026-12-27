@@ -45,9 +45,10 @@ missing, the command exits 2 before it writes anything.
 
 The YAML keys go at the top level, next to `sweep:`. The two path settings are
 errors with pyCycle. Snapshots record the solver and the absolute path of any
-table setting you gave, whether by flag, YAML key or environment variable. A
-snapshot made with the packaged tables records no paths. Unset both variables
-before you rerun one, because they would replace the packaged tables.
+tables you chose, whether by flag, YAML key or environment variable. A data
+directory is recorded together with the gas table loaded from it. Packaged tables
+are not recorded, so unset `F404_DATA_DIR` and `F404_GAS_TABLE` before you rerun a
+snapshot that lacks `data_dir`.
 
 Rust decks have an extra `off_table` column. It names the tables that a
 converged point extrapolates, or says `none`. Its `failure` tags are more

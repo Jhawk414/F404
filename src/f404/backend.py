@@ -144,14 +144,13 @@ def _import_solver():
     return _solver
 
 
-def _resolve_table_overrides(
-    data_dir: Optional[Union[str, Path]],
-    gas_table: Optional[Union[str, Path]],
-) -> tuple[Optional[Path], Optional[Path]]:
-    """``(data_dir, gas_table)`` from the arguments, else the environment, else ``None``."""
-    raw_dir = data_dir if data_dir is not None else os.environ.get("F404_DATA_DIR")
-    raw_gas = gas_table if gas_table is not None else os.environ.get("F404_GAS_TABLE")
-    return (Path(raw_dir) if raw_dir else None, Path(raw_gas) if raw_gas else None)
+def _table_override(name: str, value: Optional[Union[str, Path]]) -> Optional[Path]:
+    """The path given as argument ``name``, else in ``F404_<NAME>``, else ``None``."""
+    if value is None:
+        value = os.environ.get(f"F404_{name.upper()}") or None
+    elif not str(value):
+        raise ValueError(f"{name} must be a non-empty path; omit it to use the packaged tables")
+    return None if value is None else Path(value)
 
 
 def _table_file(label: str, path: Path) -> Path:
@@ -159,7 +158,8 @@ def _table_file(label: str, path: Path) -> Path:
         raise FileNotFoundError(
             f"Required {label} file not found: {path}. Unset data_dir (F404_DATA_DIR) and gas_table "
             "(F404_GAS_TABLE) to use the tables packaged with f404, or export a set from a "
-            "repository checkout with:\n  python benchmarks/export_pycycle_data.py"
+            "repository checkout with python benchmarks/export_pycycle_data.py, which needs om-pycycle "
+            "and the standalone cycle_solver wheel (build it with maturin from solver/)."
         )
     return path
 
@@ -810,15 +810,15 @@ class RustBackend:
         gas_table: Optional[Union[str, Path]] = None,
     ) -> None:
         self._cs = _import_solver()
-        # User- or environment-supplied tables; None means the packaged ones.
-        self.data_dir, self.gas_table = _resolve_table_overrides(data_dir, gas_table)
-        gas_path = self.gas_table
-        if gas_path is None and self.data_dir is not None:
-            gas_path = self.data_dir / DEFAULT_GAS_TABLE_NAME
-        if gas_path is None:
+        # Where the tables were loaded from; None means the packaged ones.
+        self.data_dir = _table_override("data_dir", data_dir)
+        self.gas_table = _table_override("gas_table", gas_table)
+        if self.gas_table is None and self.data_dir is not None:
+            self.gas_table = self.data_dir / DEFAULT_GAS_TABLE_NAME
+        if self.gas_table is None:
             self._gas = _packaged_gas_table()
         else:
-            self._gas = self._cs.load_gas_table(_table_file("gas table", gas_path))
+            self._gas = self._cs.load_gas_table(_table_file("gas table", self.gas_table))
         self.gas_table_sha256 = self._gas.payload_sha256
         self._atm = _load_json_table(
             self._cs.load_atmosphere, "atmosphere table", ATMOSPHERE_FILENAME, self.data_dir)
