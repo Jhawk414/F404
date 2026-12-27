@@ -28,24 +28,26 @@ them on the Rust solver, which writes the default 1,584-point dry and wet decks
 in under a second once Python has started.
 
 ```bash
-export F404_DATA_DIR=benchmarks/.cache
 f404 verify --solver rust
 f404 sweep --solver rust --out /tmp/rust1
 ```
 
-The Rust solver needs the `cycle_solver` wheel (0.3.x) and three exported table
-files. If either is missing, the command exits 2 before it writes anything, and
-the message says how to get them.
+The Rust solver and its tables ship inside `f404`, so there is nothing else to
+install. To run on other tables, pass a gas table, or a directory holding
+`air_jeta_f404.gtgas`, `atm_us1976.json` and `f404_maps.json`. If a file is
+missing, the command exits 2 before it writes anything.
 
 | Flag | YAML key | Meaning | Default |
 |---|---|---|---|
 | `--solver` | `solver` | `pycycle` or `rust` | `pycycle` |
-| `--data-dir DIR` | `data_dir` | directory with the Rust tables | `F404_DATA_DIR` |
-| `--gas-table FILE` | `gas_table` | gas table to use instead of the one in that directory | `F404_GAS_TABLE`, if set |
+| `--data-dir DIR` | `data_dir` | directory with tables to use instead of the packaged ones | `F404_DATA_DIR`, if set |
+| `--gas-table FILE` | `gas_table` | gas table to use instead of the packaged one or the one in that directory | `F404_GAS_TABLE`, if set |
 
 The YAML keys go at the top level, next to `sweep:`. The two path settings are
-errors with pyCycle. Snapshots record the solver and, for Rust, the absolute
-table paths, so rerunning one does not depend on the environment variables.
+errors with pyCycle. Snapshots record the solver and the absolute path of any
+table setting you gave, whether by flag, YAML key or environment variable. A
+snapshot made with the packaged tables records no paths. Unset both variables
+before you rerun one, because they would replace the packaged tables.
 
 Rust decks have an extra `off_table` column. It names the tables that a
 converged point extrapolates, or says `none`. Its `failure` tags are more

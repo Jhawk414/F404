@@ -29,7 +29,7 @@ F404/
 ├── tests/                      # pytest suite, one <module>_test.py per module
 ├── deck/                       # cycle-deck CSVs, column nomenclature.md; example/ holds sample resolved run configs
 ├── docs/                       # guides, ADRs, diagrams, planning notes, reference data
-├── solver/                     # Wave 1 generic Rust cycle solver crate and PyO3 bindings (ADR-0015)
+├── solver/                     # generic Rust cycle solver, compiled into the package as f404._solver (ADR-0015, ADR-0019)
 ├── benchmarks/                 # pyCycle parity benchmarks on shared gas tables (ADR-0015)
 ├── proofs/                     # Optional Lean proofs of the solver formulas; nothing depends on Lean
 ├── HANDOFF.md                  # session handoff notes

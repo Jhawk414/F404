@@ -22,7 +22,7 @@ Current state and next work only. Earlier session history is in
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **508 tests (440 fast, 68 slow)**, some skipped without the Rust wheel, covering
+- The full local suite collects **523 tests (454 fast, 69 slow)**, some skipped unless `f404._solver` is built, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -92,8 +92,22 @@ Architecture records:
   (`src/f404/air_jeta_f404.npz`, `16 x 100 x 125`, cropped from
   `OpenMDAO/pyCycle#135`), shared by pyCycle and Rust (`air_jeta_f404.gtgas`),
   with a pyCycle post-solve `P`/`T` range check (`OffTableError` / `table_range`).
+- [ADR-0019](docs/adr/0019-rust-solver-packaging.md): one `cp39-abi3` wheel per
+  platform with the Rust solver inside as `f404._solver`, in three PRs. PR 1
+  (optional pyCycle imports) and PR 2 (wheel and tables) are done.
 
 ## Latest work
+
+- **Rust solver and tables in the f404 wheel** (ADR-0019 PR 2): `setuptools-rust`
+  builds `solver/` into `f404._solver`, so `uv sync` now needs Rust 1.100.1
+  (`uv sync --no-install-project --extra all` skips it). `solver='rust'` works with
+  no `F404_DATA_DIR`: the gas table is built in memory from `air_jeta_f404.npz` with
+  `GasTable.from_arrays`, and `atm_us1976.json` and `f404_maps.json` are committed
+  in `src/f404/`. After a change to `solver/Cargo.lock`, run
+  `python solver/third_party_licenses.py`; CI fails if the file is stale. `pycycle`
+  is still the default, and `openmdao` and `om-pycycle` are still required.
+  Next is PR 3, `feat/rust-default-solver`: switch the default, move both to
+  `f404[pycycle]`, and run the ADR-0019 section 8 checklist.
 
 - **Finer CEA gas table** (`#106`, [ADR-0018](docs/adr/0018-finer-gas-table.md)):
   Bundled `src/f404/air_jeta_f404.npz` (`7.47 MB`, `16 x 100 x 125`, cropped
@@ -108,7 +122,7 @@ Architecture records:
   wet, +16; Rust unchanged at `790/792` dry and `784/792` wet), `docs/status.md`,
   `parity_summary.md`, and `studio_summary.md`. DESIGN `BPR` moved `0.7534` to
   `0.7426`, `TSFC` `0.6244` to `0.6267`, and SLS max-AB `Fn` `17,700` to
-  `17,691.33 lbf` at unchanged `MAX_Tt7 = 3584.20 R`. Existing Rust data
+  `17,691.33 lbf` at unchanged `MAX_Tt7 = 3584.20 R`. Existing `F404_DATA_DIR`
   directories must rerun `benchmarks/export_pycycle_data.py`.
 
 - **Lean proofs** ([`proofs/`](proofs/README.md)): Lean 4 proofs, over the real
@@ -128,9 +142,7 @@ Architecture records:
 - **Rust in the CLI** (first part of Wave 4): `f404 sweep`, `design` and `verify`
   take `--solver rust`, `--data-dir` and `--gas-table`, and YAML runs take the same
   settings as top-level keys. `pycycle` stays the default. The Rust decks match the
-  committed ones, and every point pyCycle converges also converges on Rust. Still to
-  do in Wave 4: platform wheels, how the tables ship, the default switch and optional
-  `om-pycycle`.
+  committed ones, and every point pyCycle converges also converges on Rust.
 
 - **Bounded calibration step** (`#117`,
   [ADR-0012](docs/adr/0012-calibration-fitter.md) amended): `calibrate()` solves
@@ -141,8 +153,8 @@ Architecture records:
 
 - **Wave 3** ([ADR-0017](docs/adr/0017-rust-studio-gradients.md)):
   `DesignStudy`, `jacobian()`, `sensitivities()` and `calibrate()` run on
-  `solver="rust"`. `pycycle` stays the default and `uv sync` stays pure Python.
-  - `solver/` is now `0.3.0` and `RustBackend` requires `>=0.3.0,<0.4.0`. A
+  `solver="rust"`. `pycycle` stays the default.
+  - `solver/` is now `0.3.0`. A
     balance pinned at its limit reports `at_bound` instead of `not_converged`.
   - `SolverBackend.evaluate_point()` returns values and derivatives for one
     point. All 25 `DesignInputs` and 6 `PlaSchedule` fields have exact
@@ -152,9 +164,9 @@ Architecture records:
     [`benchmarks/f404/studio_summary.md`](benchmarks/f404/studio_summary.md).
     Rebuild it with `python benchmarks/f404/studio_benchmark.py --write-summary`
     (several minutes, nearly all of it pyCycle).
-  - Next: the rest of Wave 4 (platform wheels,
-    the default-solver switch, optional `om-pycycle`, a README and architecture
-    diagram that describe the Rust solver, and the next release).
+  - Next: the rest of Wave 4 (the default-solver switch, optional `om-pycycle`, a
+    README and architecture diagram that describe the Rust solver, and the next
+    release).
 
 - **Wave 2a & 2b** ([ADR-0016](docs/adr/0016-solver-backend-contract.md)):
   Added the selectable `solver="rust"` F404 backend while keeping `pycycle` as
