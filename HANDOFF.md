@@ -170,7 +170,7 @@ Architecture records:
 
 - **Wave 2a & 2b** ([ADR-0016](docs/adr/0016-solver-backend-contract.md)):
   Added the selectable `solver="rust"` F404 backend while keeping `pycycle` as
-  default and `uv sync` pure Python.
+  default.
   - `solver/` bumped to `0.2.0`: added the `far_extrap_limit` monotonicity
     check in `cycle-core/src/data.rs`, generic cycle components in
     `cycle_solver.components`, `Kind::Check` handling in `unused_inputs`, and
