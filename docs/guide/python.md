@@ -52,10 +52,13 @@ NaN, inf and strings are rejected. A `pydantic.ValidationError` (a
 one to change a value.
 
 `max_Tt7` may be below `mil_Tt4`; it must exceed the SLS-mil augmentor inlet
-temperature (about 1500 R), which `design()` checks after the dry solve. Its
-default is calibrated to 17,700 lbf for the default engine only. A re-sized
-engine's max AB is uncalibrated. That includes a nonzero `HPX`: 250 hp makes
-17,629 lbf ([ADR-0013](https://github.com/Jhawk414/F404/blob/main/docs/adr/0013-hp-power-extraction.md)).
+temperature (about 1507 R), which `design()` checks after the dry solve. Its
+default was calibrated to 17,700 lbf on the `om-pycycle` 4.4.1 table and gives
+17,691 lbf on the bundled finer gas table
+([ADR-0018](https://github.com/Jhawk414/F404/blob/main/docs/adr/0018-finer-gas-table.md))
+for the default engine only. A re-sized engine's max AB is uncalibrated. That
+includes a nonzero `HPX`: 250 hp makes 17,629 lbf on the 4.4.1 table
+([ADR-0013](https://github.com/Jhawk414/F404/blob/main/docs/adr/0013-hp-power-extraction.md)).
 
 Most field names are the model path with `.` and `:` replaced by `_`.
 `f404.problems.DESIGN_INPUT_PATHS` maps each field to its path and units, for

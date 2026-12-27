@@ -1,6 +1,6 @@
 # F404 Studio Parity Summary
 
-Environment: `macOS-27.0.1-arm64-arm-64bit`, Python `3.12.14`, `om-pycycle==4.4.1`, `openmdao==3.45.2`, `air_jeta_full.gtgas`. Written by `studio_benchmark.py --write-summary`.
+Environment: `macOS-27.0.1-arm64-arm-64bit`, Python `3.12.14`, `om-pycycle==4.4.1`, `openmdao==3.45.2`, `air_jeta_f404.gtgas` (`16 x 100 x 125`). Written by `studio_benchmark.py --write-summary`.
 
 Matching pyCycle on the same gas table is **verification**, not **validation**. Checks run in parallel, so treat the times as approximate.
 
@@ -10,16 +10,16 @@ Worst difference relative to the largest input-scaled derivative of each output.
 
 | Point | vs. `compute_totals()` | vs. differences of the Rust engine |
 | --- | ---: | ---: |
-| DESIGN | `8.3e-09` | `1.3e-08` |
-| dry 2900 R | `1.1e-07` | `1.7e-08` |
-| wet 3500 R | `4.0e-08` | `3.5e-07` |
-| PLA 60 | `2.0e-07` | `4.6e-08` |
-| PLA 110 | `3.7e-08` | `1.2e-07` |
-| SLS max AB | `1.6e-07` | `2.5e-06` |
-| PLA 31 landmark, schedule fields | n/a | `2.1e-07` |
+| DESIGN | `8.0e-09` | `3.9e-09` |
+| dry 2900 R | `2.0e-07` | `3.4e-08` |
+| wet 3500 R | `3.1e-08` | `1.1e-07` |
+| PLA 60 | `6.6e-08` | `2.6e-08` |
+| PLA 110 | `3.1e-08` | `8.1e-08` |
+| SLS max AB | `2.2e-07` | `5.4e-06` |
+| PLA 31 landmark, schedule fields | n/a | `8.5e-08` |
 | PLA 87 landmark, schedule fields | n/a | `1.6e-06` |
-| PLA 92.5 landmark, schedule fields | n/a | `4.3e-06` |
-| PLA 130 landmark, schedule fields | n/a | `4.9e-06` |
+| PLA 92.5 landmark, schedule fields | n/a | `2.8e-06` |
+| PLA 130 landmark, schedule fields | n/a | `7.1e-06` |
 
 ## Derivatives on table grid lines
 
@@ -29,65 +29,65 @@ Elasticities with respect to `mil_Tt4`. The derivative is not unique here and Ru
 
 | Output | Step down | Step up | Rust | pyCycle |
 | --- | ---: | ---: | ---: | ---: |
-| `Fn` | -2.2783 | -2.8669 | -2.2851 | -2.8670 |
-| `TSFC` | -1.1051 | -1.0057 | -1.1046 | -1.0057 |
-| `W` | -0.9179 | -1.3373 | -0.9224 | -1.3374 |
-| `BPR` | +7.2510 | +7.4610 | +7.2625 | +7.4607 |
+| `Fn` | -2.0444 | -2.5805 | -2.0545 | -2.5805 |
+| `TSFC` | -0.8889 | -0.7641 | -0.8874 | -0.7641 |
+| `W` | -0.8935 | -1.3027 | -0.9007 | -1.3027 |
+| `BPR` | +6.1838 | +6.2200 | +6.1980 | +6.2200 |
 
-**DESIGN at mil_Tt4 = 2900 R**
+**DESIGN at mil_Tt4 = 2866.59 R**
 
 | Output | Step down | Step up | Rust | pyCycle |
 | --- | ---: | ---: | ---: | ---: |
-| `Fn` | +0.0000 | +0.0000 | -0.0000 | +0.0000 |
-| `TSFC` | -0.2762 | -0.3461 | -0.2762 | -0.2762 |
-| `W` | +0.1427 | +0.1751 | +0.1427 | +0.1427 |
-| `BPR` | +8.2869 | +8.6440 | +8.2869 | +8.2869 |
+| `Fn` | -0.0000 | -0.0000 | -0.0000 | -0.0000 |
+| `TSFC` | -0.2832 | -0.3619 | -0.2832 | -0.3619 |
+| `W` | +0.1668 | +0.2049 | +0.1668 | +0.2049 |
+| `BPR` | +9.1928 | +9.6356 | +9.1928 | +9.6356 |
 
 ## `DesignStudy`
 
-18 rows, 15 converged on both solvers, with the same exception type or failure tag on the rest. One worker: pyCycle 55.4 s, Rust 0.081 s. Rust with 1 and 4 workers is identical.
+18 rows, 15 converged on both solvers, with the same exception type or failure tag on the rest. One worker: pyCycle 44.3 s, Rust 0.061 s. Rust with 1 and 4 workers is identical.
 
 | Columns | Worst relative difference |
 | --- | ---: |
 | stall margins and R-lines | `5.1e-05` (`fan_SMW`) |
-| all other outputs | `7.6e-07` (`BPR`) |
+| all other outputs | `8.6e-07` (`fan_PR`) |
 
 ## Calibration
 
 | Fit | Solver | Result | Iterations | `DESIGN` / `OD` solves | Objective | Time (s) |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Synthetic, 3 parameters | Rust | `ftol` | 4 | 5 / 18 | 4.61881e-19 | 0.06 |
-| Synthetic, 3 parameters | pyCycle | `ftol` | 4 | 5 / 18 | 2.53321e-09 | 57.87 |
-| Synthetic, 3 parameters | Rust, finite differences | `ftol` | 4 | 95 / 78 | 3.64369e-19 | 0.30 |
-| `DESIGN` targets, 8 parameters | Rust | `ftol` | 5 | 6 / 0 | 25.5778 | 0.05 |
-| `DESIGN` targets, 8 parameters | pyCycle | `ftol` | 5 | 6 / 0 | 25.5778 | 21.94 |
-| `DESIGN` targets, 8 parameters | Rust, finite differences | `ftol` | 5 | 92 / 0 | 25.5778 | 0.28 |
-| Full targets file, 8 parameters | Rust | `ftol` | 6 | 16 / 22 | 517.355 | 0.09 |
-| Full targets file, 8 parameters | pyCycle | `stalled` | 10 | 28 / 37 | 517.355 | 353.62 |
+| Synthetic, 3 parameters | Rust | `xtol` | 5 | 5 / 18 | 2.63804e-10 | 0.04 |
+| Synthetic, 3 parameters | pyCycle | `xtol` | 5 | 5 / 18 | 8.29693e-10 | 46.37 |
+| Synthetic, 3 parameters | Rust, finite differences | `xtol` | 5 | 95 / 78 | 3.43289e-10 | 0.24 |
+| `DESIGN` targets, 8 parameters | Rust | `ftol` | 4 | 5 / 0 | 24.9515 | 0.04 |
+| `DESIGN` targets, 8 parameters | pyCycle | `ftol` | 4 | 5 / 0 | 24.9515 | 15.06 |
+| `DESIGN` targets, 8 parameters | Rust, finite differences | `ftol` | 4 | 77 / 0 | 24.9515 | 0.17 |
+| Full targets file, 8 parameters | Rust | `ftol` | 5 | 18 / 23 | 513.634 | 0.08 |
+| Full targets file, 8 parameters | pyCycle | `stalled` | 3 | 18 / 20 | 513.634 | 210.60 |
 
 Worst relative differences between the solvers:
 
 | Fit | Quantity | Difference |
 | --- | --- | ---: |
-| Synthetic, 3 parameters | analytic vs. finite-difference parameters | `1.7e-13` |
-| Synthetic, 3 parameters | starting objective | `2.8e-08` |
-| Synthetic, 3 parameters | objective after the first step | `8.8e-05` |
-| Synthetic, 3 parameters | final parameters | `9.0e-07` |
-| Synthetic, 3 parameters | final model values | `3.0e-07` |
-| Synthetic, 3 parameters | singular values | `1.5e-06` |
-| Synthetic, 3 parameters | recovered parameters | `9.0e-07` |
-| `DESIGN` targets, 8 parameters | analytic vs. finite-difference parameters | `3.0e-09` |
-| `DESIGN` targets, 8 parameters | starting objective | `1.8e-10` |
-| `DESIGN` targets, 8 parameters | objective after the first step | `1.8e-09` |
-| `DESIGN` targets, 8 parameters | final parameters | `4.3e-11` |
-| `DESIGN` targets, 8 parameters | final model values | `6.1e-12` |
-| `DESIGN` targets, 8 parameters | singular values | `5.6e-11` |
-| `DESIGN` targets, 8 parameters | final objective | `7.4e-11` |
-| Full targets file, 8 parameters | starting objective | `4.6e-09` |
-| Full targets file, 8 parameters | objective after the first step | `1.3e-07` |
-| Full targets file, 8 parameters | data objective at pyCycle's final point | `1.2e-06` |
+| Synthetic, 3 parameters | analytic vs. finite-difference parameters | `5.3e-09` |
+| Synthetic, 3 parameters | starting objective | `4.7e-08` |
+| Synthetic, 3 parameters | objective after the first step | `4.7e-08` |
+| Synthetic, 3 parameters | final parameters | `1.1e-07` |
+| Synthetic, 3 parameters | final model values | `6.6e-08` |
+| Synthetic, 3 parameters | singular values | `1.2e-07` |
+| Synthetic, 3 parameters | recovered parameters | `1.5e-07` |
+| `DESIGN` targets, 8 parameters | analytic vs. finite-difference parameters | `3.1e-09` |
+| `DESIGN` targets, 8 parameters | starting objective | `2.3e-10` |
+| `DESIGN` targets, 8 parameters | objective after the first step | `2.7e-10` |
+| `DESIGN` targets, 8 parameters | final parameters | `5.4e-11` |
+| `DESIGN` targets, 8 parameters | final model values | `2.2e-11` |
+| `DESIGN` targets, 8 parameters | singular values | `8.2e-11` |
+| `DESIGN` targets, 8 parameters | final objective | `3.9e-10` |
+| Full targets file, 8 parameters | starting objective | `8.6e-09` |
+| Full targets file, 8 parameters | objective after the first step | `3.7e-07` |
+| Full targets file, 8 parameters | data objective at pyCycle's final point | `9.0e-06` |
 
-On the full file the objectives match through iteration 6, where Rust stops (`ftol`). pyCycle stops at iteration 10 (`stalled`). The `sls_idle_1500` point is close to the lowest power either can solve:
+On the full file the objectives match through iteration 3, where pyCycle stops (`stalled`). Rust stops at iteration 5 (`ftol`). The `sls_idle_1500` point is close to the lowest power either can solve:
 
 - At Rust's final parameters, the idle point converges on Rust.
 - At Rust's final parameters, the idle point converges on pyCycle.

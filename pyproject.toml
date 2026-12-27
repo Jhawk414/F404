@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "GE F404 mixed-flow, afterburning turbofan cycle model built on pyCycle and OpenMDAO"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE.txt"]
+license-files = ["LICENSE.txt", "NOTICE.txt"]
 requires-python = ">=3.9"
 authors = [
     { name = "Ryan Medlin" },
@@ -57,7 +57,7 @@ packages = ["f404", "f404.studio"]
 f404 = "src/f404"
 
 [tool.setuptools.package-data]
-f404 = ["verify_reference.json"]
+f404 = ["verify_reference.json", "air_jeta_f404.npz"]
 
 [tool.setuptools_scm]
 # Match only F404's v* release tags, ignoring upstream pyCycle's bare X.Y.Z tags.

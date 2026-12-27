@@ -31,7 +31,7 @@ def has_rust_and_data():
     except ImportError:
         return False
     return all((RUST_DATA / name).is_file()
-               for name in ('air_jeta_full.gtgas', 'atm_us1976.json', 'f404_maps.json'))
+               for name in ('air_jeta_f404.gtgas', 'atm_us1976.json', 'f404_maps.json'))
 
 
 needs_rust = pytest.mark.skipif(

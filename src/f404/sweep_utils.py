@@ -22,6 +22,7 @@ from f404.engine_model import (
     _scalar,
     saturated_balances,
 )
+from f404.gas_table import out_of_table_pt
 
 log = logging.getLogger(__name__)
 
@@ -507,6 +508,8 @@ class SweepRunner:
                 val = _scalar(self.prob[f'{self.od_pt}.{rel_path}'])
                 if not (math.isfinite(val) and val > 0.0):
                     return failure_tag
+        if out_of_table_pt(self.prob, self.od_pt) is not None:
+            return 'table_range'
         return None
 
     def run_sweep(self, sweep_points, bridge_threshold=None, max_bridge_steps=5,

@@ -1,4 +1,4 @@
-# F404 handoff — 25 Dec 2026
+# F404 handoff - 26 Dec 2026
 
 Current state and next work only. Earlier session history is in
 `git log --follow -- HANDOFF.md` and `git log --follow -- AGENTS/`; architecture decisions are in `docs/adr/`.
@@ -7,20 +7,22 @@ Current state and next work only. Earlier session history is in
 
 - One engine, sized at sea-level-static dry MIL: DESIGN Mach 0.001, thrust
   11,000 lbf, Tt4 3100 R. One `OD` point handles dry and wet operation.
-- Max AB is Tt7 **3584.20 R**, calibrated to 17,700 lbf with combustion
-  efficiency ([ADR-0014](docs/adr/0014-combustion-efficiency.md)). Afterburner
-  loss is Kumar flameholder drag plus Rayleigh heat-addition loss: 2.1% cold,
-  6.5% at SLS max AB. DESIGN includes the cold loss.
+- Max AB is Tt7 **3584.20 R**, calibrated to 17,700 lbf on the `om-pycycle`
+  4.4.1 table with combustion efficiency
+  ([ADR-0014](docs/adr/0014-combustion-efficiency.md)); on the bundled finer gas
+  table ([ADR-0018](docs/adr/0018-finer-gas-table.md)) it gives **17,691.33 lbf**.
+  Afterburner loss is Kumar flameholder drag plus Rayleigh heat-addition loss:
+  2.1% cold, 6.6% at SLS max AB. DESIGN includes the cold loss.
 - Dry A8 is the DESIGN throat. Wet A8 uses explicit choked-flow continuity,
   holding the gas generator near its dry state. Dry PLA/A8 scheduling is open.
 - Default grids: 6 Mach levels, 3 altitudes, 11 temperature offsets, 4 power
   levels: **792 points per mode**. Committed decks converge
-  **772/792** dry and **708/792** wet.
+  **775/792** dry and **724/792** wet.
   [`docs/status.md`](docs/status.md) holds the per-Mach counts; decks are committed under `deck/`.
 - Current local reference environment: Python 3.12.14, OpenMDAO 3.45.2,
   NumPy 2.5.5, `om-pycycle` 4.4.1. CI also tests Python 3.9 and other OpenMDAO
   releases; results can differ.
-- The full local suite collects **504 tests (437 fast, 67 slow)**, some skipped without the Rust wheel, covering
+- The full local suite collects **508 tests (440 fast, 68 slow)**, some skipped without the Rust wheel, covering
   sizing baselines, convergence regressions, PLA scheduling, CLI behavior, deck
   nomenclature, `Deck` immutability/CSV round-trips, multi-topology `CycleSpec`
   proofs, `f404.studio` studies/sensitivities/calibration, and validation. Fast PR CI runs serially and excludes tests
@@ -86,8 +88,28 @@ Architecture records:
   gradients, `f404.studio` and calibration on Rust: `evaluate_point()`,
   `TableKnotWarning`, portable `derived` functions, the studio-only `Ps3`
   output, and the `at_bound` error code.
+- [ADR-0018](docs/adr/0018-finer-gas-table.md): `Accepted` finer CEA gas table
+  (`src/f404/air_jeta_f404.npz`, `16 x 100 x 125`, cropped from
+  `OpenMDAO/pyCycle#135`), shared by pyCycle and Rust (`air_jeta_f404.gtgas`),
+  with a pyCycle post-solve `P`/`T` range check (`OffTableError` / `table_range`).
 
 ## Latest work
+
+- **Finer CEA gas table** (`#106`, [ADR-0018](docs/adr/0018-finer-gas-table.md)):
+  Bundled `src/f404/air_jeta_f404.npz` (`7.47 MB`, `16 x 100 x 125`, cropped
+  from `OpenMDAO/pyCycle#135` commit `45947075e6dc`, Apache 2.0 attribution in
+  `NOTICE.txt`) and wired it through `thermo_data` in `engine_model.py`.
+  `benchmarks/export_pycycle_data.py` exports `air_jeta_f404.gtgas` for
+  `RustBackend` (`DEFAULT_GAS_TABLE_NAME = "air_jeta_f404.gtgas"`) while
+  keeping `air_jeta_full.gtgas` for `simple_turbojet` and `n3_turbofan`. Added
+  an F404-scoped post-solve `P`/`T` range guard on `PyCycleBackend`
+  (`OffTableError` at `DESIGN`, `table_range` at `OD`). Regenerated
+  `verify_reference.json`, both pyCycle decks (`775/792` dry, +3; `724/792`
+  wet, +16; Rust unchanged at `790/792` dry and `784/792` wet), `docs/status.md`,
+  `parity_summary.md`, and `studio_summary.md`. DESIGN `BPR` moved `0.7534` to
+  `0.7426`, `TSFC` `0.6244` to `0.6267`, and SLS max-AB `Fn` `17,700` to
+  `17,691.33 lbf` at unchanged `MAX_Tt7 = 3584.20 R`. Existing Rust data
+  directories must rerun `benchmarks/export_pycycle_data.py`.
 
 - **Lean proofs** ([`proofs/`](proofs/README.md)): Lean 4 proofs, over the real
   numbers, of the gas-table inversion, dual-number derivatives, converged-solve
@@ -459,8 +481,8 @@ PDF searches when available.
   20 and 50: one stalled at residual 1.76e7; the other started with NaN.
   They are warm-start/convergence problems, not slow convergers.
 - In the committed decks every failure is at cold conditions (dTs of
-  −20 R or colder, Mach 0.6 or below): dry MIL fails at 20 conditions, and wet
-  fails at 21 conditions at every Tt7. All dry part-power points converge.
+  -20 R or colder, Mach 0.4 or below): dry MIL fails at 17 conditions, and wet
+  fails at 17 conditions at every Tt7. All dry part-power points converge.
 - At `fn_target = 3,500 lbf`, `sweep(..., pla=[87, 59, 31])` and
   `run_point(..., mode='dry', throttle=2500)` reach `20,000 ft / M0.6 / idle`
   (`W = 22.67 lbm/s`), whereas a direct single-point `run_point(..., pla=31)`

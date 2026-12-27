@@ -14,10 +14,10 @@ from f404.sweep_utils import STATIC_MN
 # ── Design-point targets ──────────────────────────────────────────────────────
 MIL_Tt4    = 3100.   # degR — core burner exit at mil power (throttle wall)
 DRY_DSN_FN = 11000.  # lbf  — SLS mil power (no afterburner); sizes the engine
-MAX_Tt7    = 3584.20 # degR — afterburner exit at max AB. With the augmentor
-                     # loss (mp_cycle.py; 6.5% at this point) and combustion
-                     # efficiency (ADR-0014, #35) the default engine makes
-                     # 17,700 lbf here (problems.MAX_AB_FN). The cycle's
+MAX_Tt7    = 3584.20 # degR: afterburner exit at max AB. Calibrated to
+                     # 17,700 lbf on the om-pycycle 4.4.1 table (ADR-0014); on
+                     # air_jeta_f404.npz (ADR-0018) the default engine makes
+                     # 17,691.33 lbf here (problems.MAX_AB_FN). The cycle's
                      # augmentation ratio exceeds the targets' (ADR-0001), so
                      # this sits below the F404's ~3800 R. See
                      # docs/adr/0002-single-od-topology.md and ADR-0014.
@@ -55,7 +55,7 @@ class DesignInputs(StrictModel):
     fn_target: PositiveFloat = DRY_DSN_FN   # lbf, SLS dry mil thrust; sets W
     mil_Tt4: PositiveFloat = MIL_Tt4        # degR, core burner exit at mil
     max_Tt7: PositiveFloat = MAX_Tt7        # degR, afterburner exit at max AB.
-    # Its default is calibrated to 17,700 lbf for the default sizing only.
+    # Calibrated to 17,700 lbf on the 4.4.1 table; gives 17,691 lbf on air_jeta_f404.npz.
 
     fan_PR: PressureRatio = 4.1
     fan_eff: Efficiency = 0.8948

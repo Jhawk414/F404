@@ -495,7 +495,7 @@ def _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_
     lines = [
         "# F404 Parity Summary",
         "",
-        f"Environment: `{platform.platform()}`, Python `{platform.python_version()}`, `om-pycycle=={pycycle.__version__}`, `openmdao=={openmdao.__version__}`, `air_jeta_full.gtgas` (`20 x 110 x 100`), 1 thread.",
+        f"Environment: `{platform.platform()}`, Python `{platform.python_version()}`, `om-pycycle=={pycycle.__version__}`, `openmdao=={openmdao.__version__}`, `air_jeta_f404.gtgas` (`16 x 100 x 125`), 1 thread.",
         "",
         "Matching pyCycle on the same gas table is **verification**, not **validation**. It does not show that the model matches real F404 test data.",
         "",
@@ -503,7 +503,7 @@ def _write_summary(deck_res, worst_grid, only_pyc, only_rust, n_cases, od_n, od_
         f"- Total `DesignInputs` cases: `{n_cases}` (only pyCycle converged: `{len(only_pyc)}`, only Rust converged: `{len(only_rust)}`)",
         f"- Total OD grid points: `{od_n}` (worst rel diff: `{od_worst[0]:.2e}` at `{od_worst[1]}`; only pyCycle: `{len(od_only_pyc)}`, only Rust: `{len(od_only_rust)}`)",
         "",
-        "## Committed v0.11.0 Decks",
+        "## Committed Decks",
         "",
         "| Mode | Rows | Rust time (ms) | Conv (pyC / Rust) | Only pyC | Only Rust (extrap) | Worst non-exempt | Worst stall/R-line |",
         "| --- | ---: | ---: | --- | ---: | ---: | --- | --- |",
@@ -584,7 +584,7 @@ def main() -> None:
     parser.add_argument("--write-summary", action="store_true", help="Write benchmarks/f404/parity_summary.md")
     args = parser.parse_args()
 
-    print("== F404 v0.11.0 deck parity ==", flush=True)
+    print("== F404 committed deck parity ==", flush=True)
     deck_res = _check_v0110_decks(args.data_dir) if not args.ci else {}
     for mode, r in deck_res.items():
         print(

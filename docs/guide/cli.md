@@ -179,7 +179,8 @@ Every requested point is a row, failed ones included
   - `RuntimeError`: singular Jacobian;
   - `bound:<state>`: a balance state saturated at its bound;
   - `target`: T4/T7 missed;
-  - `eff_range`: active combustion efficiency non-finite or `<= 0`.
+  - `eff_range`: active combustion efficiency non-finite or `<= 0`;
+  - `table_range`: converged pyCycle station `P` or `T` fell outside `air_jeta_f404.npz` bounds (ADR-0018).
 - `df[df.converged]` is the converged deck.
 
 | Flag | Meaning | Default |

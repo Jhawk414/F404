@@ -139,10 +139,14 @@ def check_totals(data_dir):
 
 def check_grid_lines(data_dir):
     """Elasticities to mil_Tt4 where the slope jumps. Reports the sides, and requires the warning."""
+    from f404.gas_table import load_f404_gas_table
+
+    t_axis_r = load_f404_gas_table()["T"] * (9.0 / 5.0)
+    t_knot_r = float(t_axis_r[int(np.argmin(np.abs(t_axis_r - 2900.0)))])
     tables = {}
     for label, inputs, point, n_warnings in (
         ("SLS mil OD", STUDIED, SLS_MIL, 6),
-        ("DESIGN at mil_Tt4 = 2900 R", STUDIED.model_copy(update={"mil_Tt4": 2900.0}), "DESIGN", 1),
+        (f"DESIGN at mil_Tt4 = {t_knot_r:.2f} R", STUDIED.model_copy(update={"mil_Tt4": t_knot_r}), "DESIGN", 1),
     ):
         x = inputs.mil_Tt4
         with warnings.catch_warnings(record=True) as caught:
@@ -293,7 +297,7 @@ def _write_summary(totals, sides, study, fits):
         "# F404 Studio Parity Summary",
         "",
         f"Environment: `{platform.platform()}`, Python `{platform.python_version()}`, `om-pycycle=={pycycle.__version__}`, "
-        f"`openmdao=={openmdao.__version__}`, `air_jeta_full.gtgas`. Written by `studio_benchmark.py --write-summary`.",
+        f"`openmdao=={openmdao.__version__}`, `air_jeta_f404.gtgas` (`16 x 100 x 125`). Written by `studio_benchmark.py --write-summary`.",
         "",
         "Matching pyCycle on the same gas table is **verification**, not **validation**. Checks run in parallel, so treat "
         "the times as approximate.",
