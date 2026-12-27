@@ -138,6 +138,7 @@ impl<'a, T: Num> Gas<'a, T> {
     }
 
     /// Formula proved in `proofs/CycleProofs/Inversion.lean`: `lookup_lookup`, `hasDerivAt_lookup`.
+    /// Distance from the tabulated function: `table_error_le_sq` in `Interpolation.lean`.
     pub fn at(&self, q: Prop, t: T) -> Result<T> {
         let x = &self.tb.t;
         within(
