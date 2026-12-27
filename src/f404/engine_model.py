@@ -12,45 +12,18 @@ from pycycle.passthrough import PassThrough
 from pycycle.thermo import static_ps_resid
 from pycycle.thermo.thermo import Thermo, ThermoAdd
 
+from f404._constants import (  # noqa: F401 (re-exported)
+    BOUND_TOL_FRAC,
+    DESIGN_BALANCE_BOUNDS,
+    OD_BALANCE_BOUNDS,
+    OD_UNCHECKED_LOWER,
+    _scalar,
+)
 from f404.gas_table import load_f404_gas_table
 
 # PsResid prints whenever Newton tries a non-physical state (gamma*R*Ts < 0).
 # SweepRunner already detects those, so shadow print() in that module only.
 static_ps_resid.print = lambda *args, **kwargs: None
-
-# BalanceComp state bounds: single source of truth for MixedFlowTurbofan setup
-# and post-solve saturation checks (ADR-0007, #57).
-DESIGN_BALANCE_BOUNDS = {
-    'W':        (25.,   200.),
-    'BPR':      (0.05,  3.0),
-    'FAR_core': (1e-4,  None),
-    'hpt_PR':   (1.001, 5.0),
-    'lpt_PR':   (1.001, 6.0),
-}
-
-OD_BALANCE_BOUNDS = {
-    # 350 lbm/s leaves >50% headroom above the cold M0.95 peak (~230.4 dry,
-    # ~230.6 wet lbm/s; #38). saturated_balances() sizes its 1% band from the
-    # full width, giving guards at 25-28.25 and 346.75-350 lbm/s.
-    'W':        (25.,   350.),
-    'BPR':      (0.05,  4.0),
-    'FAR_core': (1e-4,  0.06),
-    # Lower bound 0 is the dry solution, not saturation; a wet point pinned
-    # there misses its Tt7 target and fails _target_met instead.
-    'FAR_ab':   (0.,    0.06),
-    'LP_Nmech': (500.,  None),
-    'HP_Nmech': (500.,  None),
-}
-
-OD_UNCHECKED_LOWER = frozenset({'FAR_ab'})
-
-# Fraction of bound width within which a state is considered saturated.
-BOUND_TOL_FRAC = 0.01
-
-
-def _scalar(value):
-    """Collapse an OpenMDAO length-1 array or scalar to a plain Python float."""
-    return float(np.asarray(value).item())
 
 
 def saturated_balances(prob, pt, bounds, *, unchecked_lower=(), tol_frac=BOUND_TOL_FRAC):

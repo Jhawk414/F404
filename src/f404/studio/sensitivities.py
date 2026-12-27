@@ -6,11 +6,11 @@ import sys
 import warnings
 
 import numpy as np
-from openmdao.utils.units import convert_units, valid_units
 
+from f404._constants import _scalar
+from f404._units import unit_scale, valid_units
 from f404.backend import PointResult, _check_field_names
 from f404.deck import Deck
-from f404.engine_model import _scalar
 from f404.problems import F404CycleSpec, _zero_col
 from f404.studio.session import (
     ProblemSession,
@@ -177,7 +177,7 @@ def _derivative_unit_scale(prob, spec, units_cache):
         native = default_units
     if native is None or native == read_units:
         return 1.0
-    return float(convert_units(1.0, native, read_units) - convert_units(0.0, native, read_units))
+    return unit_scale(native, read_units)
 
 
 def _guarded_elasticity(dydx, x, y):
