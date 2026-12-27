@@ -112,12 +112,18 @@ Architecture records:
   directories must rerun `benchmarks/export_pycycle_data.py`.
 
 - **Lean proofs** ([`proofs/`](proofs/README.md)): Lean 4 proofs, over the real
-  numbers, of the gas-table inversion, dual-number derivatives, converged-solve
+  numbers, of the gas-table inversion and interpolation error, dual-number derivatives, converged-solve
   totals and the bounded fit step. They do not cover rounding, convergence or the
   code itself: if you change a formula named in a `proofs/` comment, change its
   Lean copy too. Nobody needs Lean to use or develop `f404`. `proofs_ci.yml`
   runs only when `proofs/` changes. `inversion_property.rs` samples the `f64`
   side of the inversion in Solver CI.
+
+- **Gas table interpolation limit** (`#119`): `proofs/CycleProofs/Interpolation.lean` proves that a
+  lookup is off by at most `(M_FAR h_FAR² + M_P h_P² + M_T h_T²) / 8` in one cell, given limits `M`
+  on the second derivatives. `benchmarks/gas_table_limit.py` estimates those from CEA. In 100 cells
+  of the F404 table no measured error is above its limit. The first FAR cell (0 to 0.00086) has no
+  limit, because the second derivative of entropy grows without limit as FAR goes to zero.
 
 - **Rust in the CLI** (first part of Wave 4): `f404 sweep`, `design` and `verify`
   take `--solver rust`, `--data-dir` and `--gas-table`, and YAML runs take the same

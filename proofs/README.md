@@ -20,6 +20,9 @@ calibration fit are correct for real numbers.
   above zero. They do not show that `lsq_linear` finds it.
 - **Table knots.** Slopes jump at grid lines, so the derivative theorems exclude them. The totals
   theorems also assume a differentiable residual and a nonsingular $R_x$.
+- **CEA itself.** The interpolation limit assumes that the grid values are exact and that the curvature
+  of the property in each cell is known. The curvatures
+  [used below](#gas-table-limit-and-measured-error) are numerical estimates.
 - **Component maps and full thermodynamic operations.** The 2-D map lookup is not modelled, and
   neither are operations such as `static_state` as a whole.
 - **The real engine.** Correct formulas do not make the model match F404 test data.
@@ -34,6 +37,9 @@ calibration fit are correct for real numbers.
 | | `lookup_lookup` | `inv` undoes `at`, and `at` undoes `inv`, including at knots. | `Gas::at`, `Gas::inv` |
 | | `hasDerivAt_lookup` | Between knots, the lookup has the slope of its cell. | `Gas::at` |
 | [`Dual.lean`](CycleProofs/Dual.lean) | `Expr.hasDerivAt_dual` | Dual numbers carry a value and its derivative together. Their derivative is exact for programs built from add, subtract, multiply, divide, power, square root, exp, log, max and 1-D tables, away from knots, ties and domain edges. | `Dual` in `num.rs`, scalar operations in `tape.rs` |
+| [`Interpolation.lean`](CycleProofs/Interpolation.lean) | `chord_error_le_sq` | Along one axis, linear interpolation is off by at most $M h^2 / 8$ in a cell of width $h$, where $M$ limits the size of the second derivative. | `Gas::at`, `Gas::node` in `thermo.rs` |
+| | `table_error_le_sq` | For the full lookup, the limits for FAR, pressure and temperature add. | `Gas::at`, `Gas::node` |
+| | `log_pressure_error_le` | For the ideal-gas term $-R \ln P$, the limit is $R (\Delta P / P_0)^2 / 8$, with $P_0$ the lower pressure of the cell. | none |
 | [`Totals.lean`](CycleProofs/Totals.lean) | `hasFDerivAt_total` | Outputs of a converged solve have derivative $y_u - y_x R_x^{-1} R_u$. | `eval_at` in `solve.rs` |
 | | `hasFDerivAt_through_design` | The off-design derivative is the size block times the DESIGN derivative, plus the direct block. | `through_design` in `engine.py` |
 | | `hasDerivAt_root_newton` | One Newton step on dual numbers, taken at a scalar root, gives the root's exact derivative. | `static_state`, `flight` in `thermo.rs` |
@@ -43,6 +49,40 @@ calibration fit are correct for real numbers.
 | | `stationary_of_zero` | If that step is zero, no step inside the bounds points downhill. | `_bounded_step` |
 | | `bounded_step_spec` | The last two results, stated for the code's sum of squares and box of bounds. | `_bounded_step` |
 | | `clip_uphill` | An exact example where clipping the full step to the bounds points uphill. | `calibration_test.py` |
+
+## Gas table limit and measured error
+
+[`gas_table_limit.py`](../benchmarks/gas_table_limit.py) compares the limit in `table_error_le_sq` with
+CEA for `air_jeta_f404.npz`, the table that F404 ships. It samples 120 cells between 20 kPa and
+3.5 MPa, at the centre and three random points of each. In the 100 cells that have a limit, no measured error is above it.
+
+| Region | Cells | Property | Largest error | Limit in that cell | Highest error / limit |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Air, 200 to 1,000 K | 20 | h, J/kg | 13.9 | 14 | 1.000 |
+| Air, 200 to 1,000 K | 20 | S, J/(kg K) | 0.237 | 0.373 | 0.635 |
+| Burned gas, 600 to 2,200 K | 80 | h, J/kg | 1.32e+03 | 1.61e+03 | 0.994 |
+| Burned gas, 600 to 2,200 K | 80 | S, J/(kg K) | 0.456 | 0.801 | 0.569 |
+| Burned gas, first FAR cell | 20 | h, J/kg | 508 | none | |
+| Burned gas, first FAR cell | 20 | S, J/(kg K) | 0.41 | none | |
+
+- The limit uses curvatures estimated from CEA at five points per cell edge. The theorem is proved;
+  these numbers are not.
+- A ratio near 1 is expected for `h` at the centre of a cell, where the limit is exact for constant
+  curvature. There is no margin left for a curvature that is estimated too low.
+- The first FAR cell, 0 to 0.00086, has no limit. Its entropy contains terms like $x \ln x$ for the
+  combustion products, and their second derivative grows without limit as FAR goes to zero. The
+  theorem's assumption fails there, so the table lists only the measured error. Enthalpy has the same
+  problem in hot gas, where some products dissociate: at 1,500 K and 2,150 K its second derivative
+  was still growing at the smallest FAR checked, 0.00002. At 700 K it levels off, so a limit would be
+  possible there, but the script does not give one.
+- Burned gas below 600 K and air above 1,000 K are not covered. Below about 350 K the script cannot
+  test burned gas, because its CEA solve stalls and `h` comes out 90 to 200 J/kg too low. The table is
+  right there: from 161 K to 600 K its burned-gas `h` is within 1.4 J/kg of complete combustion to
+  CO2 and H2O at all grid points. At its four lowest temperatures, 146.5 to 157.4 K, the table itself
+  is off by up to 30 J/kg.
+- At the grid points of the sampled cells, CEA rerun by the script differs from the table by up to 0.28 J/kg and
+  0.00015 J/(kg K). The theorem does not count this difference, but the measured errors include it.
+- For the pressure steps in this table, `log_pressure_error_le` gives 0.31 J/(kg K) in each cell for air.
 
 ## Set up from scratch
 
