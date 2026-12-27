@@ -110,10 +110,9 @@ Architecture records:
   pyCycle solved them. `run.yml` writes to `decks/`, so it cannot overwrite the
   pyCycle decks in `deck/` that the parity benchmark reads. Name the solver in any
   test or benchmark that needs pyCycle: an omitted one now compares Rust with itself.
-  The gate results are in ADR-0019 section 8. The full `studio_benchmark.py` fails its last
-  objective check by a `1.27e-06` gap against a `1e-6` limit, on `main` too, because of
-  pyCycle's stopping tolerance. Decide how that check should score the two fits, then
-  release v0.12.0.
+  The gate results are in ADR-0019 section 8. `studio_benchmark.py` now scores both
+  fits' final points on Rust, because pyCycle's own value carries more solver error than
+  the check's `1e-6` limit. Next is the v0.12.0 release.
 
 - **Rust solver and tables in the f404 wheel** (ADR-0019 PR 2): `setuptools-rust`
   builds `solver/` into `f404._solver`, so `uv sync` needs Rust 1.100.1
