@@ -2,7 +2,7 @@
 
 ```bash
 pytest tests                    # full suite, ~3 min with -n 4, several times that serially
-pytest tests -m "not slow"      # structural and unit tests only, ~6 s
+pytest tests -m "not slow"      # structural and unit tests only, ~15 s
 ```
 
 `pytest` needs no prior install. `pythonpath` in `pyproject.toml` puts `src/`
@@ -34,7 +34,10 @@ CI is defined in [`.github/workflows/f404_test_workflow.yml`](../.github/workflo
 
 [`wheels.yml`](../.github/workflows/wheels.yml) builds and checks the five
 release wheels on pushes to `main`, `v*` tags, manual dispatch and PRs with the
-`full-ci` label.
+`full-ci` label. [`solver_ci.yml`](../.github/workflows/solver_ci.yml) tests the Rust
+crates and the parity benchmarks when `solver/` or the files it is checked
+against change. [`proofs_ci.yml`](../.github/workflows/proofs_ci.yml) checks the
+Lean proofs when `proofs/` changes.
 
 A change that only touches Markdown or `docs/` runs no tests.
 The exceptions are `deck/nomenclature.md` and `docs/calibration/`, which tests

@@ -1,6 +1,7 @@
 # Convergence status
 
-Latest full-envelope sweep (OpenMDAO 3.45.2, `om-pycycle` 4.4.1, bundled
+The committed decks come from pyCycle, the optional second solver and the
+reference the default Rust solver is checked against (OpenMDAO 3.45.2, `om-pycycle` 4.4.1, bundled
 `air_jeta_f404.npz` gas table per [ADR-0018](adr/0018-finer-gas-table.md), and
 combustion efficiency per [ADR-0014](adr/0014-combustion-efficiency.md)): 792
 points per mode on the one sized engine, with DESIGN and OD at the same static
@@ -12,7 +13,12 @@ min and wet 18.3 min, run in parallel on an Apple silicon Mac.
 | Dry | 775 / 792 | Tt4 3100 to 2500 R |
 | Wet | 724 / 792 | Tt7 3584.20 to 2984.20 R (Tt4 fixed at 3100 R MIL) |
 
-Converged by Mach, out of 132 points per cell:
+On the same grid and gas table, the Rust solver converges 790 dry and 784 wet
+points, including each point pyCycle converges
+([parity summary](../benchmarks/f404/parity_summary.md)). The rest of this page
+describes the committed pyCycle decks.
+
+pyCycle points converged by Mach, out of 132 per cell:
 
 | MN | 0.001 | 0.2 | 0.4 | 0.6 | 0.8 | 0.95 |
 |---|---|---|---|---|---|---|
