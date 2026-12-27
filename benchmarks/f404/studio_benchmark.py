@@ -61,7 +61,7 @@ def _rust(inputs, data_dir, schedules=None):
 
 def _tight_pycycle(inputs):
     """A pyCycle engine with DESIGN and OD converged to atol=1e-7."""
-    session = studio.ProblemSession(inputs)
+    session = studio.ProblemSession(inputs, solver="pycycle")
     for name in ("DESIGN", session.od_pt):
         options = session.prob.model._get_subsystem(name).nonlinear_solver.options
         options["atol"], options["rtol"] = 1e-7, 1e-14
@@ -181,7 +181,7 @@ def check_study(data_dir):
         derived={"spec_fn": studio.specific_thrust, "eta_th": studio.thermal_efficiency},
     )
     t0 = time.perf_counter()
-    pyc = studio.DesignStudy(**kwargs).run()
+    pyc = studio.DesignStudy(**kwargs, solver="pycycle").run()
     t1 = time.perf_counter()
     study = studio.DesignStudy(**kwargs, solver="rust", data_dir=data_dir)
     rust = study.run()
@@ -231,7 +231,7 @@ def _fit_problem(case, data_dir):
 
 
 def run_fit(case, solver, gradient, data_dir):
-    args = {"solver": "rust", "data_dir": data_dir} if solver == "rust" else {}
+    args = {"solver": solver, **({"data_dir": data_dir} if solver == "rust" else {})}
     return studio.calibrate(**_fit_problem(case, data_dir), gradient=gradient, **args)
 
 
@@ -258,7 +258,7 @@ def check_fits(case, rust, pyc, rust_fd, data_dir):
         idle = {"mode": "dry", "throttle": 1500.0, **SLS}
         cross = {}
         for at, fit in (("Rust", rust), ("pyCycle", pyc)):
-            for solver, args in (("Rust", {"solver": "rust", "data_dir": data_dir}), ("pyCycle", {})):
+            for solver, args in (("Rust", {"solver": "rust", "data_dir": data_dir}), ("pyCycle", {"solver": "pycycle"})):
                 try:
                     row = run_point(design(fit.inputs, **args), **idle)
                     cross[at, solver] = "converges" if row["converged"] else f"fails (`{row['failure']}`)"
