@@ -27,6 +27,21 @@ F404_GAS_TABLE_FILENAME = "air_jeta_f404.npz"
 F404_GAS_TABLE_PROPS = ("h", "S", "gamma", "Cp", "Cv", "rho", "R")
 F404_GAS_TABLE_KEYS = ("FAR", "P", "T", *F404_GAS_TABLE_PROPS)
 
+F404_GAS_TABLE_UNITS = {
+    "FAR": "unitless",
+    "P": "Pa",
+    "T": "K",
+    "h": "J/kg",
+    "S": "J/(kg*K)",
+    "gamma": "unitless",
+    "Cp": "J/(kg*K)",
+    "Cv": "J/(kg*K)",
+    "rho": "kg/m**3",
+    "R": "J/(kg*K)",
+}
+# Highest FAR the Rust solver may extrapolate the table to.
+F404_GAS_TABLE_FAR_EXTRAP_LIMIT = 0.068
+
 F404_GAS_TABLE_SOURCE_COMMIT = "45947075e6dc0970825ee3b2689adcdd0d141af4"
 F404_GAS_TABLE_SOURCE_SIZE = 24_598_581
 F404_GAS_TABLE_SOURCE_SHA256 = (

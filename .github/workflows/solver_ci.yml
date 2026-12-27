@@ -7,13 +7,19 @@ on:
     paths:
       - 'solver/**'
       - 'benchmarks/**'
+      - 'pyproject.toml'
+      - 'setup.cfg'
       - 'MANIFEST.in'
+      - 'NOTICE.txt'
+      - 'THIRD_PARTY_LICENSES.txt'
       - 'src/f404/backend.py'
       - 'src/f404/cli.py'
       - 'src/f404/config.py'
       - 'src/f404/engine_model.py'
       - 'src/f404/gas_table.py'
       - 'src/f404/air_jeta_f404.npz'
+      - 'src/f404/atm_us1976.json'
+      - 'src/f404/f404_maps.json'
       - 'src/f404/mp_cycle.py'
       - 'src/f404/problems.py'
       - 'src/f404/verify.py'
@@ -34,13 +40,19 @@ on:
     paths:
       - 'solver/**'
       - 'benchmarks/**'
+      - 'pyproject.toml'
+      - 'setup.cfg'
       - 'MANIFEST.in'
+      - 'NOTICE.txt'
+      - 'THIRD_PARTY_LICENSES.txt'
       - 'src/f404/backend.py'
       - 'src/f404/cli.py'
       - 'src/f404/config.py'
       - 'src/f404/engine_model.py'
       - 'src/f404/gas_table.py'
       - 'src/f404/air_jeta_f404.npz'
+      - 'src/f404/atm_us1976.json'
+      - 'src/f404/f404_maps.json'
       - 'src/f404/mp_cycle.py'
       - 'src/f404/problems.py'
       - 'src/f404/verify.py'
@@ -148,9 +160,9 @@ jobs:
           .clean-venv/bin/python -W ignore benchmarks/f404/studio_benchmark.py --ci
 
   packaging-check:
-    timeout-minutes: 5
+    timeout-minutes: 10
     runs-on: ubuntu-latest
-    name: Root sdist/wheel excludes solver, benchmarks and proofs
+    name: Root sdist/wheel contents and licenses
 
     steps:
       - name: Checkout code
@@ -169,17 +181,39 @@ jobs:
           version: latest-known
           require-checksums: true
 
-      - name: Build root sdist and wheel and check exclusions
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+
+      - name: Check THIRD_PARTY_LICENSES.txt against solver/Cargo.lock
+        run: python solver/third_party_licenses.py --check
+
+      - name: Build root sdist, then the wheel from it, and check their contents
         shell: bash
         run: |
           set -euo pipefail
           uv build --out-dir dist-check
-          if tar -tzf dist-check/*.tar.gz | grep -E '(^|/)(solver|benchmarks|proofs)(/|$)'; then
-            echo "ERROR: solver/, benchmarks/ or proofs/ leaked into sdist"
-            exit 1
-          fi
-          if python -m zipfile -l dist-check/*.whl | grep -E '(solver|benchmarks|proofs)'; then
-            echo "ERROR: solver/, benchmarks/ or proofs/ leaked into wheel"
-            exit 1
-          fi
-          echo "CLEAN: neither sdist nor wheel contains solver/, benchmarks/ or proofs/"
+          # Paths inside the sdist, without its leading f404-<version>/ directory.
+          tar -tzf dist-check/*.tar.gz | sed 's#^[^/]*/##' > sdist.txt
+          python -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep='\n')" dist-check/*.whl > wheel.txt
+          status=0
+          has() { grep -qE "$2" "$1" || { echo "ERROR: $1 has nothing matching $2"; status=1; }; }
+          lacks() { ! grep -E "$2" "$1" || { echo "ERROR: $1 must not contain $2"; status=1; }; }
+          for path in Cargo.toml Cargo.lock crates/cycle-core/src/lib.rs crates/cycle-py/src/lib.rs \
+                      python/cycle_solver/__init__.py LICENSE-APACHE; do
+            has sdist.txt "^solver/$path$"
+          done
+          lacks sdist.txt '^(benchmarks|proofs|deck|docs|tests|\.toolchains|solver/target|solver/tests)/'
+          lacks sdist.txt '_cycle_core\.'
+          for name in __init__ components engine tables; do has wheel.txt "^f404/_solver/$name\.py$"; done
+          has wheel.txt '^f404/_solver/_cycle_core\.'
+          for file in verify_reference.json air_jeta_f404.npz atm_us1976.json f404_maps.json; do
+            has wheel.txt "^f404/$file$"
+          done
+          for file in LICENSE NOTICE THIRD_PARTY_LICENSES; do has wheel.txt "\.dist-info/licenses/$file\.txt$"; done
+          # Anything outside f404/ and its metadata, such as benchmarks/ or cycle_solver/.
+          sed -E '/^f404(-[^/]*\.dist-info)?\//d' wheel.txt > extra.txt
+          lacks extra.txt '.'
+          ls dist-check/*-cp39-abi3-*.whl
+          exit $status

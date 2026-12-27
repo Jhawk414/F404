@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from cycle_solver._cycle_core import AtmosphereTable, GasTable, Program
+from ._cycle_core import AtmosphereTable, GasTable, Program
 
 # Unit conversion constants matching pyCycle / OpenMDAO
 DEGR = 1.0 / 1.8

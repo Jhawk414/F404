@@ -51,6 +51,17 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_encode(&hasher.finalize())
 }
 
+/// Little-endian `<f8` payload of a gas table: `FAR`, `P`, `T`, then the values.
+fn gas_payload(far: &[f64], p: &[f64], t: &[f64], values: &[f64]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity((far.len() + p.len() + t.len() + values.len()) * 8);
+    for slice in [far, p, t, values] {
+        for &v in slice {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    payload
+}
+
 fn validate_strictly_increasing(axis: &[f64], label: &str, file: &str) -> Result<()> {
     if axis.len() < 2 {
         return fail(
@@ -287,6 +298,39 @@ impl GasTable {
         Self::validate_and_build(header, far, p, t, values, label)
     }
 
+    /// Build a gas table from in-memory arrays, with the same checks as [`Self::from_file`].
+    ///
+    /// `values` is row-major `[n_far][n_p][n_t][n_props]`. `header.grid_sizes` and
+    /// `header.payload_sha256` are computed here; any supplied values are replaced.
+    pub fn from_arrays(
+        mut header: GasHeader,
+        far: Vec<f64>,
+        p: Vec<f64>,
+        t: Vec<f64>,
+        values: Vec<f64>,
+        label: &str,
+    ) -> Result<Self> {
+        let n_props = header.properties.len();
+        if n_props == 0 {
+            return bad_data("data", "gas_table.properties", format!("{label}: gas table declares no properties"));
+        }
+        let expected = far.len() * p.len() * t.len() * n_props;
+        if values.len() != expected {
+            return fail(
+                ErrorCode::BadInput,
+                "data",
+                "gas_table.values",
+                values.len() as f64,
+                expected as f64,
+                expected as f64,
+                &format!("{label}: values length mismatch (expected {expected}, got {})", values.len()),
+            );
+        }
+        header.grid_sizes = [far.len(), p.len(), t.len()];
+        header.payload_sha256 = sha256_hex(&gas_payload(&far, &p, &t, &values));
+        Self::validate_and_build(header, far, p, t, values, label)
+    }
+
     fn validate_and_build(
         header: GasHeader,
         far: Vec<f64>,
@@ -418,19 +462,7 @@ impl GasTable {
 
     /// Serialize this gas table to `.gtgas` v1 bytes with an updated `payload_sha256`.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let mut payload = Vec::with_capacity(
-            (self.far.len() + self.p.len() + self.t.len() + self.values.len()) * 8,
-        );
-        for slice in [
-            self.far.as_slice(),
-            self.p.as_slice(),
-            self.t.as_slice(),
-            self.values.as_slice(),
-        ] {
-            for &v in slice {
-                payload.extend_from_slice(&v.to_le_bytes());
-            }
-        }
+        let payload = gas_payload(&self.far, &self.p, &self.t, &self.values);
         let mut header = self.header.clone();
         header.grid_sizes = [self.far.len(), self.p.len(), self.t.len()];
         header.payload_sha256 = sha256_hex(&payload);

@@ -52,7 +52,9 @@ of an `Engine`.
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[Rust](https://rustup.rs) 1.100.1 (`rustup toolchain install 1.100.1`), which
+compiles the bundled Rust solver, then run
 
 ```bash
 git clone git@github.com:Jhawk414/F404.git
@@ -64,6 +66,11 @@ The development environment defaults to Python 3.12, matching the fast CI job.
 F404 supports Python 3.9+, OpenMDAO 3.17.0+ and `om-pycycle` 4.4.1+.
 
 With pip, run `python -m pip install -e ".[all]"` in an active virtual environment.
+
+To work on the Python code without Rust, run
+`uv sync --locked --no-install-project --extra all` and then
+`uv run --no-sync pytest`. Tests that need the Rust solver are skipped, and the
+`f404` command is not installed.
 
 If a non-editable install of F404 0.9.0 or older is in the environment, run
 `pip uninstall f404` before upgrading. Those releases shipped their own copy of
@@ -115,9 +122,9 @@ uv run --locked --extra all pytest tests                  # full suite, ~3 min w
 CI runs `f404 verify` and the fast tests on every PR to `main`. Details are in
 [`docs/testing.md`](docs/testing.md). Planned work is in the
 [GitHub issues](https://github.com/Jhawk414/F404/issues), with the suggested order
-in [`HANDOFF.md`](HANDOFF.md). An optional Rust solver in `solver/` runs sizing,
+in [`HANDOFF.md`](HANDOFF.md). The bundled Rust solver in `solver/` runs sizing,
 sweeps, studies, gradients and calibration with `solver='rust'` in Python or
-`--solver rust` on the command line ([setup](docs/guide/cli.md#choosing-the-solver)), checked against
+`--solver rust` on the command line ([usage](docs/guide/cli.md#choosing-the-solver)), checked against
 pyCycle in `benchmarks/` ([ADR-0015](docs/adr/0015-rust-cycle-solver.md),
 [ADR-0017](docs/adr/0017-rust-studio-gradients.md)); pyCycle remains the default. Next up are dry A8 scheduling
 ([#8](https://github.com/Jhawk414/F404/issues/8)) and idle/part-power

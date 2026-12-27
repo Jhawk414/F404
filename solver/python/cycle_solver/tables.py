@@ -10,7 +10,7 @@ from typing import Dict, Mapping, Optional, Sequence
 
 import numpy as np
 
-from cycle_solver._cycle_core import AtmosphereTable, GasTable, load_maps_file
+from ._cycle_core import AtmosphereTable, GasTable, load_maps_file
 
 GAS_MAGIC = b"GTGA"
 GAS_FORMAT_VERSION = 1

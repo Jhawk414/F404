@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=77", "setuptools-scm>=8"]
+requires = ["setuptools>=77", "setuptools-scm>=8", "setuptools-rust>=1.10"]
 
 [project]
 name = "f404"
@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "GE F404 mixed-flow, afterburning turbofan cycle model built on pyCycle and OpenMDAO"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE.txt", "NOTICE.txt"]
+license-files = ["LICENSE.txt", "NOTICE.txt", "THIRD_PARTY_LICENSES.txt"]
 requires-python = ">=3.9"
 authors = [
     { name = "Ryan Medlin" },
@@ -51,13 +51,37 @@ Issues = "https://github.com/Jhawk414/F404/issues"
 
 [tool.setuptools]
 include-package-data = false
-packages = ["f404", "f404.studio"]
+# f404._solver is private; solver/ also builds it alone as cycle_solver (ADR-0019).
+packages = ["f404", "f404.studio", "f404._solver"]
 
 [tool.setuptools.package-dir]
 f404 = "src/f404"
+"f404._solver" = "solver/python/cycle_solver"
 
 [tool.setuptools.package-data]
-f404 = ["verify_reference.json", "air_jeta_f404.npz"]
+f404 = ["verify_reference.json", "air_jeta_f404.npz", "atm_us1976.json", "f404_maps.json"]
+
+# setup.cfg holds the matching cp39-abi3 wheel tag.
+[[tool.setuptools-rust.ext-modules]]
+target = "f404._solver._cycle_core"
+path = "solver/crates/cycle-py/Cargo.toml"
+binding = "PyO3"
+py-limited-api = true
+features = ["pyo3/extension-module"]
+# THIRD_PARTY_LICENSES.txt lists the locked crates, so build exactly those.
+cargo-manifest-args = ["--locked"]
+# Editable installs default to a debug build, which is many times slower.
+debug = false
+
+[tool.uv]
+# Rebuild an editable install when the Rust sources change, not just this file.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.cfg" },
+    { file = "solver/Cargo.lock" },
+    { file = "solver/**/Cargo.toml" },
+    { file = "solver/crates/**/*.rs" },
+]
 
 [tool.setuptools_scm]
 # Match only F404's v* release tags, ignoring upstream pyCycle's bare X.Y.Z tags.

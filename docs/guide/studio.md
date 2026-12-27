@@ -9,18 +9,18 @@ studies, carpet plots, and analytic sensitivities on top of the public API
 
 Studies, gradients and calibration run on pyCycle by default. Pass
 `solver='rust'` to `DesignStudy`, `ProblemSession`, `calibrate()` or `design()`
-to use the optional Rust solver, which takes well under a second for the
+to use the Rust solver, which takes well under a second for the
 examples below. `jacobian()` and `sensitivities()` use the solver that sized the
 engine.
 
 ```python
-study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='rust', data_dir='benchmarks/.cache')
+study = studio.DesignStudy(vary={'hpc_PR': [5.5, 6.5]}, solver='rust')
 ```
 
-`solver='rust'` needs the `cycle_solver` wheel (0.3.x) and the exported tables;
-the error message says how to get them. `data_dir` defaults to `F404_DATA_DIR`,
-and `gas_table` picks a different `.gtgas` file. A solver is never swapped
-silently. Compared with pyCycle, the Rust solver:
+The Rust solver and its tables ship inside `f404`. `data_dir` (or
+`F404_DATA_DIR`) replaces all three tables, and `gas_table` (or
+`F404_GAS_TABLE`) replaces the gas table with another `.gtgas` file. A solver is
+never swapped silently. Compared with pyCycle, the Rust solver:
 
 - runs the F404 cycle only, and has no OpenMDAO paths. Name a deck column or
   `Ps3` instead; a raw path raises `ValueError` with the supported names.

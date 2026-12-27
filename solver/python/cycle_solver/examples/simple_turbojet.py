@@ -5,8 +5,8 @@ Component equations and maps follow NASA Glenn pyCycle 4.4.1 (Apache License 2.0
 
 from typing import Dict, Tuple
 
-from cycle_solver.components import Cycle
-from cycle_solver.engine import DEGR, FT, GC, Engine, Flow
+from ..components import Cycle
+from ..engine import DEGR, FT, GC, Engine, Flow
 
 
 def _core(c: Cycle, W, N, FAR, PRt, fc, maps):

@@ -1,12 +1,11 @@
-"""Tests for the ADR-0016 SolverBackend contract and optional Rust backend."""
+"""Tests for the ADR-0016 SolverBackend contract and the Rust backend."""
 
-import builtins
 import sys
-import types
 
-from conftest import RUST_DATA, has_rust_and_data, needs_rust
+from conftest import needs_rust
 import pytest
 
+import f404
 from f404 import (
     DesignInputs,
     InfeasibleDesignError,
@@ -20,8 +19,6 @@ from f404.cycle_spec import CycleSpec
 from f404.deck import Deck
 from f404.problems import MaxTt7TooLowError
 from f404.verify import compare, load_reference, measure
-
-CACHE_DIR = RUST_DATA
 
 
 def test_invalid_solver_and_pycycle_arg_rejection(monkeypatch):
@@ -37,51 +34,48 @@ def test_invalid_solver_and_pycycle_arg_rejection(monkeypatch):
     assert get_backend("pycycle").name == "pycycle"
 
 
-def test_missing_wheel_error_message_never_suggests_pip_install(monkeypatch):
-    real_import = builtins.__import__
-
-    def _fake_import(name, *args, **kwargs):
-        if name == "cycle_solver":
-            raise ImportError("no module named cycle_solver")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.delitem(sys.modules, "cycle_solver", raising=False)
-    monkeypatch.setattr(builtins, "__import__", _fake_import)
-    with pytest.raises(ImportError) as excinfo:
+def test_missing_extension_error_says_how_to_build_it(monkeypatch):
+    monkeypatch.delattr(f404, "_solver", raising=False)
+    monkeypatch.setitem(sys.modules, "f404._solver", None)
+    with pytest.raises(ImportError, match="uv sync --extra all") as excinfo:
         get_backend("rust")
-    msg = str(excinfo.value)
-    assert "solver_ci.yml" in msg
-    assert "maturin" in msg
-    assert "pip install cycle-solver" not in msg
+    assert "pip install cycle-solver" not in str(excinfo.value)
 
 
-def test_incompatible_wheel_version_rejected(monkeypatch):
-    fake = types.ModuleType("cycle_solver")
-    fake.__version__ = "0.2.0"
-    monkeypatch.setitem(sys.modules, "cycle_solver", fake)
-    with pytest.raises(RuntimeError, match=">=0.3.0,<0.4.0"):
-        get_backend("rust")
+@needs_rust
+def test_packaged_tables_match_the_override_files(monkeypatch, rust_tables, tmp_path):
+    for name in ("F404_DATA_DIR", "F404_GAS_TABLE"):
+        monkeypatch.delenv(name, raising=False)
+    gtgas = rust_tables / "air_jeta_f404.gtgas"
+    packaged = RustBackend()
+    assert (packaged.data_dir, packaged.gas_table) == (None, None)
+    for backend in (RustBackend(data_dir=rust_tables), RustBackend(gas_table=gtgas)):
+        assert backend.versions() == packaged.versions()
+        assert backend.gas_table_sha256 == packaged.gas_table_sha256
 
+    # An empty argument is a mistake, but an empty variable counts as unset.
+    for name in ("data_dir", "gas_table"):
+        with pytest.raises(ValueError, match=f"{name} must be a non-empty path"):
+            RustBackend(**{name: ""})
+        monkeypatch.setenv(f"F404_{name.upper()}", "")
+    assert RustBackend().versions() == packaged.versions()
 
-def test_missing_data_dir_error_mentions_checkout(monkeypatch):
-    if not has_rust_and_data():
-        fake = types.ModuleType("cycle_solver")
-        fake.__version__ = "0.3.0"
-        monkeypatch.setitem(sys.modules, "cycle_solver", fake)
-    monkeypatch.delenv("F404_DATA_DIR", raising=False)
-    monkeypatch.delenv("F404_GAS_TABLE", raising=False)
-    with pytest.raises(FileNotFoundError, match="repository checkout"):
+    # An override that is missing files is an error, never a fall back to the packaged tables.
+    with pytest.raises(FileNotFoundError, match="atm_us1976.json"):
+        RustBackend(data_dir=tmp_path, gas_table=gtgas)
+    monkeypatch.setenv("F404_GAS_TABLE", str(tmp_path / "gone.gtgas"))
+    with pytest.raises(FileNotFoundError, match="gone.gtgas"):
         RustBackend()
 
 
 @needs_rust
 def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
-    eng = design(solver="rust", data_dir=CACHE_DIR)
+    eng = design(solver="rust")
     with pytest.raises(AttributeError, match="does not expose an OpenMDAO Problem"):
         _ = eng.prob
 
     # verify.measure() works identically on RustBackend.
-    measured = measure(solver="rust", data_dir=CACHE_DIR)
+    measured = measure(solver="rust")
     ref = load_reference()
     checks = compare(measured, ref)
     assert all(c["ok"] for c in checks), [c for c in checks if not c["ok"]]
@@ -110,11 +104,11 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
         name = "custom_dummy"
 
     with pytest.raises(NotImplementedError, match="custom_dummy"):
-        design(cycle=_CustomSpec(), solver="rust", data_dir=CACHE_DIR)
+        design(cycle=_CustomSpec(), solver="rust")
 
     # max_Tt7 below Tt6 raises MaxTt7TooLowError.
     with pytest.raises(MaxTt7TooLowError):
-        design(DesignInputs(max_Tt7=1200.0), solver="rust", data_dir=CACHE_DIR)
+        design(DesignInputs(max_Tt7=1200.0), solver="rust")
 
     # Verify OffTableError is a subclass of InfeasibleDesignError.
     assert issubclass(OffTableError, InfeasibleDesignError)
@@ -137,16 +131,16 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
 
     # W saturation inside 1% margin raises InfeasibleDesignError (matches pyCycle).
     with pytest.raises(InfeasibleDesignError):
-        design(DesignInputs(fan_PR=2.63), solver="rust", data_dir=CACHE_DIR)
+        design(DesignInputs(fan_PR=2.63), solver="rust")
 
     # Pinned balance bound raises InfeasibleDesignError with canonical saturated name.
     with pytest.raises(InfeasibleDesignError) as excinfo:
-        design(DesignInputs(mil_Tt4=2000.0), solver="rust", data_dir=CACHE_DIR)
+        design(DesignInputs(mil_Tt4=2000.0), solver="rust")
     assert excinfo.value.code == "at_bound"
     assert excinfo.value.saturated
 
     with pytest.raises(InfeasibleDesignError) as excinfo_w:
-        design(DesignInputs(fan_PR=2.4, hpc_PR=4.0), solver="rust", data_dir=CACHE_DIR)
+        design(DesignInputs(fan_PR=2.4, hpc_PR=4.0), solver="rust")
     assert excinfo_w.value.saturated == ("balance.W",)
 
     from f404.problems import F404CycleSpec
@@ -168,7 +162,7 @@ def test_rust_backend_design_verify_sweep_and_errors(tmp_path):
 
             F404CycleSpec.design_bounds = _custom_bounds
             with pytest.raises(InfeasibleDesignError) as excinfo_b:
-                design(DesignInputs(), solver="rust", data_dir=CACHE_DIR)
+                design(DesignInputs(), solver="rust")
             assert excinfo_b.value.saturated == (f"balance.{bal_name}",), (
                 f"expected ('balance.{bal_name}',), got {excinfo_b.value.saturated}"
             )

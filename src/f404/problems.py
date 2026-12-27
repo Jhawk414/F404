@@ -682,7 +682,8 @@ def design(inputs=None, *, schedules=None, cycle=F404_CYCLE, verbose=False,
         Solver backend (default ``'pycycle'``; ADR-0016).
     data_dir : path-like, optional
         Directory holding ``air_jeta_f404.gtgas``, ``atm_us1976.json``, and
-        ``f404_maps.json`` when ``solver='rust'`` (defaults to ``F404_DATA_DIR``).
+        ``f404_maps.json`` when ``solver='rust'`` (defaults to ``F404_DATA_DIR``,
+        else the packaged tables).
     gas_table : path-like, optional
         Optional ``.gtgas`` override when ``solver='rust'`` (defaults to
         ``F404_GAS_TABLE``).

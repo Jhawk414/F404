@@ -475,8 +475,8 @@ def load_config(path) -> RunConfig:
 
 EXAMPLE_YAML = '''\
 # f404 sweep run: f404 <file>.yml. Every sweep key is required.
-# solver is optional: pycycle (default) or rust, which reads its tables from
-# F404_DATA_DIR or from a data_dir key.
+# solver is optional: pycycle (default) or rust. data_dir and gas_table keys
+# replace the tables packaged for rust.
 solver: pycycle
 # design is optional; any key left out keeps the calibrated default engine.
 design:

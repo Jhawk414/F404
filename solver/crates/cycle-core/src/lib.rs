@@ -104,6 +104,22 @@ mod tests {
     }
 
     #[test]
+    fn from_arrays_matches_from_bytes_and_checks_the_length() {
+        let tb = synthetic_gas_table();
+        let loaded = GasTable::from_bytes(&tb.to_bytes().unwrap(), "test.gtgas").unwrap();
+        let build = |values: Vec<f64>| {
+            GasTable::from_arrays(tb.header.clone(), tb.far.clone(), tb.p.clone(), tb.t.clone(), values, "arrays")
+        };
+        let built = build(tb.values.clone()).unwrap();
+        assert_eq!(built.header.payload_sha256, loaded.header.payload_sha256);
+        assert_eq!(built.header.grid_sizes, loaded.header.grid_sizes);
+        assert_eq!(built.values, loaded.values);
+
+        let err = build(tb.values[1..].to_vec()).unwrap_err();
+        assert_eq!((err.code, err.variable.as_str()), (ErrorCode::BadInput, "gas_table.values"));
+    }
+
+    #[test]
     fn dual_derivative_matches_analytic() {
         let x = Dual::<1> { v: 3.0, d: [1.0] };
         let y = (x * x + 2.0) / x;

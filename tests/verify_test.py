@@ -4,7 +4,7 @@ import json
 import openmdao.api as om
 import pytest
 
-from conftest import RUST_DATA, needs_rust
+from conftest import needs_rust
 from f404 import cli, verify
 from f404.problems import AnchorConvergenceError, DesignConvergenceError, InfeasibleDesignError
 
@@ -64,7 +64,7 @@ def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys, er
 
 @needs_rust
 def test_verify_passes_on_rust_and_names_the_gas_table(capsys):
-    assert cli.main(['verify', '--json', '--solver', 'rust', '--data-dir', str(RUST_DATA)]) == 0
+    assert cli.main(['verify', '--json', '--solver', 'rust']) == 0
     result = json.loads(capsys.readouterr().out)
     assert result['passed'] is True
     assert {'cycle_solver', 'gas_table'} <= set(result['versions'])

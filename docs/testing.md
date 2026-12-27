@@ -6,7 +6,8 @@ pytest tests -m "not slow"      # structural and unit tests only, ~6 s
 ```
 
 `pytest` needs no prior install. `pythonpath` in `pyproject.toml` puts `src/`
-on the path.
+on the path. Tests of the Rust solver are skipped unless `f404._solver` is
+built, which `uv sync --extra all` does.
 
 ## Layout
 
@@ -22,8 +23,12 @@ CI is defined in [`.github/workflows/f404_test_workflow.yml`](../.github/workflo
 
 | Trigger | What runs |
 |---|---|
-| Pull request to `main` | `f404 verify` and the fast tests (`-m "not slow"`) on Ubuntu, Python 3.12, about a minute |
+| Pull request to `main` | `f404 verify` on both solvers, the fast tests (`-m "not slow"`), and `f404 verify --solver rust` from the built wheel without Rust, OpenMDAO or pyCycle, on Ubuntu, Python 3.12 |
 | Push to `main`, manual dispatch, or a PR with the `full-ci` label | The full suite on Ubuntu (3.9, 3.12) and macOS (3.12) |
+
+[`wheels.yml`](../.github/workflows/wheels.yml) builds and checks the five
+release wheels on pushes to `main`, `v*` tags, manual dispatch and PRs with the
+`full-ci` label.
 
 A change that only touches Markdown or `docs/` runs no tests.
 The exceptions are `deck/nomenclature.md` and `docs/calibration/`, which tests

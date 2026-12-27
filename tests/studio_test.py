@@ -12,7 +12,7 @@ import pytest
 import yaml
 from pydantic import PositiveFloat
 
-from conftest import RUST_DATA, needs_rust
+from conftest import needs_rust
 from f404 import Deck, DesignInputs, ODCommand, PlaSchedule, design, run_point, studio
 from f404.backend import _UNITS, _command_slopes, _unit_conversion
 from f404.config import Efficiency, PressureRatio, StrictModel
@@ -643,7 +643,7 @@ def test_portable_derived_and_ps3_outputs(solver_engine):
 def test_rust_totals_match_central_differences_for_every_input():
     # Interior points: no map or gas-table grid line, and no schedule landmark.
     inputs, sched = DesignInputs(HPX=150.0), PlaSchedule()
-    args = {'solver': 'rust', 'data_dir': RUST_DATA}
+    args = {'solver': 'rust'}
     flight = {'alt': 5000.0, 'mach': 0.5, 'dts': 5.0}
     points = ['DESIGN', {'mode': 'dry', 'throttle': 2950.0, **flight}, {'pla': 60.0, **flight},
               {'pla': 110.0, **flight}]
@@ -702,7 +702,7 @@ def test_rust_warns_once_per_table_grid_line(rust_engine):
     t_knot_r = float(t_axis_r[int(np.argmin(np.abs(t_axis_r - 2900.0)))])
     dry = {'mode': 'dry', 'alt': 5000.0, 'mach': 0.5, 'dts': 5.0, 'throttle': t_knot_r}
     assert knots(rust_engine, ['hpc_PR', 'mil_Tt4'], [dry]) == []
-    cool = design(DesignInputs(mil_Tt4=t_knot_r), solver='rust', data_dir=RUST_DATA)
+    cool = design(DesignInputs(mil_Tt4=t_knot_r), solver='rust')
     (message,) = knots(cool, ['mil_Tt4'], ['DESIGN'])
     assert 'gas table T at commanded Tt4 is on the grid line' in message
     assert knots(cool, ['hpc_PR'], ['DESIGN']) == []
@@ -730,7 +730,7 @@ def test_rust_study_deck_columns():
     study = studio.DesignStudy(
         cases=[{}, {'mil_Tt4': 2000.0}], diagnostics=True,
         od_points=[{'mode': 'dry', 'alt': 0.0, 'mach': 0.0, 'dts': 0.0, 'throttle': 3100.0}],
-        solver='rust', data_dir=RUST_DATA,
+        solver='rust',
     )
     dk = study.run()
     assert list(dk['off_table']) == ['none', 'none', None]

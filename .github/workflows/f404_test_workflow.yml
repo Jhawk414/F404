@@ -69,16 +69,47 @@ jobs:
           version: latest-known
           require-checksums: true
 
+      # f404 compiles its Rust solver at install time (ADR-0019).
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            solver/target/
+          key: f404-cargo-1.100.1-ubuntu-latest-${{ hashFiles('solver/Cargo.lock') }}
+
       - name: Install
         run: uv sync --locked --extra all --python python
 
       - name: Verify the install
         run: |
           uv run --no-sync f404 verify
+          uv run --no-sync f404 verify --solver rust
 
       - name: Run fast tests
         run: |
           uv run --no-sync pytest tests -m "not slow" -v
+
+      # The Rust solver has to work from the wheel alone. --no-deps leaves out
+      # OpenMDAO and om-pycycle, which are still required dependencies.
+      - name: Verify the wheel without Rust, OpenMDAO or pyCycle
+        run: |
+          uv build --wheel --out-dir wheelhouse
+          uv venv --python python "$RUNNER_TEMP/clean"
+          uv pip install --python "$RUNNER_TEMP/clean" numpy scipy rich pydantic PyYAML
+          uv pip install --python "$RUNNER_TEMP/clean" --no-deps wheelhouse/*-cp39-abi3-*.whl
+          cd "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/clean/bin:/usr/bin:/bin"
+          if command -v cargo; then echo "ERROR: cargo is on PATH"; exit 1; fi
+          python -c "import importlib.util as u; assert not (u.find_spec('openmdao') or u.find_spec('pycycle'))"
+          f404 verify --solver rust
 
   full:
 
@@ -128,6 +159,22 @@ jobs:
         with:
           version: latest-known
           require-checksums: true
+
+      # f404 compiles its Rust solver at install time (ADR-0019).
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            solver/target/
+          key: f404-cargo-1.100.1-${{ matrix.OS }}-${{ hashFiles('solver/Cargo.lock') }}
 
       - name: Install
         run: uv sync --locked --extra all --python python

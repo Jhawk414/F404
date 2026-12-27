@@ -14,3 +14,16 @@ of thermodynamic tabular data derived from NASA Glenn Research Center's pyCycle
   2,823.59 K), and saved as a compressed NumPy `.npz` archive (canonical `<f8`
   array SHA-256
   `57ea44d438199fe3f573e928d6bf2bac65c17c0e4ab29d421a1122c8f0c345be`).
+
+It also includes two tables exported unchanged in value from NASA Glenn Research
+Center's pyCycle 4.4.1 (`om-pycycle==4.4.1`), licensed under the Apache License
+2.0, and written as JSON by `benchmarks/export_pycycle_data.py`:
+
+- `src/f404/atm_us1976.json`: the US Standard Atmosphere 1976 spline
+  coefficients from `pycycle/elements/US1976.py`.
+- `src/f404/f404_maps.json`: the `AXI5`, `HPCMap`, `HPTMap` and `LPTMap`
+  component maps from `pycycle/maps/`, keeping the first `alphaMap` slice of
+  each map.
+
+The compiled module `f404._solver._cycle_core` contains third-party Rust crates.
+`THIRD_PARTY_LICENSES.txt` lists them with their licenses.
