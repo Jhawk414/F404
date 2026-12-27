@@ -18,7 +18,8 @@ import f404
 from conftest import RUST_DATA, needs_rust
 from f404 import cli, sweep_full_envelope as sfe
 from f404.problems import (
-    DesignConvergenceError, Engine, InfeasibleDesignError, MaxTt7TooLowError,
+    AnchorConvergenceError, DesignConvergenceError, Engine, InfeasibleDesignError,
+    MaxTt7TooLowError, OffTableError,
 )
 from f404.config import (
     RangeError,
@@ -513,6 +514,10 @@ def write_run(path, **changes):
 
 @pytest.mark.parametrize('error, code, fragment', [
     (MaxTt7TooLowError('max_Tt7 must exceed Tt6'), 2, 'MaxTt7TooLowError: max_Tt7 must exceed'),
+    (InfeasibleDesignError('balance.W saturated'), 2, 'InfeasibleDesignError: balance.W saturated'),
+    (OffTableError('off map'), 2, 'OffTableError: off map'),
+    (DesignConvergenceError('DESIGN failed'), 1, 'f404: the solve did not converge: DESIGN failed'),
+    (AnchorConvergenceError('SLS max-AB anchor failed'), 1, 'f404: the solve did not converge: SLS max-AB anchor failed'),
     (om.AnalysisError('Newton failed'), 1, 'f404: the solve did not converge: Newton failed'),
 ])
 def test_a_design_that_cannot_be_sized_ends_a_yaml_run_without_a_traceback(

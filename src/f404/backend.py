@@ -17,10 +17,10 @@ from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
 import numpy as np
 
+from f404._constants import AB_CD, AB_ETA, AB_K_M, BOUND_TOL_FRAC, DUCT_MN, HPC_MN
+from f404._units import UNITS as _UNITS, column_unit_conversion
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
-from f404.engine_model import BOUND_TOL_FRAC
-from f404.mp_cycle import AB_CD, AB_ETA, AB_K_M, DUCT_MN, HPC_MN
 from f404.sweep_utils import (
     DECK_COLUMNS,
     DIAGNOSTIC_COLUMNS,
@@ -106,41 +106,10 @@ _RUST_VAR_MAP = {
     "Ps3": "hpc.Ps",
 }
 
-# Default units of each named output, and the units RustBackend can convert to:
-# unit -> (dimension, SI scale, zero offset).
+# Default units of each named output, and the units RustBackend can convert to.
 _COLUMN_UNITS = {
     **{c: spec[1] for c, spec in {**DECK_COLUMNS, **F404_STUDIO_COLUMNS}.items() if not callable(spec)},
     "TSFC": "lbm/h/lbf",
-}
-_LBF = 4.4482216152605
-_LBM = 0.45359237
-_UNITS = {
-    "lbf": ("force", _LBF, 0.0),
-    "N": ("force", 1.0, 0.0),
-    "kN": ("force", 1e3, 0.0),
-    "lbm/s": ("mass flow", _LBM, 0.0),
-    "lbm/h": ("mass flow", _LBM / 3600.0, 0.0),
-    "kg/s": ("mass flow", 1.0, 0.0),
-    "kg/h": ("mass flow", 1.0 / 3600.0, 0.0),
-    "lbm/h/lbf": ("TSFC", _LBM / 3600.0 / _LBF, 0.0),
-    "kg/h/N": ("TSFC", 1.0 / 3600.0, 0.0),
-    "kg/s/N": ("TSFC", 1.0, 0.0),
-    "psi": ("pressure", _LBF / 0.0254**2, 0.0),
-    "Pa": ("pressure", 1.0, 0.0),
-    "kPa": ("pressure", 1e3, 0.0),
-    "bar": ("pressure", 1e5, 0.0),
-    "degR": ("temperature", 5.0 / 9.0, 0.0),
-    "degF": ("temperature", 5.0 / 9.0, 459.67),
-    "degK": ("temperature", 1.0, 0.0),
-    "degC": ("temperature", 1.0, 273.15),
-    "rpm": ("speed", math.pi / 30.0, 0.0),
-    "rad/s": ("speed", 1.0, 0.0),
-    "inch**2": ("area", 0.0254**2, 0.0),
-    "ft**2": ("area", 0.3048**2, 0.0),
-    "cm**2": ("area", 1e-4, 0.0),
-    "m**2": ("area", 1.0, 0.0),
-    "ft/s": ("velocity", 0.3048, 0.0),
-    "m/s": ("velocity", 1.0, 0.0),
 }
 
 # Map coordinates per component: (component, map name, x variable, y variable).
@@ -576,20 +545,7 @@ def _check_field_names(cycle, names: Sequence[str]) -> None:
 
 def _unit_conversion(column: str, units: Optional[str]) -> tuple[float, float]:
     """``(scale, shift)`` such that ``scale * value + shift`` is ``column`` in ``units``."""
-    default = _COLUMN_UNITS.get(column)
-    if units is None or units == default:
-        return 1.0, 0.0
-    if units not in _UNITS:
-        raise ValueError(
-            f"unknown units {units!r} for output {column!r} with solver='rust'; "
-            f"supported: {sorted(_UNITS)}"
-        )
-    if default not in _UNITS or _UNITS[default][0] != _UNITS[units][0]:
-        raise ValueError(f"cannot convert output {column!r} from {default!r} to {units!r}")
-    _, from_si, from_zero = _UNITS[default]
-    _, to_si, to_zero = _UNITS[units]
-    scale = from_si / to_si
-    return scale, scale * from_zero - to_zero
+    return column_unit_conversion(column, units, _COLUMN_UNITS)
 
 
 def _interior_knot(grid, x: float) -> Optional[int]:
@@ -713,12 +669,25 @@ class SolverBackend(Protocol):
     def versions(self) -> dict[str, str]: ...
 
 
+def _require_pycycle() -> None:
+    """Verify that the optional ``openmdao`` and ``om-pycycle`` packages are installed."""
+    try:
+        import openmdao  # noqa: F401
+        import pycycle  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "solver='pycycle' requires the optional pyCycle backend, which is not installed. "
+            'Install it with: pip install "f404[pycycle]" (or uv sync --extra pycycle).'
+        ) from exc
+
+
 class PyCycleBackend:
     """Thin wrapper over the existing OpenMDAO/pyCycle solver (zero behavior change)."""
 
     name = "pycycle"
 
     def design(self, inputs, *, schedules=None, cycle=None, verbose=False):
+        _require_pycycle()
         from f404.problems import F404_CYCLE, _solve_pycycle
 
         cyc = F404_CYCLE if cycle is None else cycle
@@ -738,6 +707,7 @@ class PyCycleBackend:
         verbose=False,
         diagnostics=False,
     ) -> Deck:
+        _require_pycycle()
         from f404.sweep_full_envelope import (
             DEFAULT_ALTS,
             DEFAULT_DTS,
@@ -787,6 +757,7 @@ class PyCycleBackend:
         return deck[0]
 
     def evaluate_point(self, engine, point, outputs, wrt=None, *, derived=None) -> PointResult:
+        _require_pycycle()
         from f404.studio.sensitivities import _evaluate_pycycle_point
 
         return _evaluate_pycycle_point(engine, point, outputs, wrt, derived or {})
@@ -824,6 +795,7 @@ class PyCycleBackend:
         _od_outputs(engine._prob)[:] = engine.anchor
 
     def versions(self) -> dict[str, str]:
+        _require_pycycle()
         return {"om-pycycle": version("om-pycycle")}
 
 
@@ -1439,5 +1411,6 @@ def get_backend(
     if solver == "pycycle":
         if data_dir is not None or gas_table is not None:
             raise ValueError("data_dir and gas_table cannot be passed when solver='pycycle'")
+        _require_pycycle()
         return PyCycleBackend()
     return RustBackend(data_dir=data_dir, gas_table=gas_table)

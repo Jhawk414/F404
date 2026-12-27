@@ -26,7 +26,6 @@ import warnings
 from pathlib import Path
 
 import numpy as np
-from openmdao.utils.om_warnings import SolverWarning
 
 from f404.config import DesignInputs, PlaSchedule, axis
 from f404.deck import Deck
@@ -70,7 +69,11 @@ def configure_runtime():
     (tests, other drivers) doesn't reconfigure the host's logging or warnings.
     """
     warnings.filterwarnings('ignore', category=RuntimeWarning)
-    warnings.filterwarnings('ignore', category=SolverWarning)
+    try:
+        from openmdao.utils.om_warnings import SolverWarning
+        warnings.filterwarnings('ignore', category=SolverWarning)
+    except ImportError:
+        pass
 
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 

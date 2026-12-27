@@ -11,11 +11,11 @@ import time
 from typing import Annotated, Literal, Optional, Union
 
 import numpy as np
-import openmdao.api as om
 from pydantic import Field, PositiveFloat, StringConstraints, model_validator
 from scipy.optimize import lsq_linear
 import yaml
 
+from f404._constants import _pycycle_analysis_errors
 from f404.backend import _check_field_names
 from f404.config import StrictModel, _UniqueKeyLoader
 from f404.cycle_spec import CycleSpec
@@ -623,7 +623,7 @@ def calibrate(targets, parameters=None, *, base=None, schedules=None,
                     fd_session=fd_session, solve_counts=solve_counts,
                     param_bounds=bounds,
                 )
-            except (om.AnalysisError, RuntimeError, ValueError):
+            except (RuntimeError, ValueError, *_pycycle_analysis_errors()):
                 step_rejected = True
                 mu *= 5.0
                 continue

@@ -340,7 +340,8 @@ def test_design_errors_are_exported_with_distinct_contracts():
     assert {'InfeasibleDesignError', 'DesignConvergenceError'} <= set(f404.__all__)
     assert issubclass(InfeasibleDesignError, ValueError)
     assert issubclass(MaxTt7TooLowError, InfeasibleDesignError)
-    assert issubclass(DesignConvergenceError, om.AnalysisError)
+    assert issubclass(DesignConvergenceError, RuntimeError)
+    assert not issubclass(DesignConvergenceError, om.AnalysisError)
     assert not issubclass(DesignConvergenceError, ValueError)
     assert MaxTt7TooLowError('too low').saturated == ()
 

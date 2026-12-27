@@ -5,19 +5,22 @@ dataclass, the required ``CORE_DECK_COLUMNS``, structural validation via
 ``validate_cycle_spec()``, and column extraction via ``extract_columns()``.
 See ``docs/adr/0010-multi-topology-cycle-spec.md``.
 """
+from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Protocol, Union, runtime_checkable
+from typing import TYPE_CHECKING, Any, Callable, Optional, Protocol, Union, runtime_checkable
 
-import openmdao.api as om
 from pydantic import BaseModel
 
-from f404.engine_model import _scalar
+from f404._constants import _scalar
+
+if TYPE_CHECKING:
+    import openmdao.api as om
 
 # Output columns every cycle topology must provide in ``od_columns``.
 CORE_DECK_COLUMNS = ('Fn', 'Fg', 'TSFC', 'W', 'OPR')
 
-ColumnSpec = Union[tuple[str, Optional[str]], Callable[[om.Problem, str], float]]
+ColumnSpec = Union[tuple[str, Optional[str]], Callable[["om.Problem", str], float]]
 
 
 @dataclass(frozen=True)

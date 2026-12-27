@@ -8,14 +8,22 @@ One engine and one OD topology serve both modes — see
 ``docs/adr/0001-single-engine-sizing.md`` and ``0002-single-od-topology.md``;
 the public API is ``docs/adr/0005-public-python-api.md``.
 """
+from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 from types import MappingProxyType
-from typing import Mapping, Optional
+from typing import TYPE_CHECKING, Mapping, Optional
 
 import numpy as np
-import openmdao.api as om
 
+from f404._constants import (
+    BOUND_TOL_FRAC,
+    DESIGN_BALANCE_BOUNDS,
+    OD_BALANCE_BOUNDS,
+    OD_UNCHECKED_LOWER,
+    _pycycle_analysis_errors,
+    _scalar,
+)
 from f404.config import (  # noqa: F401 (targets re-exported)
     DRY_DSN_FN, MAX_Tt7, MIL_Tt4, DesignInputs, PlaSchedule,
 )
@@ -24,17 +32,7 @@ from f404.cycle_spec import (
     ODCommand,
     validate_cycle_spec,
 )
-from f404.engine_model import (
-    BOUND_TOL_FRAC,
-    DESIGN_BALANCE_BOUNDS,
-    OD_BALANCE_BOUNDS,
-    OD_UNCHECKED_LOWER,
-    _scalar,
-    saturated_balances,
-)
 from f404.gas_table import out_of_table_pt
-from f404.mp_cycle import MPMixedFlowTurbofan
-from f404.printer import page_viewer
 from f404.sweep_utils import (
     DECK_COLUMNS,
     INPUT_COLUMNS,
@@ -42,6 +40,9 @@ from f404.sweep_utils import (
     STATIC_MN,
     _f404_command,
 )
+
+if TYPE_CHECKING:
+    import openmdao.api as om
 
 MAX_AB_FN = 17691.33  # lbf; SLS max AB at MAX_Tt7 (calibrated to 17,700 lbf on 4.4.1, ADR-0018)
 
@@ -132,11 +133,11 @@ class InfeasibleDesignError(ValueError):
         self.saturated = tuple(saturated)
 
 
-class DesignConvergenceError(om.AnalysisError):
+class DesignConvergenceError(RuntimeError):
     """DESIGN Newton failed to converge without saturating any balance bound.
 
-    Keeps ``openmdao.api.AnalysisError`` as its base through Wave 3 while
-    OpenMDAO is required; flips to ``RuntimeError`` in Wave 4 (ADR-0016).
+    Subclasses ``RuntimeError`` (changed from ``openmdao.api.AnalysisError``
+    in Wave 4 so ``f404`` can run without OpenMDAO; ADR-0016, ADR-0019).
     """
 
 
@@ -294,6 +295,8 @@ def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_
     ``AnalysisError``s (after a converged DESIGN solve) and unbound
     ``RuntimeError``s propagate unchanged.
     """
+    from f404.engine_model import saturated_balances
+
     design_ok = cause is None or _design_converged(prob)
     if design_ok:
         if 'W' in design_bounds:
@@ -309,7 +312,7 @@ def _check_design_feasibility(prob, inputs, cause=None, *, design_bounds=DESIGN_
         hits = saturated_balances(prob, 'DESIGN', design_bounds, tol_frac=BOUND_TOL_FRAC)
 
     if not hits:
-        if isinstance(cause, om.AnalysisError) and not design_ok:
+        if isinstance(cause, _pycycle_analysis_errors()) and not design_ok:
             raise DesignConvergenceError(
                 f"DESIGN did not converge (no balance state at bounds; "
                 f"cold-start guess may be outside Newton's basin): {cause}"
@@ -392,6 +395,8 @@ class F404CycleSpec:
         return _scale_w_bounds(OD_BALANCE_BOUNDS, inputs.fn_target)
 
     def build_model(self, inputs, design_bounds, od_bounds):
+        from f404.mp_cycle import MPMixedFlowTurbofan
+
         return MPMixedFlowTurbofan(
             design_bounds=design_bounds, od_bounds=od_bounds,
         )
@@ -414,6 +419,8 @@ class F404CycleSpec:
             print("=" * 60)
             print("Running OD at SLS max AB...")
             print("=" * 60)
+        import openmdao.api as om
+
         try:
             prob.run_model()
         except om.AnalysisError:
@@ -551,6 +558,8 @@ def _apply_raw_overrides(prob, raw_overrides):
 
 def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=None):
     """Build, setup, and populate a fresh ``om.Problem`` for ``cycle``."""
+    import openmdao.api as om
+
     prob = om.Problem(reports=False)
     prob.model = mp = cycle.build_model(inputs, design_bounds, od_bounds)
     prob.setup()
@@ -564,6 +573,8 @@ def _build_problem(cycle, inputs, design_bounds, od_bounds, *, raw_overrides=Non
 def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds, od_bounds,
                               *, verbose=False):
     """Run DESIGN, check feasibility, prepare the OD anchor, and wrap in ``Engine``."""
+    import openmdao.api as om
+
     prob.set_solver_print(level=-1)
     if verbose:
         prob.set_solver_print(level=2, depth=1)
@@ -618,6 +629,8 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
             f"[{lo:.4g}, {hi:.4g}] {units} (ADR-0018)."
         )
     if verbose and isinstance(cycle, F404CycleSpec):
+        from f404.printer import page_viewer
+
         page_viewer(prob, 'DESIGN', afterburn=False)
         page_viewer(prob, od)
     mil_snapshot = None
@@ -637,6 +650,8 @@ def _solve_configured_problem(prob, od, cycle, inputs, schedules, design_bounds,
             f"[{lo:.4g}, {hi:.4g}] {units} (ADR-0018)."
         )
     if verbose and isinstance(cycle, F404CycleSpec):
+        from f404.printer import page_viewer
+
         page_viewer(prob, od)
     return Engine(
         _prob=prob, inputs=inputs, anchor=_od_outputs(prob).copy(),

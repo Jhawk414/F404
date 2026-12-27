@@ -2,20 +2,15 @@ from collections.abc import Mapping
 
 import pycycle.api as pyc
 
+from f404._constants import (  # noqa: F401 (re-exported)
+    AB_CD,
+    AB_ETA,
+    AB_K_M,
+    DUCT_MN,
+    HPC_MN,
+)
 from f404.config import DesignInputs
 from f404.engine_model import MixedFlowTurbofan
-
-# Augmentor pressure loss, dPqP = q * (AB_CD + AB_ETA * (Tt7/Tt6 - 1)), with q
-# the dynamic head over Pt at the flameholder approach Mach AB_K_M * MN6
-# (Kumar 1980, Eq. 13; #33). Literature constants: the RM12 rig's approach
-# Mach is ~0.22 against MN6 = 0.446 here; C_D 0.6-0.7 at 29-31% blockage;
-# eta = 1 is small-Mach Rayleigh. The cold part (~2.1%) also applies to the
-# DESIGN Duct, so it is in the sizing. See docs/adr/0002-single-od-topology.md.
-AB_K_M = 0.5
-AB_CD = 0.65
-AB_ETA = 1.0
-DUCT_MN = 0.4463
-HPC_MN = 0.2442  # DESIGN HPC exit Mach; sizes the area behind Ps3
 
 _D = DesignInputs()
 

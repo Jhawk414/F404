@@ -10,8 +10,8 @@ import inspect
 from types import MappingProxyType
 
 import numpy as np
-import openmdao.api as om
 
+from f404._constants import _pycycle_analysis_errors
 from f404.backend import _check_field_names, _off_table_token, get_backend
 from f404.cycle_spec import CycleSpec, extract_columns
 from f404.problems import (
@@ -206,7 +206,7 @@ class ProblemSession:
                 prob, od, cycle, validated_inputs, validated_schedules,
                 design_bounds, od_bounds,
             )
-        except (InfeasibleDesignError, DesignConvergenceError, om.AnalysisError, RuntimeError) as exc:
+        except (InfeasibleDesignError, DesignConvergenceError, RuntimeError, *_pycycle_analysis_errors()) as exc:
             diag = _capture_design_diagnostics(prob, design_bounds) if capture_diagnostics else None
             return None, exc, diag
         return engine, None, None
