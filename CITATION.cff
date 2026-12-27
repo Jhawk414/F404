@@ -1,15 +1,24 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "GE F404 engine performance model"
+title: "GE F404 turbofan performance model with a Rust cycle solver"
 authors:
   - family-names: "Medlin"
     given-names: "Ryan"
     orcid: "https://orcid.org/0009-0002-7901-1601"
-version: 0.11.0
-date-released: 2026-12-24
+version: 0.12.0
+date-released: 2026-12-27
 doi: 10.5281/zenodo.24072855
 repository-code: "https://github.com/Jhawk414/F404"
 license: Apache-2.0
+keywords:
+  - F404
+  - turbofan
+  - afterburner
+  - gas turbine
+  - turbomachinery
+  - cycle analysis
+  - Rust
+  - pyCycle
 references:
   - type: article
     authors:
