@@ -6,6 +6,7 @@ import pytest
 
 from conftest import RUST_DATA, needs_rust
 from f404 import cli, verify
+from f404.problems import AnchorConvergenceError, DesignConvergenceError, InfeasibleDesignError
 
 
 def perturbed(rel):
@@ -46,13 +47,19 @@ def test_verify_json_reports_the_failure(perturbed_run, capsys):
     assert [c['quantity'] for c in result['checks'] if not c['ok']] == ['A8']
 
 
-def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys):
+@pytest.mark.parametrize('error, msg', [
+    (om.AnalysisError('Newton failed'), 'Newton failed'),
+    (DesignConvergenceError('DESIGN failed'), 'DESIGN failed'),
+    (AnchorConvergenceError('anchor failed'), 'anchor failed'),
+    (InfeasibleDesignError('saturated'), 'saturated'),
+])
+def test_verify_exits_1_when_the_solve_does_not_converge(monkeypatch, capsys, error, msg):
     def diverge(**kwargs):
-        raise om.AnalysisError('Newton failed')
+        raise error
     monkeypatch.setattr(verify, 'measure', diverge)
 
     assert cli.main(['verify']) == 1
-    assert 'the solve did not converge: Newton failed' in capsys.readouterr().err
+    assert f'the solve did not converge: {msg}' in capsys.readouterr().err
 
 
 @needs_rust
