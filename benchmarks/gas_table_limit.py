@@ -23,7 +23,7 @@ AXES = [TABLE[k] for k in ("FAR", "P", "T")]
 PROPS = {"h, J/kg": TABLE["h"], "S, J/(kg K)": TABLE["S"]}
 PRESSURES = (2e4, 1e5, 6e5, 3.5e6)                  # Pa
 AIR_T = (205.0, 290.0, 450.0, 700.0, 980.0)         # K, inlet to HPC exit
-BURNED_T = (620.0, 1000.0, 1500.0, 1900.0, 2150.0)  # K, mixer to burner exit
+BURNED_T = (620.0, 1000.0, 1500.0, 1900.0, 2150.0)  # K, mixer to burner exit; CEA stalls below 350 K
 BURNED_FAR_CELLS = (0, 1, 3, 8, 14)
 
 

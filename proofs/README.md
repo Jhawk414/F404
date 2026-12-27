@@ -71,8 +71,16 @@ CEA for `air_jeta_f404.npz`, the table that F404 ships. It samples 120 cells bet
   curvature. There is no margin left for a curvature that is estimated too low.
 - The first FAR cell, 0 to 0.00086, has no limit. Its entropy contains terms like $x \ln x$ for the
   combustion products, and their second derivative grows without limit as FAR goes to zero. The
-  theorem's assumption fails there, so the table lists only the measured error.
-- At the grid points, CEA rerun by the script differs from the table by up to 0.28 J/kg and
+  theorem's assumption fails there, so the table lists only the measured error. Enthalpy has the same
+  problem in hot gas, where some products dissociate: at 1,500 K and 2,150 K its second derivative
+  was still growing at the smallest FAR checked, 0.00002. At 700 K it levels off, so a limit would be
+  possible there, but the script does not give one.
+- Burned gas below 600 K and air above 1,000 K are not covered. Below about 350 K the script cannot
+  test burned gas, because its CEA solve stalls and `h` comes out 90 to 200 J/kg too low. The table is
+  right there: from 161 K to 600 K its burned-gas `h` is within 1.4 J/kg of complete combustion to
+  CO2 and H2O at all grid points. At its four lowest temperatures, 146.5 to 157.4 K, the table itself
+  is off by up to 30 J/kg.
+- At the grid points of the sampled cells, CEA rerun by the script differs from the table by up to 0.28 J/kg and
   0.00015 J/(kg K). The theorem does not count this difference, but the measured errors include it.
 - For the pressure steps in this table, `log_pressure_error_le` gives 0.31 J/(kg K) in each cell for air.
 
